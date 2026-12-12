@@ -1,0 +1,234 @@
+/* Стили Блока 4: палитра полностью наследуется от themes.css. */
+.dictionary-card {
+  color: var(--text);
+  font: 16px / 1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+  overflow-wrap: anywhere;
+}
+.dictionary-card *,
+.dictionary-card *::before,
+.dictionary-card *::after {
+  box-sizing: border-box;
+}
+.dictionary-card h2,
+.dictionary-card h3,
+.dictionary-card h4,
+.dictionary-card p {
+  margin-top: 0;
+}
+.dict-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block: 14px;
+}
+.dict-word {
+  min-width: 0;
+  margin-bottom: 0;
+  color: var(--accent);
+  font: 500 1.65rem / 1.3 Georgia, "Times New Roman", serif;
+}
+.dict-title-row > button {
+  flex-shrink: 0;
+}
+.dictionary-card button {
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  color: var(--text);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  white-space: normal;
+  text-align: center;
+  font-size: 14px;
+  touch-action: manipulation;
+}
+.dictionary-card button:focus-visible,
+.dict-autopause input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.dictionary-card button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.dict-actions,
+.dict-audio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+  margin-block: 12px;
+}
+.dict-actions > button,
+.dict-audio-actions > button {
+  flex: 1 1 160px;
+}
+.dict-autopause {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 44px;
+  padding-block: 6px;
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.dict-autopause input {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.dict-context {
+  margin: 16px 0 12px;
+  padding: 10px 14px;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  white-space: pre-wrap;
+  font: 1.05em / 1.7 Georgia, "Times New Roman", serif;
+}
+.dict-phrase-ru {
+  margin-block: 12px;
+  padding: 12px 14px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 10px 10px 0;
+  color: var(--translation);
+  background: var(--surface-raised);
+  white-space: pre-wrap;
+}
+.dict-layer {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.dict-layer > h3 {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+}
+.dict-entry {
+  padding: 12px 0;
+}
+.dict-entry + .dict-entry {
+  border-top: 1px dashed var(--border);
+}
+.dict-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+.dict-entry-head h4 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+}
+.dict-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 11px;
+  line-height: 1.7;
+  vertical-align: middle;
+}
+.dict-badge-idiom {
+  color: var(--speaker-elizabeth);
+  border-color: currentColor;
+}
+.dict-badge-slang {
+  color: var(--speaker-donna);
+  border-color: currentColor;
+}
+.dict-badge-c2 {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.dict-badge-book {
+  color: var(--speaker-ibrahim);
+  border-color: currentColor;
+}
+.dict-ipa {
+  margin-block: 5px 8px;
+  color: var(--muted);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 15px;
+}
+.dict-senses {
+  margin: 6px 0;
+  padding-left: 1.25em;
+}
+.dict-senses li {
+  margin-bottom: 6px;
+}
+.dict-pos {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
+.dict-note,
+.dict-form-note {
+  margin-block: 8px 0;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+.dict-c2 {
+  padding: 16px;
+  margin-bottom: 20px;
+  border: 1px solid var(--accent);
+  border-radius: 16px;
+  background: var(--active);
+}
+.dict-c2 > h3 {
+  margin-block: 10px 8px;
+  color: var(--accent);
+  font-size: 18px;
+  font-weight: 500;
+}
+.dict-c2 .dict-layer {
+  margin-top: 12px;
+}
+.dictionary-card .dict-save {
+  margin-top: 12px;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.dict-save[aria-pressed="true"] {
+  background: var(--active);
+}
+.dict-loading,
+.dict-empty {
+  padding-block: 14px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.dict-warning {
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px dashed var(--accent);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.dict-warning ul {
+  padding-left: 18px;
+}
+@media (max-width: 350px) {
+  .dict-title-row {
+    flex-wrap: wrap;
+  }
+  .dict-c2 {
+    padding: 12px;
+  }
+}
+
+.dictionary-card .dict-collocation { display: block; width: 100%; margin-top: 12px; color: var(--accent); border-style: dashed; }

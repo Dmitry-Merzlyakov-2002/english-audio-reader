@@ -1,0 +1,103 @@
+"use strict";
+
+const SHELL_CACHE = "ear-shell-v6b-1";
+const DATA_CACHE = "ear-data-v5-1";
+const SHELL_PATHS = [
+  "./",
+  "./index.html",
+  "./manifest.webmanifest",
+  "./icons/icon.svg",
+  "./css/themes.css",
+  "./css/layout.css",
+  "./css/reader.css",
+  "./css/dictionary.css",
+  "./css/srs.css",
+  "./css/learning.css",
+  "./js/storage.js",
+  "./js/zip.js",
+  "./js/audio.js",
+  "./js/library.js",
+  "./js/reader.js",
+  "./js/app.js",
+  "./js/dictionary.js",
+  "./js/srs.js",
+  "./js/offline.js",
+  "./js/learning.js",
+  "./data/library.json"
+];
+const scope = new URL(self.registration.scope);
+const scoped = path => new URL(path, scope).href;
+const shellURLs = new Set(SHELL_PATHS.map(scoped));
+const dataPrefix = new URL("./data/", scope).pathname;
+
+self.addEventListener("install", event => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(SHELL_CACHE);
+    await cache.addAll(SHELL_PATHS.filter(path => path !== "./data/library.json").map(path => new Request(scoped(path), { cache: "reload" })));
+    const url = scoped("./data/library.json");
+    let library = await fetch(new Request(url, { cache: "reload" }));
+    if (library.status === 404) library = new Response(JSON.stringify({ schema_version: "1.0", books: [] }), { headers: { "Content-Type": "application/json" } });
+    if (!library.ok) throw new Error("Не удалось подготовить публичный каталог.");
+    await cache.put(url, library.clone());
+    try { await (await caches.open(DATA_CACHE)).put(url, library.clone()); } catch {}
+  })());
+});
+
+self.addEventListener("activate", event => {
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    await Promise.all(names.filter(name => name.startsWith("ear-shell-") && name !== SHELL_CACHE).map(name => caches.delete(name)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener("message", event => {
+  if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());
+});
+
+async function navigation(request) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 900);
+  try {
+    const response = await fetch(request, { signal: controller.signal });
+    if (response.ok) return response;
+    const fallback = await (await caches.open(SHELL_CACHE)).match(scoped("./index.html"));
+    return fallback || response;
+  } catch {
+    const cache = await caches.open(SHELL_CACHE);
+    return await cache.match(scoped("./index.html")) || await cache.match(scoped("./")) ||
+      new Response("Офлайн-каркас не найден. Откройте приложение с интернетом и скачайте офлайн-пакет.", {
+        status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" }
+      });
+  } finally { clearTimeout(timeout); }
+}
+
+async function cacheFirst(request, name, shellFallback = false) {
+  const cache = await caches.open(name);
+  if (shellFallback) {
+    const shell = await caches.open(SHELL_CACHE);
+    const installed = await shell.match(request);
+    if (installed) return installed;
+  }
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  const response = await fetch(request);
+  if (response.ok && response.type !== "opaque" && response.status !== 206) {
+    try { await cache.put(request, response.clone()); }
+    catch { /* Отказ квоты не должен скрывать доступный сетевой ответ. */ }
+  }
+  return response;
+}
+
+self.addEventListener("fetch", event => {
+  const request = event.request;
+  if (request.method !== "GET" || request.headers.has("Range")) return;
+  const url = new URL(request.url);
+  if (!["http:", "https:"].includes(url.protocol) || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
+  if (request.mode === "navigate") { event.respondWith(navigation(request)); return; }
+  if (url.pathname.startsWith(dataPrefix)) {
+    event.respondWith(cacheFirst(request, DATA_CACHE, url.href === scoped("./data/library.json")));
+    return;
+  }
+  if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
+});

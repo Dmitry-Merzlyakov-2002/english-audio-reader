@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="ru" data-theme="oled">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description"
+        content="Ночной аудиоридер для изучения английского">
+  <title>Ночной аудиоридер</title>
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./css/themes.css">
+  <link rel="stylesheet" href="./css/layout.css">
+  <link rel="stylesheet" href="./css/reader.css">
+  <link rel="stylesheet" href="./css/dictionary.css">
+  <link rel="stylesheet" href="./css/srs.css">
+  <link rel="stylesheet" href="./css/learning.css">
+  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/dictionary.js"></script>
+  <script type="module" src="./js/srs.js"></script>
+  <script type="module" src="./js/offline.js"></script>
+  <script type="module" src="./js/learning.js"></script>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div id="chapter-title" class="topbar-title">Ночной аудиоридер</div>
+      <button id="toc-open" type="button" aria-label="Оглавление">Главы</button>
+      <button id="night-open" type="button"
+              aria-label="Ночное подглядывание">Ночь</button>
+      <button id="settings-open" type="button"
+              aria-label="Настройки">Настройки</button>
+    </header>
+
+    <main id="main">
+      <section id="view-library" class="view" aria-label="Библиотека">
+        <h1>Библиотека</h1>
+        <div id="resume-box" hidden>
+          <button id="resume-button" type="button">Продолжить чтение</button>
+        </div>
+        <p class="muted">
+          Подключите свою аудиокнигу. Сам файл никуда не отправляется.
+        </p>
+        <div id="library-list" aria-live="polite"></div>
+      </section>
+
+      <section id="view-reader" class="view" aria-label="Чтение" hidden>
+        <div id="reader-scroll" tabindex="0" aria-label="Текст книги">
+          <article id="reader-content">
+            <p class="empty-state">Выберите книгу в библиотеке.</p>
+          </article>
+        </div>
+        <button id="return-current" class="return-current"
+                type="button" hidden>К текущему месту</button>
+      </section>
+
+      <section id="view-srs" class="view" aria-label="Слова" hidden>
+        <h1>Слова</h1>
+        <div id="srs-content" class="empty-state">
+          Тренажёр SRS и словарь IELTS будут подключены в Блоке 5
+        </div>
+      </section>
+    </main>
+
+    <section id="player" aria-label="Аудиоплеер" hidden>
+      <div class="player-caption">
+        <span id="player-chapter">Аудио не подключено</span>
+        <span id="player-time">0:00 / 0:00</span>
+      </div>
+      <input id="chapter-seek" type="range" min="0" max="1000"
+             value="0" step="1" aria-label="Позиция в текущей главе">
+      <div class="player-controls">
+        <button type="button" data-action="back" aria-label="Назад 5 секунд">−5с</button>
+        <button type="button" data-action="play" aria-label="Воспроизвести">▶</button>
+        <button type="button" data-action="forward" aria-label="Вперёд 5 секунд">+5с</button>
+        <button type="button" data-action="repeat"
+                aria-label="Повторить текущую фразу">Повтор</button>
+        <button id="rate-indicator" type="button"
+                aria-label="Настроить скорость">1.00×</button>
+        <button id="sleep-indicator" type="button"
+                aria-label="Настроить таймер сна">Сон: выкл.</button>
+      </div>
+    </section>
+
+    <nav class="bottom-nav" aria-label="Основная навигация">
+      <button type="button" data-view="library" aria-current="page">Библиотека</button>
+      <button type="button" data-view="reader">Чтение</button>
+      <button type="button" data-view="srs">Слова</button>
+    </nav>
+  </div>
+
+  <dialog id="bottom-sheet-toc" class="bottom-sheet">
+    <div class="sheet-heading">
+      <h2>Оглавление</h2>
+      <button type="button" data-close-sheet aria-label="Закрыть">Закрыть</button>
+    </div>
+    <div id="toc-list"><p>Сначала откройте книгу.</p></div>
+  </dialog>
+
+  <dialog id="bottom-sheet-settings" class="bottom-sheet">
+    <div class="sheet-heading">
+      <h2>Настройки</h2>
+      <button type="button" data-close-sheet>Закрыть</button>
+    </div>
+
+    <div class="settings-grid">
+      <label>Тема
+        <select id="setting-theme">
+          <option value="oled">OLED — ночь</option>
+          <option value="sepia">Сепия — вечер</option>
+          <option value="light">Светлая — день</option>
+        </select>
+      </label>
+
+      <label>Размер текста
+        <input id="setting-font" type="range" min="16" max="26" step="1">
+        <output id="font-value"></output>
+      </label>
+
+      <label>Межстрочный интервал
+        <input id="setting-line" type="range"
+               min="1.4" max="2.2" step="0.05">
+        <output id="line-value"></output>
+      </label>
+
+      <label class="check">
+        <input id="setting-karaoke" type="checkbox">
+        Подсвечивать слово — караоке
+      </label>
+      <label class="check">
+        <input id="setting-speakers" type="checkbox">
+        Показывать метки спикеров
+      </label>
+      <label class="check">
+        <input id="setting-simplified" type="checkbox">
+        Подчёркивать упрощённые C2-слова
+      </label>
+
+      <label>Скорость
+        <select id="setting-rate">
+          <option value="0.80">0.80×</option>
+          <option value="0.85">0.85×</option>
+          <option value="0.90">0.90×</option>
+          <option value="0.95">0.95×</option>
+          <option value="1.00">1.00×</option>
+          <option value="1.05">1.05×</option>
+          <option value="1.10">1.10×</option>
+          <option value="1.15">1.15×</option>
+          <option value="1.20">1.20×</option>
+        </select>
+      </label>
+
+      <label>Таймер сна
+        <select id="setting-sleep">
+          <option value="off">Выключен</option>
+          <option value="15">15 минут</option>
+          <option value="30">30 минут</option>
+          <option value="45">45 минут</option>
+          <option value="chapter">До конца текущей главы</option>
+        </select>
+      </label>
+
+      <p class="muted small">
+        При заморозке процесса Android веб-таймер не может дать
+        абсолютную гарантию. Проверьте работу на своём устройстве.
+      </p>
+
+      <div class="button-row">
+        <button id="export-data" type="button">Экспорт настроек и прогресса</button>
+        <button id="import-data" type="button">Импорт</button>
+        <input id="import-file" type="file" accept=".json,application/json" hidden>
+      </div>
+
+      <details id="diagnostics-details">
+        <summary>Диагностика</summary>
+        <button id="diagnostics-refresh" type="button">Обновить</button>
+        <pre id="diagnostics">Откройте книгу для проверки.</pre>
+      </details>
+    </div>
+  </dialog>
+
+  <dialog id="bottom-sheet-word" class="bottom-sheet"
+          aria-label="Слово и перевод"></dialog>
+
+  <section id="night-peek" hidden aria-label="Ночное подглядывание">
+    <div class="night-top">
+      <span id="night-clock"></span>
+      <button id="night-close" type="button">Выйти</button>
+    </div>
+    <div id="night-chapter"></div>
+    <div id="night-phrase" lang="en" aria-live="off"></div>
+    <button id="night-reveal" class="night-reveal"
+            type="button">Подглядеть текст</button>
+    <div class="night-controls">
+      <button type="button" data-action="repeat">Повторить фразу</button>
+      <button type="button" data-action="back">−5с</button>
+      <button type="button" data-action="play">▶</button>
+    </div>
+  </section>
+
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+
+  <noscript>Для работы аудиоридера включите JavaScript.</noscript>
+</body>
+</html>

@@ -1,0 +1,339 @@
+import { ZipArchive } from "./zip.js";
+import { storage, fetchJSON, resolvePath } from "./storage.js";
+
+const element = (tag, text, className) => {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+};
+
+export class Library {
+  constructor(container, callbacks = {}) {
+    this.container = container;
+    this.onOpen = callbacks.onOpen || (() => {});
+    this.onAudioChanged = callbacks.onAudioChanged || (() => {});
+    this.onBeforeAudioChange = callbacks.onBeforeAudioChange || (() => {});
+    this.onBookRemoved = callbacks.onBookRemoved || (() => {});
+    this.reloadBooks = new Set();
+    this.remoteBooks = [];
+    this.catalogWarning = "";
+    this.importBusy = false;
+    this.notify = callbacks.notify || (() => {});
+    this.books = [];
+    this.metaCache = new Map();
+    this.busy = new Set();
+    this.renderGeneration = 0;
+    this.durationChecks = new Map();
+  }
+
+  async init() {
+    this.mountImport();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch("./data/library.json", { signal: controller.signal });
+      if (response.status !== 404 && !response.ok) throw new Error("HTTP " + response.status);
+      const text = response.status === 404 ? "" : await response.text();
+      const data = text.trim() ? JSON.parse(text) : { schema_version: "1.0", books: [] };
+      if (data.schema_version !== "1.0" || !Array.isArray(data.books)) throw new Error("Неверный формат library.json");
+      const ids = new Set();
+      for (const book of data.books) {
+        if (typeof book.book_id !== "string" || !book.book_id || ids.has(book.book_id)) throw new Error("Повторяющийся/пустой book_id.");
+        resolvePath(book.meta_url); if (book.cover_url) resolvePath(book.cover_url);
+        ids.add(book.book_id);
+      }
+      this.remoteBooks = data.books;
+    } catch (error) {
+      this.catalogWarning = "Сетевой каталог недоступен: " + error.message + ". Локальные книги можно добавлять и читать.";
+    } finally { clearTimeout(timer); }
+    await this.render();
+  }
+
+  mountImport() {
+    if (this.importToolbar) return;
+    const toolbar = element("div", undefined, "book-import-tools");
+    const add = element("button", "+ Добавить книгу (.zip)"); add.type = "button";
+    const input = element("input"); input.type = "file"; input.hidden = true;
+    const progress = element("progress"); progress.max = 100; progress.value = 0; progress.hidden = true;
+    progress.setAttribute("aria-label", "Импорт локальной книги");
+    const status = element("p", "Книга остаётся только на этом устройстве.", "muted small");
+    const reload = element("button", "Перезапустить и открыть обновлённые книги"); reload.type = "button"; reload.hidden = true;
+    reload.addEventListener("click", () => location.reload());
+    add.addEventListener("click", () => input.click());
+    input.addEventListener("change", async () => {
+      const file = input.files?.[0]; input.value = "";
+      if (!file || this.importBusy) return;
+      this.importBusy = true; add.disabled = true; progress.hidden = false;
+      const previousIds = new Set(this.books.map(book => book.book_id));
+      try {
+        // Only a same-id replacement needs to detach the current audio source.
+        const previewZip = await ZipArchive.open(file);
+        const previewMeta = await previewZip.json(previewZip.bookRoot() + "meta.json");
+        if (typeof previewMeta.book_id === "string") await this.onBeforeAudioChange(previewMeta.book_id);
+        const book = await storage.importBookZip(file, value => {
+          progress.value = value; status.textContent = "Импорт книги: " + value + "%";
+        });
+        this.metaCache.delete(book.book_id);
+        if (previousIds.has(book.book_id)) {
+          this.reloadBooks.add(book.book_id); reload.hidden = false;
+          await this.onBookRemoved(book.book_id);
+        }
+        await this.render();
+        status.textContent = book.source === "opfs" ? "Книга сохранена приватно в OPFS." :
+          "Сессия: книга доступна до закрытия страницы. Постоянное сохранение заработает на HTTPS GitHub Pages.";
+        if (this.reloadBooks.has(book.book_id)) status.textContent += " Перезапустите страницу для сброса кэшей текста и контекстного словаря.";
+        document.dispatchEvent(new CustomEvent("ear:localbookschange", { detail: { action: "import", book } }));
+        this.notify(status.textContent);
+      } catch (error) { status.textContent = error.message; this.notify(error.message); }
+      finally { this.importBusy = false; add.disabled = false; }
+    });
+    toolbar.append(add, input, progress, status, reload);
+    this.container.before(toolbar); this.importToolbar = toolbar;
+  }
+
+  async mergedBooks() {
+    const books = new Map(this.remoteBooks.map(book => [book.book_id, book]));
+    for (const book of await storage.listLocalBooks()) books.set(book.book_id, book);
+    this.books = [...books.values()];
+  }
+
+  find(bookId) {
+    return this.books.find(book => book.book_id === bookId);
+  }
+
+  async meta(book) {
+    if (!this.metaCache.has(book.book_id)) {
+      const promise = fetchJSON(resolvePath(book.meta_url)).then(meta => {
+        if (meta.schema_version !== "1.0" ||
+            meta.book_id !== book.book_id ||
+            !Array.isArray(meta.chapters) || !meta.chapters.length ||
+            meta.total_chapters !== meta.chapters.length) {
+          throw new Error("Некорректный meta.json книги.");
+        }
+        let previousEnd = -1;
+        meta.chapters.forEach((chapter, index) => {
+          if (chapter.chapter_index !== index ||
+              !Number.isFinite(chapter.start_ms) ||
+              !Number.isFinite(chapter.end_ms) ||
+              chapter.end_ms <= chapter.start_ms ||
+              chapter.start_ms < previousEnd ||
+              typeof chapter.file !== "string") {
+            throw new Error("Нарушен порядок или формат глав в meta.json.");
+          }
+          previousEnd = chapter.end_ms;
+        });
+        return meta;
+      }).catch(error => {
+        this.metaCache.delete(book.book_id);
+        throw error;
+      });
+      this.metaCache.set(book.book_id, promise);
+    }
+    return this.metaCache.get(book.book_id);
+  }
+
+  async refresh() {
+    return this.render();
+  }
+
+  async render() {
+    const generation = ++this.renderGeneration;
+    await this.mergedBooks();
+    if (generation !== this.renderGeneration) return;
+    const fragment = document.createDocumentFragment();
+    if (this.catalogWarning) fragment.append(element("p", this.catalogWarning, "muted small"));
+    if (!this.books.length) fragment.append(element("p", "Добавьте .zip с текстом книги и подключите .m4b с вашего устройства", "empty-state"));
+
+    for (const book of this.books) {
+      const [progress, status] = await Promise.all([
+        storage.getProgress(book.book_id),
+        storage.audioStatus(book.book_id).catch(() => "none")
+      ]);
+      if (generation !== this.renderGeneration) return;
+
+      const card = element("article", undefined, "book-card");
+      const summary = element("div", undefined, "book-summary");
+      const cover = element("img", undefined, "book-cover");
+      cover.src = await storage.getBookCoverUrl(book).catch(() => "") || "./icons/icon.svg";
+      cover.alt = `Обложка: ${book.title}`;
+      cover.loading = "lazy";
+      cover.onerror = () => {
+        cover.onerror = null;
+        cover.src = "./icons/icon.svg";
+      };
+
+      const info = element("div");
+      info.append(
+        element("h2", book.title),
+        element("p", book.author),
+        element("p", book.level, "muted")
+      );
+      const percent = Math.min(100, Math.max(0,
+        (progress?.current_time_ms || 0) /
+        (book.expected_duration_ms || 1) * 100
+      ));
+      const progressText = element("p",
+        progress
+          ? `${percent.toFixed(1)}% · глава ${progress.chapter_index + 1}`
+          : "Чтение ещё не начато",
+        "muted"
+      );
+      info.append(progressText);
+      if (book.source) info.append(element("span", book.source === "opfs" ? "В памяти (OPFS)" : "Сессия", "local-book-badge"));
+
+      const statusText = element("p", {
+        opfs: "Аудио в памяти (OPFS)",
+        "session-only": "Сессия",
+        none: "Аудио не подключено"
+      }[status], "audio-status");
+
+      summary.append(cover, info);
+      card.append(summary, statusText);
+
+      const actions = element("div", undefined, "book-actions");
+      const open = element("button", "Читать и слушать");
+      const attach = element("button", "Подключить .m4b");
+      const remove = element("button", "Удалить аудио из памяти");
+      for (const button of [open, attach, remove]) {
+        button.type = "button";
+        button.disabled = this.busy.has(book.book_id);
+      }
+      remove.hidden = status === "none";
+
+      const fileInput = element("input");
+      fileInput.type = "file";
+      fileInput.hidden = true;
+
+      const bar = element("progress");
+      bar.max = 100;
+      bar.value = 0;
+      bar.hidden = true;
+      bar.setAttribute("aria-label", "Копирование аудио");
+
+      open.addEventListener("click", () => {
+        if (this.reloadBooks.has(book.book_id)) { this.notify("Перезапустите приложение, чтобы открыть обновлённую книгу без устаревших словарных кэшей."); return; }
+        Promise.resolve(this.onOpen(book.book_id))
+          .catch(error => this.notify(error.message));
+      });
+
+      attach.addEventListener("click", () => fileInput.click());
+
+      fileInput.addEventListener("change", async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";
+        if (!file || this.busy.has(book.book_id)) return;
+        if (!/\.(?:m4b|m4a|mp4)$/i.test(file.name) && !file.type.startsWith("audio/")) {
+          this.notify("Выберите аудиокнигу .m4b, .m4a или .mp4. Фильтр файлов намеренно не ограничен для Samsung."); return;
+        }
+        this.busy.add(book.book_id);
+        [open, attach, remove].forEach(button => { button.disabled = true; });
+        bar.hidden = false;
+        try {
+          const meta = await this.meta(book);
+          await this.onBeforeAudioChange(book.book_id);
+          const result = await storage.attachAudio(
+            book.book_id,
+            file,
+            percent => {
+              bar.value = percent;
+              statusText.textContent = `Копирование: ${percent}%`;
+            }
+          );
+          this.notify(result.message);
+          try {
+            const check = await storage.checkDuration(
+              result.file, meta.expected_duration_ms
+            );
+            this.durationChecks.set(book.book_id, check);
+            if (check.warning) {
+              this.notify(
+                "Возможно, выбран другой файл: длительность отличается на " +
+                `${(Math.abs(check.differenceMs) / 1000).toFixed(1)} сек.`
+              );
+            }
+          } catch (error) {
+            this.durationChecks.set(book.book_id, { error: error.message });
+            this.notify(error.message);
+          }
+          await this.onAudioChanged(book.book_id, result);
+        } catch (error) {
+          this.notify(error.message);
+        } finally {
+          this.busy.delete(book.book_id);
+          await this.render().catch(error => this.notify(error.message));
+        }
+      });
+
+      remove.addEventListener("click", async () => {
+        if (!window.confirm(
+          `Удалить сохранённое аудио «${book.title}»? Текст и прогресс останутся.`
+        )) return;
+        this.busy.add(book.book_id);
+        [open, attach, remove].forEach(button => { button.disabled = true; });
+        try {
+          await this.onBeforeAudioChange(book.book_id);
+          await storage.deleteAudio(book.book_id);
+          this.durationChecks.delete(book.book_id);
+          await this.onAudioChanged(book.book_id, null);
+          this.notify("Аудио удалено. Прогресс чтения сохранён.");
+        } catch (error) {
+          this.notify(error.message);
+        } finally {
+          this.busy.delete(book.book_id);
+          await this.render().catch(error => this.notify(error.message));
+        }
+      });
+
+      actions.append(open, attach, remove, fileInput);
+      if (book.source) {
+        const deleteBook = element("button", "Удалить книгу"); deleteBook.type = "button";
+        deleteBook.addEventListener("click", () => {
+          const dialog = element("dialog", undefined, "bottom-sheet");
+          dialog.id = "bottom-sheet-delete-book";
+          const heading = element("div", undefined, "sheet-heading");
+          const cancel = element("button", "Отмена"); cancel.type = "button";
+          cancel.addEventListener("click", () => dialog.close());
+          heading.append(element("h2", "Удаление книги"), cancel);
+          const onlyAudio = element("button", "Удалить только .m4b"); onlyAudio.type = "button";
+          const entire = element("button", "Удалить книгу целиком и .m4b"); entire.type = "button";
+          const operate = async all => {
+            onlyAudio.disabled = true; entire.disabled = true;
+            try {
+              await this.onBeforeAudioChange(book.book_id);
+              if (all) {
+                await storage.deleteLocalBook(book.book_id);
+                this.metaCache.delete(book.book_id); this.reloadBooks.delete(book.book_id);
+                await this.onBookRemoved(book.book_id);
+              } else {
+                await storage.deleteAudio(book.book_id);
+                await this.onAudioChanged(book.book_id, null);
+              }
+              dialog.close(); await this.render();
+              document.dispatchEvent(new CustomEvent("ear:localbookschange", { detail: { action: all ? "delete" : "audio-delete", bookId: book.book_id } }));
+              this.notify("Удалено. Карточки SRS и прогресс сохранены.");
+            } catch (error) { this.notify(error.message); }
+            finally { onlyAudio.disabled = false; entire.disabled = false; }
+          };
+          onlyAudio.addEventListener("click", () => operate(false));
+          entire.addEventListener("click", () => operate(true));
+          dialog.append(heading, element("p", book.title), element("p", "Словарь SRS и прогресс сохранятся. Удаление книги целиком освободит текст, обложку, контекстный словарь и аудио."), onlyAudio, entire);
+          dialog.addEventListener("close", () => { setTimeout(() => dialog.remove(), 0); }, { once: true });
+          dialog.addEventListener("click", event => {
+            if (event.target !== dialog) return;
+            const rect = dialog.getBoundingClientRect();
+            if (event.clientY < rect.top || event.clientY > rect.bottom || event.clientX < rect.left || event.clientX > rect.right) dialog.close();
+          });
+          document.body.append(dialog); dialog.showModal();
+        });
+        actions.append(deleteBook);
+      }
+      card.append(actions, bar);
+      fragment.append(card);
+    }
+
+    if (generation === this.renderGeneration) {
+      this.container.replaceChildren(fragment);
+    }
+  }
+}

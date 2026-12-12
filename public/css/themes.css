@@ -1,0 +1,111 @@
+:root {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #11100e;
+  --surface-raised: #191714;
+  --text: #c9c4bc;
+  --muted: #8e887f;
+  --accent: #d4a359;
+  --border: #302a23;
+  --active: #211a10;
+  --word-active: #4a361d;
+  --translation: #b7ad9c;
+  --danger: #c78e85;
+  --font-size: 20px;
+  --line-height: 1.8;
+  --speaker-narrator: #999187;
+  --speaker-joyce: #bda58b;
+  --speaker-elizabeth: #a7ad95;
+  --speaker-ron: #b39288;
+  --speaker-ibrahim: #93a8b2;
+  --speaker-donna: #ae98ae;
+  --speaker-chris: #8caaa2;
+  --speaker-ian: #a3a1bb;
+  --speaker-bogdan: #b0a378;
+  --speaker-bernard: #8aa6ac;
+  --speaker-jason: #b59c92;
+  --speaker-mackie: #a6a482;
+  --speaker-bobby: #b39aa4;
+  --speaker-john: #91a594;
+  --speaker-karen: #b49c79;
+  --speaker-female-minor-1: #a89fae;
+  --speaker-female-minor-2: #a69d89;
+  --speaker-male-minor-1: #8f9eae;
+  --speaker-male-minor-2: #a09f87;
+}
+
+:root[data-theme="oled"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #11100e;
+  --surface-raised: #191714;
+  --text: #c9c4bc;
+  --muted: #8e887f;
+  --accent: #d4a359;
+  --border: #302a23;
+  --active: #211a10;
+  --word-active: #4a361d;
+  --translation: #b7ad9c;
+}
+
+:root[data-theme="sepia"] {
+  color-scheme: light;
+  --bg: #e8dcc5;
+  --surface: #e0d1b6;
+  --surface-raised: #f0e5d0;
+  --text: #44392d;
+  --muted: #74634e;
+  --accent: #805422;
+  --border: #c7b596;
+  --active: #d9c7a6;
+  --word-active: #c8ae7d;
+  --translation: #66503a;
+  --danger: #8e4038;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2f0e9;
+  --surface: #e8e5dc;
+  --surface-raised: #f7f5ef;
+  --text: #34372f;
+  --muted: #686b60;
+  --accent: #766039;
+  --border: #d0cec1;
+  --active: #e2e4d7;
+  --word-active: #ccd1b6;
+  --translation: #59604e;
+  --danger: #944b42;
+}
+
+:root[data-theme="sepia"],
+:root[data-theme="light"] {
+  --speaker-narrator: #655f55;
+  --speaker-joyce: #825c3d;
+  --speaker-elizabeth: #566a42;
+  --speaker-ron: #8b5347;
+  --speaker-ibrahim: #456b80;
+  --speaker-donna: #79577b;
+  --speaker-chris: #3f7167;
+  --speaker-ian: #625e85;
+  --speaker-bogdan: #76632e;
+  --speaker-bernard: #416a72;
+  --speaker-jason: #855c50;
+  --speaker-mackie: #68632f;
+  --speaker-bobby: #81556a;
+  --speaker-john: #4c6c51;
+  --speaker-karen: #805c2b;
+  --speaker-female-minor-1: #6e5c7a;
+  --speaker-female-minor-2: #78633f;
+  --speaker-male-minor-1: #52657e;
+  --speaker-male-minor-2: #646a43;
+}
+
+
+:root { --oled-dim-opacity: 0; --oled-brightness: 1; }
+:root[data-theme="oled"] #app,
+:root[data-theme="oled"] .bottom-sheet,
+:root[data-theme="oled"] #night-peek,
+:root[data-theme="oled"] #toast {
+  filter: brightness(var(--oled-brightness));
+}
