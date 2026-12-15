@@ -1,13 +1,18 @@
 import { ZipArchive, safeZipPath } from "./zip.js";
 
 const STORES = ["settings", "progress", "bookmarks", "srs_cards"];
+export const THEME_IDS = Object.freeze(["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light"]);
+export const FONT_STYLE_IDS = Object.freeze(["serif", "sans"]);
+const LEGACY_THEMES = Object.freeze({ oled: "rammstein", sepia: "rusty-parchment", light: "editorial-light" });
 const DEFAULTS = Object.freeze({
-  theme: "oled",
+  theme: "rammstein",
+  fontStyle: "serif",
   fontSize: 20,
   lineHeight: 1.8,
   karaoke: false,
   speakers: true,
   simplified: true,
+  immersiveScroll: true,
   rate: 1,
   keepScreenAwake: true,
   bluetoothOffsetMs: 0,
@@ -16,19 +21,26 @@ const DEFAULTS = Object.freeze({
   lastBookId: null
 });
 
+export function migrateTheme(value) {
+  if (THEME_IDS.includes(value)) return value;
+  return LEGACY_THEMES[value] || DEFAULTS.theme;
+}
+
 export function normalizeSettings(value = {}) {
+  value = value && typeof value === "object" ? value : {};
   const number = (v, fallback, min, max) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
   };
   return {
-    theme: ["oled", "sepia", "light"].includes(value.theme)
-      ? value.theme : DEFAULTS.theme,
+    theme: migrateTheme(value.theme),
+    fontStyle: FONT_STYLE_IDS.includes(value.fontStyle) ? value.fontStyle : DEFAULTS.fontStyle,
     fontSize: number(value.fontSize, 20, 16, 26),
     lineHeight: number(value.lineHeight, 1.8, 1.4, 2.2),
     karaoke: typeof value.karaoke === "boolean" ? value.karaoke : false,
     speakers: typeof value.speakers === "boolean" ? value.speakers : true,
     simplified: typeof value.simplified === "boolean" ? value.simplified : true,
+    immersiveScroll: typeof value.immersiveScroll === "boolean" ? value.immersiveScroll : true,
     rate: Math.round(number(value.rate, 1, 0.8, 1.2) * 20) / 20,
     keepScreenAwake: typeof value.keepScreenAwake === "boolean" ? value.keepScreenAwake : true,
     bluetoothOffsetMs: Math.round(number(value.bluetoothOffsetMs, 0, -300, 300) / 25) * 25,

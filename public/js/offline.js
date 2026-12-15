@@ -1,4 +1,4 @@
-export const SHELL_CACHE = "ear-shell-v8-1";
+export const SHELL_CACHE = "ear-shell-v10-1";
 export const DATA_CACHE = "ear-data-v7b-1";
 export const EXT_CACHE = "ear-dict-ext-v7b-1";
 export const SHELL_PATHS = [
@@ -12,16 +12,21 @@ export const SHELL_PATHS = [
   "./css/dictionary.css",
   "./css/srs.css",
   "./css/learning.css",
+  "./css/profile.css",
   "./js/storage.js",
   "./js/zip.js",
   "./js/audio.js",
   "./js/library.js",
   "./js/reader.js",
+  "./js/icons.js",
+  "./js/art.js",
+  "./js/sound.js",
   "./js/app.js",
   "./js/dictionary.js",
   "./js/srs.js",
   "./js/offline.js",
   "./js/learning.js",
+  "./js/profile.js",
   "./data/library.json"
 ];
 
@@ -344,7 +349,7 @@ const node = (tag, text, className) => {
 };
 
 function mountOffline(app, api) {
-  const host = document.querySelector("#bottom-sheet-settings .settings-grid") || document.getElementById("view-library");
+  const host = document.querySelector("#settings-group-memory .settings-body") || document.querySelector("#bottom-sheet-settings .settings-grid") || document.getElementById("view-library");
   if (!host) return;
   const box = node("section", undefined, "offline-panel");
   box.append(node("h3", "Офлайн-пакет (Авиарежим)"));

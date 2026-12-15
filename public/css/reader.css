@@ -4,14 +4,14 @@
   overscroll-behavior-y: contain;
   overflow-anchor: none;
   scrollbar-width: thin;
-  padding: 22px max(18px, env(safe-area-inset-right, 0px))
-           40vh max(18px, env(safe-area-inset-left, 0px));
+  padding: calc(var(--topbar-h) + 18px) max(18px, env(safe-area-inset-right, 0px))
+           calc(var(--player-h) + 40vh) max(18px, env(safe-area-inset-left, 0px));
 }
 
 #reader-content {
   max-width: 700px;
   margin-inline: auto;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-book);
   font-size: var(--font-size);
   line-height: var(--line-height);
   overflow-wrap: break-word;
@@ -100,7 +100,7 @@
   padding: 4px 8px;
   vertical-align: middle;
   color: var(--accent);
-  font: 14px / 1 system-ui, sans-serif;
+  font: 14px / 1 var(--font-ui);
   border: 0;
   background: transparent;
 }
@@ -120,7 +120,7 @@
   border-radius: 0 8px 8px 0;
   color: var(--translation);
   background: var(--surface-raised);
-  font: 0.88em / 1.65 system-ui, sans-serif;
+  font: 0.88em / 1.65 var(--font-ui);
   white-space: pre-wrap;
 }
 
@@ -149,3 +149,7 @@
     padding-inline: 50px;
   }
 }
+
+#reader-content h2 { font-family: var(--font-heading); }
+#reader-content .w { transition: background-color 100ms linear; }
+@media (prefers-reduced-motion: reduce) { #reader-content .w { transition: none; } }

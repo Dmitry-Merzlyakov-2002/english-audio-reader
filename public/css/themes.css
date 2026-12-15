@@ -1,111 +1,199 @@
+/* Block 9A design system: five author themes + font style switch.
+   Legacy variable names are retained so Blocks 3-8 keep their palettes. */
 :root {
-  color-scheme: dark;
-  --bg: #000000;
-  --surface: #11100e;
-  --surface-raised: #191714;
-  --text: #c9c4bc;
-  --muted: #8e887f;
-  --accent: #d4a359;
-  --border: #302a23;
-  --active: #211a10;
-  --word-active: #4a361d;
-  --translation: #b7ad9c;
-  --danger: #c78e85;
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-book: "Literata", Georgia, "Times New Roman", serif;
+  --font-heading: var(--font-book);
   --font-size: 20px;
   --line-height: 1.8;
-  --speaker-narrator: #999187;
-  --speaker-joyce: #bda58b;
-  --speaker-elizabeth: #a7ad95;
-  --speaker-ron: #b39288;
-  --speaker-ibrahim: #93a8b2;
-  --speaker-donna: #ae98ae;
-  --speaker-chris: #8caaa2;
-  --speaker-ian: #a3a1bb;
-  --speaker-bogdan: #b0a378;
-  --speaker-bernard: #8aa6ac;
-  --speaker-jason: #b59c92;
-  --speaker-mackie: #a6a482;
-  --speaker-bobby: #b39aa4;
-  --speaker-john: #91a594;
-  --speaker-karen: #b49c79;
-  --speaker-female-minor-1: #a89fae;
-  --speaker-female-minor-2: #a69d89;
-  --speaker-male-minor-1: #8f9eae;
-  --speaker-male-minor-2: #a09f87;
+  --topbar-h: 56px;
+  --nav-h: calc(62px + env(safe-area-inset-bottom, 0px));
+  --player-h: 164px;
+  --oled-dim-opacity: 0;
+  --oled-brightness: 1;
 }
-
-:root[data-theme="oled"] {
+:root[data-font="sans"] { --font-book: var(--font-ui); --font-heading: var(--font-ui); }
+:root, :root[data-theme="rammstein"] { color-scheme: dark; }
+:root[data-theme="rammstein"] {
   color-scheme: dark;
   --bg: #000000;
-  --surface: #11100e;
-  --surface-raised: #191714;
-  --text: #c9c4bc;
-  --muted: #8e887f;
-  --accent: #d4a359;
-  --border: #302a23;
-  --active: #211a10;
-  --word-active: #4a361d;
-  --translation: #b7ad9c;
+  --surface: #0d0f12;
+  --surface-raised: #15181e;
+  --text: #e6e8ec;
+  --muted: #9aa1ac;
+  --accent: #ff6a2e;
+  --accent-2: #e03a3a;
+  --accent-fill: #ff5a1f;
+  --on-accent: #0a0a0a;
+  --cta-bg: #ff5a1f;
+  --cta-text: #0a0a0a;
+  --border: #2a2e36;
+  --active: #1a1410;
+  --word-active: #5a2a14;
+  --translation: #f0c0a8;
+  --danger: #ff7468;
+  --glow: rgb(255 90 31 / 45%);
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-pill: 6px;
+  --card-shadow: none;
+  --ambient-1: #ff5a1f;
+  --ambient-2: #d92b2b;
+  --scrim: rgb(0 0 0 / 72%);
+  --speaker-narrator: #999187; --speaker-joyce: #bda58b; --speaker-elizabeth: #a7ad95; --speaker-ron: #b39288;
+  --speaker-ibrahim: #93a8b2; --speaker-donna: #ae98ae; --speaker-chris: #8caaa2; --speaker-ian: #a3a1bb;
+  --speaker-bogdan: #b0a378; --speaker-bernard: #8aa6ac; --speaker-jason: #b59c92; --speaker-mackie: #a6a482;
+  --speaker-bobby: #b39aa4; --speaker-john: #91a594; --speaker-karen: #b49c79; --speaker-female-minor-1: #a89fae;
+  --speaker-female-minor-2: #a69d89; --speaker-male-minor-1: #8f9eae; --speaker-male-minor-2: #a09f87;
 }
 
-:root[data-theme="sepia"] {
+:root[data-theme="rusty-parchment"] {
   color-scheme: light;
-  --bg: #e8dcc5;
-  --surface: #e0d1b6;
-  --surface-raised: #f0e5d0;
-  --text: #44392d;
-  --muted: #74634e;
-  --accent: #805422;
-  --border: #c7b596;
-  --active: #d9c7a6;
-  --word-active: #c8ae7d;
-  --translation: #66503a;
-  --danger: #8e4038;
+  --bg: #f3ead8;
+  --surface: #e8dcc4;
+  --surface-raised: #f8f1e2;
+  --text: #1f1c18;
+  --muted: #5b5143;
+  --accent: #7c2d2d;
+  --accent-2: #3b5249;
+  --accent-fill: #7c2d2d;
+  --on-accent: #f8f1e2;
+  --cta-bg: #7c2d2d;
+  --cta-text: #f8f1e2;
+  --border: #bfae8c;
+  --active: #e2d3b3;
+  --word-active: #d6bf8c;
+  --translation: #3b3126;
+  --danger: #8a2323;
+  --glow: rgb(124 45 45 / 22%);
+  --radius-control: 10px;
+  --radius-card: 12px;
+  --radius-pill: 999px;
+  --card-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--border);
+  --ambient-1: #b98a4a;
+  --ambient-2: #7c2d2d;
+  --scrim: rgb(31 28 24 / 55%);
+  --speaker-narrator: #655f55; --speaker-joyce: #825c3d; --speaker-elizabeth: #566a42; --speaker-ron: #8b5347;
+  --speaker-ibrahim: #456b80; --speaker-donna: #79577b; --speaker-chris: #3f7167; --speaker-ian: #625e85;
+  --speaker-bogdan: #76632e; --speaker-bernard: #416a72; --speaker-jason: #855c50; --speaker-mackie: #68632f;
+  --speaker-bobby: #81556a; --speaker-john: #4c6c51; --speaker-karen: #805c2b; --speaker-female-minor-1: #6e5c7a;
+  --speaker-female-minor-2: #78633f; --speaker-male-minor-1: #52657e; --speaker-male-minor-2: #646a43;
 }
 
-:root[data-theme="light"] {
+:root[data-theme="rusty-lake"] {
+  color-scheme: dark;
+  --bg: #0f1715;
+  --surface: #16221f;
+  --surface-raised: #1d2b27;
+  --text: #ece4d4;
+  --muted: #a2a898;
+  --accent: #d3a85a;
+  --accent-2: #c9605f;
+  --accent-fill: #c89d54;
+  --on-accent: #12150f;
+  --cta-bg: #c89d54;
+  --cta-text: #12150f;
+  --border: #2f403a;
+  --active: #24332e;
+  --word-active: #4d4526;
+  --translation: #d8cfba;
+  --danger: #e08078;
+  --glow: rgb(200 157 84 / 28%);
+  --radius-control: 10px;
+  --radius-card: 12px;
+  --radius-pill: 999px;
+  --card-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--border);
+  --ambient-1: #8f3434;
+  --ambient-2: #c89d54;
+  --scrim: rgb(4 8 7 / 70%);
+  --speaker-narrator: #999187; --speaker-joyce: #bda58b; --speaker-elizabeth: #a7ad95; --speaker-ron: #b39288;
+  --speaker-ibrahim: #93a8b2; --speaker-donna: #ae98ae; --speaker-chris: #8caaa2; --speaker-ian: #a3a1bb;
+  --speaker-bogdan: #b0a378; --speaker-bernard: #8aa6ac; --speaker-jason: #b59c92; --speaker-mackie: #a6a482;
+  --speaker-bobby: #b39aa4; --speaker-john: #91a594; --speaker-karen: #b49c79; --speaker-female-minor-1: #a89fae;
+  --speaker-female-minor-2: #a69d89; --speaker-male-minor-1: #8f9eae; --speaker-male-minor-2: #a09f87;
+}
+
+:root[data-theme="midnight-glow"] {
+  color-scheme: dark;
+  --bg: #0b0c10;
+  --surface: #14161d;
+  --surface-raised: #1c1f29;
+  --text: #f1f2f6;
+  --muted: #9fa4b4;
+  --accent: #6ee7d8;
+  --accent-2: #a78bfa;
+  --accent-fill: #6ee7d8;
+  --on-accent: #06100e;
+  --cta-bg: #f1f2f6;
+  --cta-text: #0b0c10;
+  --border: #2a2e3b;
+  --active: #1a2030;
+  --word-active: #33406b;
+  --translation: #c9cdf0;
+  --danger: #ff8a8a;
+  --glow: rgb(110 231 216 / 30%);
+  --radius-control: 14px;
+  --radius-card: 18px;
+  --radius-pill: 999px;
+  --card-shadow: 0 10px 30px rgb(0 0 0 / 25%);
+  --ambient-1: #2dd4bf;
+  --ambient-2: #8b5cf6;
+  --scrim: rgb(2 3 6 / 72%);
+  --speaker-narrator: #999187; --speaker-joyce: #bda58b; --speaker-elizabeth: #a7ad95; --speaker-ron: #b39288;
+  --speaker-ibrahim: #93a8b2; --speaker-donna: #ae98ae; --speaker-chris: #8caaa2; --speaker-ian: #a3a1bb;
+  --speaker-bogdan: #b0a378; --speaker-bernard: #8aa6ac; --speaker-jason: #b59c92; --speaker-mackie: #a6a482;
+  --speaker-bobby: #b39aa4; --speaker-john: #91a594; --speaker-karen: #b49c79; --speaker-female-minor-1: #a89fae;
+  --speaker-female-minor-2: #a69d89; --speaker-male-minor-1: #8f9eae; --speaker-male-minor-2: #a09f87;
+}
+
+:root[data-theme="editorial-light"] {
   color-scheme: light;
-  --bg: #f2f0e9;
-  --surface: #e8e5dc;
-  --surface-raised: #f7f5ef;
-  --text: #34372f;
-  --muted: #686b60;
-  --accent: #766039;
-  --border: #d0cec1;
-  --active: #e2e4d7;
-  --word-active: #ccd1b6;
-  --translation: #59604e;
-  --danger: #944b42;
+  --bg: #ffffff;
+  --surface: #f5f5f7;
+  --surface-raised: #ffffff;
+  --text: #111111;
+  --muted: #5d6168;
+  --accent: #111111;
+  --accent-2: #4a5a00;
+  --accent-fill: #d4ff00;
+  --on-accent: #111111;
+  --cta-bg: #111111;
+  --cta-text: #ffffff;
+  --border: #dcdce0;
+  --active: #ecf5b8;
+  --word-active: #d4ff00;
+  --translation: #2c2f33;
+  --danger: #b3261e;
+  --glow: rgb(212 255 0 / 55%);
+  --radius-control: 999px;
+  --radius-card: 20px;
+  --radius-pill: 999px;
+  --card-shadow: none;
+  --ambient-1: #d4ff00;
+  --ambient-2: #e8e8ee;
+  --scrim: rgb(17 17 17 / 45%);
+  --speaker-narrator: #655f55; --speaker-joyce: #825c3d; --speaker-elizabeth: #566a42; --speaker-ron: #8b5347;
+  --speaker-ibrahim: #456b80; --speaker-donna: #79577b; --speaker-chris: #3f7167; --speaker-ian: #625e85;
+  --speaker-bogdan: #76632e; --speaker-bernard: #416a72; --speaker-jason: #855c50; --speaker-mackie: #68632f;
+  --speaker-bobby: #81556a; --speaker-john: #4c6c51; --speaker-karen: #805c2b; --speaker-female-minor-1: #6e5c7a;
+  --speaker-female-minor-2: #78633f; --speaker-male-minor-1: #52657e; --speaker-male-minor-2: #646a43;
 }
 
-:root[data-theme="sepia"],
-:root[data-theme="light"] {
-  --speaker-narrator: #655f55;
-  --speaker-joyce: #825c3d;
-  --speaker-elizabeth: #566a42;
-  --speaker-ron: #8b5347;
-  --speaker-ibrahim: #456b80;
-  --speaker-donna: #79577b;
-  --speaker-chris: #3f7167;
-  --speaker-ian: #625e85;
-  --speaker-bogdan: #76632e;
-  --speaker-bernard: #416a72;
-  --speaker-jason: #855c50;
-  --speaker-mackie: #68632f;
-  --speaker-bobby: #81556a;
-  --speaker-john: #4c6c51;
-  --speaker-karen: #805c2b;
-  --speaker-female-minor-1: #6e5c7a;
-  --speaker-female-minor-2: #78633f;
-  --speaker-male-minor-1: #52657e;
-  --speaker-male-minor-2: #646a43;
-}
+:root:not([data-theme]) { --bg:#000; --surface:#0d0f12; --surface-raised:#15181e; --text:#e6e8ec; --muted:#9aa1ac; --accent:#ff6a2e; --accent-2:#e03a3a; --accent-fill:#ff5a1f; --on-accent:#0a0a0a; --cta-bg:#ff5a1f; --cta-text:#0a0a0a; --border:#2a2e36; --active:#1a1410; --word-active:#5a2a14; --translation:#f0c0a8; --danger:#ff7468; --glow:rgb(255 90 31 / 45%); --radius-control:6px; --radius-card:8px; --radius-pill:6px; --card-shadow:none; --ambient-1:#ff5a1f; --ambient-2:#d92b2b; --scrim:rgb(0 0 0 / 72%); }
 
-
-:root { --oled-dim-opacity: 0; --oled-brightness: 1; }
-:root[data-theme="oled"] #app,
-:root[data-theme="oled"] .bottom-sheet,
-:root[data-theme="oled"] #night-peek,
-:root[data-theme="oled"] #toast {
-  filter: brightness(var(--oled-brightness));
+/* Theme-specific character */
+:root[data-theme="rammstein"] { --font-heading: var(--font-ui); }
+:root[data-theme="rammstein"] #app,
+:root[data-theme="rammstein"] .bottom-sheet,
+:root[data-theme="rammstein"] #night-peek,
+:root[data-theme="rammstein"] #toast { filter: brightness(var(--oled-brightness)); }
+:root[data-theme="rusty-parchment"] body { background-image: radial-gradient(circle at 20% 0%, rgb(255 255 255 / 35%), transparent 45%); }
+:root[data-theme="editorial-light"] :is(h1, h2) { letter-spacing: -0.02em; }
+:root[data-theme="midnight-glow"] #app::before {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(70% 38% at 18% 0%, color-mix(in srgb, var(--ambient-1) 38%, transparent), transparent 70%),
+    radial-gradient(65% 36% at 92% 8%, color-mix(in srgb, var(--ambient-2) 34%, transparent), transparent 72%);
+  transition: opacity 400ms ease;
 }
+@media (prefers-reduced-motion: reduce) { :root[data-theme="midnight-glow"] #app::before { transition: none; } }

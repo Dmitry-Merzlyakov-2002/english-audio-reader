@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-theme="oled">
+<html lang="ru" data-theme="rammstein" data-font="serif">
 <head>
   <meta charset="utf-8">
   <meta name="viewport"
@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#000000">
   <meta name="color-scheme" content="dark light">
   <meta name="description"
-        content="Ночной аудиоридер для изучения английского">
-  <title>Ночной аудиоридер</title>
+        content="Аудиоридер для изучения английского">
+  <title>Аудиоридер</title>
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./css/themes.css">
@@ -17,39 +17,42 @@
   <link rel="stylesheet" href="./css/dictionary.css">
   <link rel="stylesheet" href="./css/srs.css">
   <link rel="stylesheet" href="./css/learning.css">
+  <link rel="stylesheet" href="./css/profile.css" />
+  <script type="module" src="./js/icons.js"></script>
   <script type="module" src="./js/app.js"></script>
   <script type="module" src="./js/dictionary.js"></script>
   <script type="module" src="./js/srs.js"></script>
   <script type="module" src="./js/offline.js"></script>
   <script type="module" src="./js/learning.js"></script>
+  <script type="module" src="./js/profile.js"></script>
 </head>
 <body>
-  <div id="app">
-    <header class="topbar">
-      <div id="chapter-title" class="topbar-title">Ночной аудиоридер</div>
-      <button id="toc-open" type="button" aria-label="Оглавление">Главы</button>
-      <button id="night-open" type="button"
-              aria-label="Ночное подглядывание">Ночь</button>
-      <button id="settings-open" type="button"
-              aria-label="Настройки">Настройки</button>
+  <div id="app" data-screen="library">
+    <header class="topbar" id="topbar">
+      <div id="chapter-title" class="topbar-title">Аудиоридер</div>
+      <div class="topbar-actions" id="topbar-actions">
+        <button id="toc-open" class="tb-button tb-reader" type="button"
+                data-icon="list" aria-label="Оглавление и закладки"></button>
+        <button id="library-add" class="tb-button tb-add tb-library" type="button"
+                data-icon="plus" aria-label="Добавить книгу (.zip)"></button>
+        <button id="settings-open" class="tb-button" type="button"
+                data-icon="settings" aria-label="Настройки"></button>
+      </div>
     </header>
 
     <main id="main">
-      <section id="view-library" class="view" aria-label="Библиотека">
-        <h1>Библиотека</h1>
+      <section id="view-library" class="view" aria-label="Полка">
+        <h1>Полка</h1>
         <div id="resume-box" hidden>
           <button id="resume-button" type="button">Продолжить чтение</button>
         </div>
-        <p class="muted">
-          Подключите свою аудиокнигу. Сам файл никуда не отправляется.
-        </p>
         <div id="library-list" aria-live="polite"></div>
       </section>
 
       <section id="view-reader" class="view" aria-label="Чтение" hidden>
         <div id="reader-scroll" tabindex="0" aria-label="Текст книги">
           <article id="reader-content">
-            <p class="empty-state">Выберите книгу в библиотеке.</p>
+            <p class="empty-state">Выберите книгу на полке.</p>
           </article>
         </div>
         <button id="return-current" class="return-current"
@@ -59,10 +62,26 @@
       <section id="view-srs" class="view" aria-label="Слова" hidden>
         <h1>Слова</h1>
         <div id="srs-content" class="empty-state">
-          Тренажёр SRS и словарь IELTS будут подключены в Блоке 5
+          Тренажёр слов загружается…
         </div>
       </section>
+
+      <section id="view-profile" class="view" aria-label="Профиль" hidden>
+        <h1>Профиль</h1>
+        <div id="profile-root"></div>
+        <section id="profile-cabinet" aria-label="Кабинет памяти">
+          <p>Кабинет памяти и артефакты Rusty Lake появятся в следующем обновлении</p>
+        </section>
+      </section>
     </main>
+
+    <aside id="mini-player" aria-label="Мини-плеер" hidden>
+      <button id="mini-open" type="button" aria-label="Вернуться к чтению">
+        <img id="mini-cover" alt="" src="./icons/icon.svg">
+        <span id="mini-title">Аудио</span>
+      </button>
+      <button id="mini-toggle" type="button" aria-label="Пауза"></button>
+    </aside>
 
     <section id="player" aria-label="Аудиоплеер" hidden>
       <div class="player-caption">
@@ -72,22 +91,25 @@
       <input id="chapter-seek" type="range" min="0" max="1000"
              value="0" step="1" aria-label="Позиция в текущей главе">
       <div class="player-controls">
-        <button type="button" data-action="back" aria-label="Назад 5 секунд">−5с</button>
-        <button type="button" data-action="play" aria-label="Воспроизвести">▶</button>
-        <button type="button" data-action="forward" aria-label="Вперёд 5 секунд">+5с</button>
-        <button type="button" data-action="repeat"
-                aria-label="Повторить текущую фразу">Повтор</button>
-        <button id="rate-indicator" type="button"
+        <button type="button" data-action="back" data-icon="back5" aria-label="Назад 5 секунд"></button>
+        <button type="button" data-action="play" data-icon="play" data-icon-size="30" aria-label="Воспроизвести"></button>
+        <button type="button" data-action="repeat" data-icon="repeat" aria-label="Повторить текущую фразу"></button>
+      </div>
+      <div class="player-chips" id="player-chips">
+        <button id="rate-indicator" class="chip-button" type="button"
                 aria-label="Настроить скорость">1.00×</button>
-        <button id="sleep-indicator" type="button"
-                aria-label="Настроить таймер сна">Сон: выкл.</button>
+        <button id="sleep-indicator" class="chip-button" type="button"
+                aria-label="Настроить таймер сна"><span id="sleep-label"></span></button>
+        <button id="player-more" class="chip-button" type="button"
+                data-icon="more" aria-label="Дополнительные опции"></button>
       </div>
     </section>
 
     <nav class="bottom-nav" aria-label="Основная навигация">
-      <button type="button" data-view="library" aria-current="page">Библиотека</button>
-      <button type="button" data-view="reader">Чтение</button>
-      <button type="button" data-view="srs">Слова</button>
+      <button type="button" data-view="library" aria-current="page"><span data-icon="library"></span><span>Полка</span></button>
+      <button type="button" data-view="reader"><span data-icon="reader"></span><span>Чтение</span></button>
+      <button type="button" data-view="srs"><span data-icon="words"></span><span>Слова</span></button>
+      <button type="button" data-view="profile"><span data-icon="profile"></span><span>Профиль</span></button>
     </nav>
   </div>
 
@@ -99,84 +121,123 @@
     <div id="toc-list"><p>Сначала откройте книгу.</p></div>
   </dialog>
 
+  <dialog id="bottom-sheet-more" class="bottom-sheet" aria-label="Дополнительные опции">
+    <div class="sheet-heading">
+      <h2>Ещё</h2>
+      <button type="button" data-close-sheet aria-label="Закрыть">Закрыть</button>
+    </div>
+    <div class="more-grid" id="more-grid">
+      <button type="button" data-action="forward" data-icon="forward5">Вперёд 5 секунд</button>
+      <button type="button" id="night-open" data-icon="moon">Ночное подглядывание</button>
+      <button type="button" id="more-settings" data-icon="settings">Настройки</button>
+      <div id="learning-more-body"></div>
+    </div>
+  </dialog>
+
   <dialog id="bottom-sheet-settings" class="bottom-sheet">
     <div class="sheet-heading">
       <h2>Настройки</h2>
       <button type="button" data-close-sheet>Закрыть</button>
     </div>
 
-    <div class="settings-grid">
-      <label>Тема
-        <select id="setting-theme">
-          <option value="oled">OLED — ночь</option>
-          <option value="sepia">Сепия — вечер</option>
-          <option value="light">Светлая — день</option>
-        </select>
-      </label>
+    <div class="settings-grid" id="settings-grid">
+      <details class="settings-group" id="settings-group-appearance" open>
+        <summary><span data-icon="sun"></span>Внешний вид и чтение</summary>
+        <div class="settings-body">
+          <label>Тема
+            <select id="setting-theme">
+              <option value="rammstein">Rammstein · Industrial OLED</option>
+              <option value="rusty-parchment">Rusty Lake · Пергамент</option>
+              <option value="rusty-lake">Rusty Lake · Ночное озеро</option>
+              <option value="midnight-glow">Midnight Glow · Яндекс</option>
+              <option value="editorial-light">Editorial · Золотое Яблоко</option>
+            </select>
+          </label>
+          <label>Шрифт
+            <select id="setting-font-style">
+              <option value="serif">Книжный</option>
+              <option value="sans">Современный</option>
+            </select>
+          </label>
+          <label>Размер текста
+            <input id="setting-font" type="range" min="16" max="26" step="1">
+            <output id="font-value"></output>
+          </label>
+          <label>Межстрочный интервал
+            <input id="setting-line" type="range"
+                   min="1.4" max="2.2" step="0.05">
+            <output id="line-value"></output>
+          </label>
+          <label class="check">
+            <input id="setting-karaoke" type="checkbox">
+            Подсвечивать слово — караоке
+          </label>
+          <label class="check">
+            <input id="setting-speakers" type="checkbox">
+            Показывать метки спикеров
+          </label>
+          <label class="check">
+            <input id="setting-simplified" type="checkbox">
+            Подчёркивать упрощённые C2-слова
+          </label>
+          <label class="check">
+            <input id="setting-immersiveScroll" type="checkbox">
+            Режим погружения при прокрутке
+          </label>
+        </div>
+      </details>
 
-      <label>Размер текста
-        <input id="setting-font" type="range" min="16" max="26" step="1">
-        <output id="font-value"></output>
-      </label>
+      <details class="settings-group" id="settings-group-audio">
+        <summary><span data-icon="headphones"></span>Аудио и наушники</summary>
+        <div class="settings-body">
+          <label>Скорость
+            <select id="setting-rate">
+              <option value="0.80">0.80×</option>
+              <option value="0.85">0.85×</option>
+              <option value="0.90">0.90×</option>
+              <option value="0.95">0.95×</option>
+              <option value="1.00">1.00×</option>
+              <option value="1.05">1.05×</option>
+              <option value="1.10">1.10×</option>
+              <option value="1.15">1.15×</option>
+              <option value="1.20">1.20×</option>
+            </select>
+          </label>
+          <label>Таймер сна
+            <select id="setting-sleep">
+              <option value="off">Выключен</option>
+              <option value="15">15 минут</option>
+              <option value="30">30 минут</option>
+              <option value="45">45 минут</option>
+              <option value="chapter">До конца текущей главы</option>
+            </select>
+          </label>
+          <p class="muted small">
+            При заморозке процесса Android веб-таймер не может дать
+            абсолютную гарантию. Проверьте работу на своём устройстве.
+          </p>
+        </div>
+      </details>
 
-      <label>Межстрочный интервал
-        <input id="setting-line" type="range"
-               min="1.4" max="2.2" step="0.05">
-        <output id="line-value"></output>
-      </label>
+      <details class="settings-group" id="settings-group-study">
+        <summary><span data-icon="words"></span>Учёба и тренажёр</summary>
+        <div class="settings-body"></div>
+      </details>
 
-      <label class="check">
-        <input id="setting-karaoke" type="checkbox">
-        Подсвечивать слово — караоке
-      </label>
-      <label class="check">
-        <input id="setting-speakers" type="checkbox">
-        Показывать метки спикеров
-      </label>
-      <label class="check">
-        <input id="setting-simplified" type="checkbox">
-        Подчёркивать упрощённые C2-слова
-      </label>
-
-      <label>Скорость
-        <select id="setting-rate">
-          <option value="0.80">0.80×</option>
-          <option value="0.85">0.85×</option>
-          <option value="0.90">0.90×</option>
-          <option value="0.95">0.95×</option>
-          <option value="1.00">1.00×</option>
-          <option value="1.05">1.05×</option>
-          <option value="1.10">1.10×</option>
-          <option value="1.15">1.15×</option>
-          <option value="1.20">1.20×</option>
-        </select>
-      </label>
-
-      <label>Таймер сна
-        <select id="setting-sleep">
-          <option value="off">Выключен</option>
-          <option value="15">15 минут</option>
-          <option value="30">30 минут</option>
-          <option value="45">45 минут</option>
-          <option value="chapter">До конца текущей главы</option>
-        </select>
-      </label>
-
-      <p class="muted small">
-        При заморозке процесса Android веб-таймер не может дать
-        абсолютную гарантию. Проверьте работу на своём устройстве.
-      </p>
-
-      <div class="button-row">
-        <button id="export-data" type="button">Экспорт настроек и прогресса</button>
-        <button id="import-data" type="button">Импорт</button>
-        <input id="import-file" type="file" accept=".json,application/json" hidden>
-      </div>
-
-      <details id="diagnostics-details">
-        <summary>Диагностика</summary>
-        <button id="diagnostics-refresh" type="button">Обновить</button>
-        <pre id="diagnostics">Откройте книгу для проверки.</pre>
+      <details class="settings-group" id="settings-group-memory">
+        <summary><span data-icon="replace"></span>Память, офлайн и бэкапы</summary>
+        <div class="settings-body">
+          <div class="button-row">
+            <button id="export-data" type="button">Экспорт настроек и прогресса</button>
+            <button id="import-data" type="button">Импорт</button>
+            <input id="import-file" type="file" accept=".json,application/json" hidden>
+          </div>
+          <details id="diagnostics-details">
+            <summary>Диагностика</summary>
+            <button id="diagnostics-refresh" type="button">Обновить</button>
+            <pre id="diagnostics">Откройте книгу для проверки.</pre>
+          </details>
+        </div>
       </details>
     </div>
   </dialog>

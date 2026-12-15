@@ -97,3 +97,19 @@
 @media (min-width:720px) { .srs-home-actions { grid-template-columns:1fr 1fr; } .srs-home-actions > button:first-child { grid-column:1/-1; } .srs-fullscreen .srs-study-top { max-width:900px; margin-inline:auto; } .srs-root .srs-fullscreen > select { max-width:400px; margin-inline:auto; } }
 @media (max-width:350px) { .srs-home-head { flex-wrap:wrap; } .srs-home-head > div { flex-basis:100%; } .srs-deck .srs-muted { font-size:11px; } .srs-counts { gap:8px; } .srs-root .srs-grade { font-size:12px; } }
 @media (prefers-reduced-motion:reduce) { .srs-root * { scroll-behavior:auto; transition:none; } }
+
+/* Block 9A: shared design tokens, icons and theme ornaments. */
+.srs-root button, .offline-panel button, .offline-update button { border-radius: var(--radius-control); }
+.srs-root button .ui-icon { margin-right: 6px; vertical-align: -4px; }
+.srs-root button.srs-primary { color: var(--cta-text); background: var(--cta-bg); border-color: transparent; font-weight: 700; }
+.srs-root .srs-deck, .srs-list-card, .srs-panel, .offline-panel { border-radius: var(--radius-card); }
+.srs-word, .srs-home-head h2, .srs-study-card h2 { font-family: var(--font-heading); }
+.srs-deck-name { font-family: var(--font-heading); }
+.srs-root progress { accent-color: var(--accent-fill); }
+:root[data-theme="rusty-parchment"] .srs-complete::after,
+:root[data-theme="rusty-lake"] .srs-complete::after {
+  content: ""; display: block; width: 88px; height: 88px; margin: 20px auto 0; background: var(--accent); opacity: .42;
+  -webkit-mask: var(--complete-mark) center / contain no-repeat; mask: var(--complete-mark) center / contain no-repeat;
+}
+:root[data-theme="rusty-parchment"] { --complete-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1' stroke-linejoin='round'%3E%3Cpath d='M12 3l8 4.500v9L12 21l-8-4.500v-9z'/%3E%3Cpath d='M4 7.500l8 4.500 8-4.500M12 12v9'/%3E%3C/svg%3E"); }
+:root[data-theme="rusty-lake"] { --complete-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='8.500'/%3E%3Cpath d='M12 7v5l3.500 2'/%3E%3C/svg%3E"); }

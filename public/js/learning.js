@@ -1,6 +1,7 @@
 import { fetchJSON, resolvePath } from "./storage.js";
 import { normalizeKey, lemmaCandidates } from "./dictionary.js";
 import { scheduleCard, downloadText } from "./srs.js";
+import { icon, setIcon } from "./icons.js";
 
 const DAY = 86400000;
 const el = (tag, text, className) => {
@@ -358,21 +359,23 @@ export async function installLearning(app){
     return Promise.all([app.dictionary.preloadBookContext(bookId).catch(error=>{app.notify("Контекстный словарь: "+error.message);return null;}),app.dictionary.preloadGeneralForms().catch(()=>new Map())]);
   }
 
-  const header=document.querySelector(".topbar");
-  const blurButton=button("◌",()=>store.update({blurTextMode:!store.options.blurTextMode}),"learning-header-button");
-  blurButton.setAttribute("aria-label","Размыть или показать текст — аудирование");blurButton.title="Размыть текст (аудирование)";
-  const searchButton=button("⌕",()=>openTocTab("search"),"learning-header-button");searchButton.setAttribute("aria-label","Поиск по книге");
-  header.append(blurButton,searchButton);
-  const player=document.querySelector("#player .player-controls");
-  const bookmarkButton=button("🔖",()=>api.bookmark(),"learning-control");bookmarkButton.title="Отметить момент";bookmarkButton.setAttribute("aria-label","Отметить момент");
-  const loopButton=button("🔁",()=>{
+  const header=document.getElementById("topbar-actions")||document.querySelector(".topbar");
+  const iconButton=(name,label,callback,className)=>{const b=button("",callback,className);setIcon(b,name,{label,size:22});return b;};
+  const blurButton=iconButton("blur","Размыть или показать текст — аудирование",()=>store.update({blurTextMode:!store.options.blurTextMode}),"learning-header-button tb-button tb-reader");
+  const searchButton=iconButton("search","Поиск по книге",()=>openTocTab("search"),"learning-header-button tb-button tb-reader");
+  const loopButton=iconButton("loop","Фраза по кругу — A-B",()=>{
     const enabled=app.audio.setChunkLoop({enabled:!app.audio.chunkLoop.enabled,rate:store.options.loopRate});
     if(!enabled&&!app.audio.chunk)app.notify("Дождитесь активной фразы.");
-  },"learning-control");loopButton.title="Фраза по кругу — A-B";loopButton.setAttribute("aria-label","Фраза по кругу");
-  player.append(bookmarkButton,loopButton);
+  },"learning-header-button tb-button tb-reader");
+  const firstHeaderControl=header.firstElementChild;
+  for(const control of [blurButton,loopButton,searchButton])header.insertBefore(control,firstHeaderControl);
+  const chips=document.getElementById("player-chips")||document.querySelector("#player .player-controls");
+  const bookmarkButton=iconButton("bookmark","Отметить момент",()=>api.bookmark(),"learning-control chip-button");
+  chips.insertBefore(bookmarkButton,document.getElementById("player-more")||null);
+  const moreBody=document.getElementById("learning-more-body");
   const shadowIndicator=button("",()=>app.audio.skipShadowingPause(),"learning-shadow-indicator");shadowIndicator.hidden=true;
   document.getElementById("player").append(shadowIndicator);
-  const nightBookmark=button("🔖 Отметить момент",()=>api.bookmark(),"learning-night-bookmark");
+  const nightBookmark=button("Отметить момент",()=>api.bookmark(),"learning-night-bookmark");
   document.querySelector("#night-peek .night-controls").before(nightBookmark);
   app.audio.addEventListener("chunkloopchange",()=>loopButton.setAttribute("aria-pressed",String(app.audio.chunkLoop.enabled)));
   loopButton.setAttribute("aria-pressed","false");
@@ -394,7 +397,22 @@ export async function installLearning(app){
   rateSelect.addEventListener("change",()=>store.update({loopRate:Number(rateSelect.value)}).catch(reportError));
   const rateLabel=el("label");rateLabel.append(document.createTextNode("Скорость петли A-B"),rateSelect);settings.append(rateLabel);
   settings.append(el("p","Петля приоритетнее Shadowing. Для сна оставляйте Shadowing выключенным.","muted small"));
-  document.querySelector("#bottom-sheet-settings .settings-grid").append(settings);
+  (document.querySelector("#settings-group-study .settings-body")||document.querySelector("#bottom-sheet-settings .settings-grid")).append(settings);
+  if(moreBody){
+    const moreShadow=el("select");for(const[value,title]of[["off","Shadowing: выключен"],["auto","Shadowing: авто"],["2","Shadowing: 2 с"],["3","Shadowing: 3 с"],["4","Shadowing: 4 с"]]){const option=el("option",title);option.value=value;moreShadow.append(option);}
+    moreShadow.setAttribute("aria-label","Пауза для повтора Shadowing");
+    moreShadow.addEventListener("change",()=>store.update({shadowingPause:moreShadow.value}).catch(reportError));
+    const vocabButton=button("Словарь главы",()=>{
+      const details=container.querySelector(".learning-chapter-vocab");
+      if(!details){app.notify("Словарь главы появится после загрузки текста.");return;}
+      app.closeSheets();details.open=true;app.reader.follow=false;app.reader.returnButton.hidden=false;
+      app.reader.setChromeHidden?.(false);details.scrollIntoView({block:"start",behavior:"smooth"});
+    });
+    vocabButton.prepend(icon("list",{size:18}));
+    const bookmarksButton=button("Закладки",()=>openTocTab("bookmarks"));bookmarksButton.prepend(icon("bookmark",{size:18}));
+    moreBody.append(moreShadow,vocabButton,bookmarksButton);
+    api.moreShadowSelect=moreShadow;
+  }
 
   const toc=document.getElementById("bottom-sheet-toc"),tocList=document.getElementById("toc-list");
   const tocNav=el("nav",undefined,"learning-tabs"),panels={chapters:tocList,bookmarks:el("div"),search:el("div")},tocButtons=new Map();
@@ -574,7 +592,7 @@ export async function installLearning(app){
   const queueRefresh=()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>api.refresh().catch(reportError),80);};
   const applyOptions=()=>{
     for(const input of settings.querySelectorAll("[data-learning-setting]"))input.checked=store.options[input.dataset.learningSetting];
-    shadowSelect.value=String(store.options.shadowingPause);rateSelect.value=String(store.options.loopRate);
+    shadowSelect.value=String(store.options.shadowingPause);rateSelect.value=String(store.options.loopRate);if(api.moreShadowSelect)api.moreShadowSelect.value=String(store.options.shadowingPause);
     if(app.audio.shadowMode!==store.options.shadowingPause)app.audio.setShadowingPause(store.options.shadowingPause);
     if(app.audio.chunkLoop.enabled&&app.audio.chunkLoop.rate!==store.options.loopRate)app.audio.setChunkLoop({enabled:true,rate:store.options.loopRate});
     if(state.occurrences)applySrsHighlight(container,state.occurrences,store.options.highlightSrsWords);

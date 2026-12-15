@@ -1,4 +1,5 @@
 import { fetchJSON, resolvePath } from "./storage.js";
+import { icon, immersiveStep, isInteractiveTarget } from "./icons.js";
 
 const node = (tag, text, className) => {
   const result = document.createElement(tag);
@@ -156,6 +157,9 @@ export class Reader {
     this.follow = true;
     this.lastTime = 0;
     this.lastScrollChunk = -1;
+    this.immersive = { last: 0, travel: 0, hidden: false };
+    this.programmaticUntil = 0;
+    this.playIcon = icon("play", { size: 18 });
 
     const suspend = () => {
       if (!this.book) return;
@@ -172,6 +176,10 @@ export class Reader {
           .includes(event.key)) suspend();
     });
     this.returnButton.addEventListener("click", () => this.returnToCurrent());
+    this.scroll.addEventListener("scroll", () => this.handleImmersiveScroll(), { passive: true });
+    this.scroll.addEventListener("click", event => {
+      if (this.immersive.hidden && !isInteractiveTarget(event.target)) this.setChromeHidden(false);
+    });
     this.container.addEventListener("click", event => this.handleClick(event));
     this.container.addEventListener("dblclick", event => {
       const chunk = event.target.closest("[data-chunk-index]");
@@ -199,12 +207,29 @@ export class Reader {
     this.lastScrollChunk = -1;
     this.follow = true;
     this.returnButton.hidden = true;
+    this.setChromeHidden(false);
     this.container.replaceChildren(node("p", "Загрузка главы…", "reader-loading"));
   }
 
   updateSettings(settings) {
     this.settings = settings;
+    if (settings.immersiveScroll === false && this.immersive.hidden) this.setChromeHidden(false);
     this.sync(this.lastTime);
+  }
+
+  setChromeHidden(hidden) {
+    this.immersive = { last: this.scroll.scrollTop, travel: 0, hidden: Boolean(hidden) };
+    document.dispatchEvent(new CustomEvent("ear:immersive", { detail: { hidden: Boolean(hidden) } }));
+  }
+
+  handleImmersiveScroll() {
+    const top = this.scroll.scrollTop;
+    if (performance.now() < this.programmaticUntil) { this.immersive.last = top; return; }
+    const enabled = this.settings?.immersiveScroll !== false;
+    const next = immersiveStep(this.immersive, top, { enabled });
+    const changed = next.hidden !== this.immersive.hidden;
+    this.immersive = next;
+    if (changed) document.dispatchEvent(new CustomEvent("ear:immersive", { detail: { hidden: next.hidden } }));
   }
 
   chapterAt(timeMs) {
@@ -392,7 +417,8 @@ export class Reader {
         span.append(document.createTextNode(chunk.text.slice(offset)));
       }
 
-      const play = node("button", "▶", "chunk-play");
+      const play = node("button", undefined, "chunk-play");
+      play.append(this.playIcon.cloneNode(true));
       play.type = "button";
       play.dataset.seekChunk = String(ci);
       play.setAttribute("aria-label", "Перейти к началу этой фразы");
@@ -402,7 +428,9 @@ export class Reader {
 
     this.container.lang = "en";
     this.container.replaceChildren(fragment);
+    this.programmaticUntil = performance.now() + 120;
     if (this.follow) this.scroll.scrollTop = 0;
+    this.immersive = { last: this.scroll.scrollTop, travel: 0, hidden: this.immersive.hidden };
   }
 
   activeChunkAt(timeMs) {
@@ -502,6 +530,7 @@ export class Reader {
         relative <= this.scroll.clientHeight * 0.52) return;
 
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.programmaticUntil = performance.now() + (reduced ? 200 : 900);
     this.scroll.scrollTo({
       top: Math.max(0, this.scroll.scrollTop + relative - desired),
       behavior: reduced ? "auto" : "smooth"

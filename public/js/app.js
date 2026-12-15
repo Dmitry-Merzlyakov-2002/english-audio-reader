@@ -6,6 +6,10 @@ import {
 import { AudioEngine } from "./audio.js";
 import { Library } from "./library.js";
 import { Reader } from "./reader.js";
+import {
+  THEMES, FONT_STYLES, icon, setIcon, mountStaticIcons, mountDecor, installEmojiIcons,
+  miniPlayerVisible, extractDominantColors, applyAmbient, streakFromHistory, FALLBACK_AMBIENT
+} from "./icons.js";
 
 
 export class OverlayHistory {
@@ -163,6 +167,8 @@ async function start() {
   let nightTimer = null;
   let seeking = false;
   let pageInactive = false;
+  let currentCover = "";
+  let ambientRequest = 0;
 
   const audio = new AudioEngine();
   const wake = new ScreenAwake({
@@ -178,16 +184,15 @@ async function start() {
   });
   const overlayObserver = new MutationObserver(() => { overlayHistory.sync(); wake.update(); });
   overlayObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "hidden"] });
-  const comfortGrid = document.querySelector("#bottom-sheet-settings .settings-grid");
-  const comfort = make("section", undefined, "comfort-settings");
-  comfort.append(make("h3", "Комфорт Samsung / Android"));
+  const settingsBody = id => document.querySelector(`#settings-group-${id} .settings-body`) ||
+    document.querySelector("#bottom-sheet-settings .settings-grid");
   const comfortControls = [
-    ["keepScreenAwake", "checkbox", "Не гасить экран при чтении с аудио"],
-    ["smartResume", "checkbox", "Умное продолжение после долгой паузы"],
-    ["bluetoothOffsetMs", "range", "Сдвиг подсветки (Bluetooth)"],
-    ["oledDimmer", "range", "Ночной диммер OLED"]
+    ["keepScreenAwake", "checkbox", "Не гасить экран при чтении с аудио", "audio"],
+    ["smartResume", "checkbox", "Умное продолжение после долгой паузы", "audio"],
+    ["bluetoothOffsetMs", "range", "Сдвиг подсветки (Bluetooth)", "audio"],
+    ["oledDimmer", "range", "Ночной диммер OLED (тема Rammstein)", "appearance"]
   ];
-  for (const [key, type, text] of comfortControls) {
+  for (const [key, type, text, group] of comfortControls) {
     const label = make("label", undefined, type === "checkbox" ? "check" : "comfort-range");
     const input = make("input"); input.id = "setting-" + key; input.type = type;
     const caption = make("span", text); caption.id = "caption-" + key;
@@ -196,14 +201,13 @@ async function start() {
       input.max = key === "oledDimmer" ? "100" : "300";
       input.step = key === "oledDimmer" ? "5" : "25";
     }
-    label.append(caption, input); comfort.append(label);
+    label.append(caption, input); settingsBody(group).append(label);
     input.addEventListener(type === "range" ? "input" : "change", () => {
       settings[key] = type === "checkbox" ? input.checked : Number(input.value);
       applySettings(); persistSettings();
     });
   }
-  comfort.append(make("p", "Если текст бежит чуть раньше звука в наушниках — сдвиньте в минус (−150…−200 мс). Ночное подглядывание всегда отпускает экран, независимо от Wake Lock.", "muted small"));
-  comfortGrid.append(comfort);
+  settingsBody("audio").append(make("p", "Если текст бежит чуть раньше звука в наушниках — сдвиньте в минус (−150…−200 мс). Ночное подглядывание всегда отпускает экран, независимо от Wake Lock.", "muted small"));
 
   const activeTime = () => audio.loaded ? audio.timeMs : textTimeMs;
 
@@ -252,21 +256,42 @@ async function start() {
     return settingsChain;
   }
 
-  function updatePlayerVisibility() {
-    $("player").hidden = view !== "reader" && !audio.playing;
-    $("player").classList.toggle("mini", view !== "reader");
+  let miniCover = "";
+  function updateMiniPlayer() {
+    const visible = miniPlayerVisible({ playing: audio.playing, view });
+    $("mini-player").hidden = !visible;
+    if (!visible) return;
+    const title = currentMeta?.chapters[indexAt(activeTime())]?.m4b_title || currentBook?.title || "Аудио";
+    if ($("mini-title").textContent !== title) $("mini-title").textContent = title;
+    const cover = currentCover || "./icons/icon.svg";
+    if (miniCover !== cover) { miniCover = cover; $("mini-cover").src = cover; }
+    if ($("mini-toggle").dataset.iconName !== "pause") setIcon($("mini-toggle"), "pause", { label: "Пауза", size: 24 });
   }
 
+  function updatePlayerVisibility() {
+    $("player").hidden = view !== "reader";
+    $("player").dataset.playing = String(audio.playing);
+    updateMiniPlayer();
+  }
+
+  function setImmersiveHidden(hidden) {
+    $("app").classList.toggle("immersive-hidden", Boolean(hidden) && view === "reader" && settings.immersiveScroll);
+  }
+  document.addEventListener("ear:immersive", event => setImmersiveHidden(event.detail?.hidden));
+
+  const VIEWS = ["library", "reader", "srs", "profile"];
   function navigate(nextView) {
-    if (!["library", "reader", "srs"].includes(nextView)) return;
+    if (!VIEWS.includes(nextView)) return;
     view = nextView;
-    for (const name of ["library", "reader", "srs"]) {
+    for (const name of VIEWS) {
       $("view-" + name).hidden = name !== view;
     }
+    $("app").dataset.screen = view;
     document.querySelectorAll("[data-view]").forEach(button => {
       if (button.dataset.view === view) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
+    if (view !== "reader") $("app").classList.remove("immersive-hidden");
     updatePlayerVisibility();
     wake.update();
     if (view === "reader") {
@@ -275,6 +300,7 @@ async function start() {
     if (view === "library") {
       library.refresh().catch(error => notify(error.message));
     }
+    if (view === "profile") renderProfile().catch(error => notify(error.message));
     emit("ear:navigate", { view });
   }
 
@@ -375,6 +401,7 @@ async function start() {
     onOpen: openBook,
     onBeforeAudioChange: beforeAudioChange,
     onAudioChanged: afterAudioChange,
+    getLastBookId: () => settings.lastBookId,
     onBookRemoved: async bookId => {
       if (currentBook?.book_id !== bookId) return;
       await saveProgress(); audio.unload(); reader.clearBook();
@@ -387,23 +414,30 @@ async function start() {
     notify
   });
 
+  const THEME_COLORS = {
+    rammstein: "#000000", "rusty-parchment": "#f3ead8", "rusty-lake": "#0f1715",
+    "midnight-glow": "#0b0c10", "editorial-light": "#ffffff"
+  };
+  let decorTheme = "";
   function applySettings() {
     settings = normalizeSettings(settings);
     const root = document.documentElement;
     root.dataset.theme = settings.theme;
+    root.dataset.font = settings.fontStyle;
     root.dataset.speakers = String(settings.speakers);
     root.dataset.simplified = String(settings.simplified);
+    root.dataset.immersive = String(settings.immersiveScroll);
     root.style.setProperty("--font-size", settings.fontSize + "px");
     root.style.setProperty("--line-height", String(settings.lineHeight));
-    const themeColors = {
-      oled: "#000000",
-      sepia: "#e8dcc5",
-      light: "#f2f0e9"
-    };
     document.querySelector('meta[name="theme-color"]')
-      .setAttribute("content", themeColors[settings.theme]);
+      .setAttribute("content", THEME_COLORS[settings.theme]);
+    if (decorTheme !== settings.theme) {
+      decorTheme = settings.theme;
+      for (const id of ["view-library", "view-srs", "view-profile"]) mountDecor($(id), settings.theme);
+    }
 
     $("setting-theme").value = settings.theme;
+    $("setting-font-style").value = settings.fontStyle;
     $("setting-font").value = settings.fontSize;
     $("font-value").textContent = settings.fontSize + " px";
     $("setting-line").value = settings.lineHeight;
@@ -411,6 +445,7 @@ async function start() {
     $("setting-karaoke").checked = settings.karaoke;
     $("setting-speakers").checked = settings.speakers;
     $("setting-simplified").checked = settings.simplified;
+    $("setting-immersiveScroll").checked = settings.immersiveScroll;
     $("setting-rate").value = settings.rate.toFixed(2);
     $("rate-indicator").textContent = settings.rate.toFixed(2) + "×";
     audio.setRate(settings.rate);
@@ -422,9 +457,11 @@ async function start() {
       if (type === "checkbox") input.checked = settings[key]; else input.value = settings[key];
     }
     $("caption-bluetoothOffsetMs").textContent = "Сдвиг подсветки (Bluetooth): " + settings.bluetoothOffsetMs + " мс";
-    $("caption-oledDimmer").textContent = "Ночной диммер OLED: " + settings.oledDimmer + "%";
+    $("caption-oledDimmer").textContent = "Ночной диммер OLED (тема Rammstein): " + settings.oledDimmer + "%";
+    if (!settings.immersiveScroll) $("app").classList.remove("immersive-hidden");
     wake.update();
     reader.updateSettings(settings);
+    if (view === "profile") renderProfile().catch(() => {});
     emit("ear:settingschange", { ...settings });
   }
 
@@ -502,7 +539,9 @@ async function start() {
 
       const coverUrl = await storage.getBookCoverUrl(book).catch(() => "");
       if (generation !== openGeneration) return;
+      currentCover = coverUrl || "";
       audio.setBook(book, coverUrl || "./icons/icon.svg");
+      updateAmbient(coverUrl);
       audio.setChapter(meta.chapters[indexAt(textTimeMs)]);
       reader.setBook(book, meta, resolvePath(book.meta_url));
       reader.lastTime = textTimeMs;
@@ -557,11 +596,20 @@ async function start() {
     }
   }
 
+  function updateAmbient(coverUrl) {
+    const request = ++ambientRequest;
+    applyAmbient(document.documentElement, FALLBACK_AMBIENT);
+    if (!coverUrl) return;
+    extractDominantColors(coverUrl).then(colors => {
+      if (request === ambientRequest) applyAmbient(document.documentElement, colors);
+    }).catch(() => {});
+  }
+
   function sleepLabel() {
-    if (audio.sleep.mode === "off") return "Сон: выкл.";
-    if (audio.sleep.mode === "chapter") return "До конца главы";
+    if (audio.sleep.mode === "off") return "";
+    if (audio.sleep.mode === "chapter") return "Глава";
     const remaining = Math.max(0, audio.sleep.deadlineMs - Date.now());
-    return "Сон: " + formatTime(remaining);
+    return formatTime(remaining);
   }
 
   function updateUI(force = false) {
@@ -587,11 +635,15 @@ async function start() {
     $("chapter-seek").disabled = !audio.loaded;
 
     document.querySelectorAll('[data-action="play"]').forEach(button => {
-      button.textContent = audio.playing ? "Ⅱ" : "▶";
+      if (button.dataset.icon) {
+        const name = audio.playing ? "pause" : "play";
+        if (button.dataset.iconName !== name) setIcon(button, name, { size: Number(button.dataset.iconSize) || 22 });
+      } else button.textContent = audio.playing ? "Ⅱ" : "▶";
       button.setAttribute("aria-label", audio.playing ? "Пауза" : "Воспроизвести");
     });
 
-    $("sleep-indicator").textContent = sleepLabel();
+    const sleepText = sleepLabel();
+    if ($("sleep-label").textContent !== sleepText) $("sleep-label").textContent = sleepText;
     $("night-clock").textContent = new Date().toLocaleTimeString("ru-RU", {
       hour: "2-digit",
       minute: "2-digit"
@@ -696,6 +748,8 @@ async function start() {
 
   const controls = [
     ["setting-theme", "theme", element => element.value],
+    ["setting-font-style", "fontStyle", element => element.value],
+    ["setting-immersiveScroll", "immersiveScroll", element => element.checked],
     ["setting-font", "fontSize", element => Number(element.value)],
     ["setting-line", "lineHeight", element => Number(element.value)],
     ["setting-karaoke", "karaoke", element => element.checked],
@@ -885,6 +939,150 @@ async function start() {
     }
   });
 
+  // ----- Block 9A: icons, mini-player, more sheet, profile and settings groups -----
+  mountStaticIcons(document);
+  setIcon($("sleep-indicator"), "moon", { label: "Таймер сна и ночной режим", size: 18 });
+  setIcon($("mini-toggle"), "pause", { label: "Пауза", size: 24 });
+  installEmojiIcons(document.body);
+  $("mini-open").addEventListener("click", () => navigate("reader"));
+  $("mini-toggle").addEventListener("click", () => { audio.pause(); updateUI(true); });
+  $("player-more").addEventListener("click", () => openSheet("bottom-sheet-more"));
+  $("more-settings").addEventListener("click", () => showSettings());
+  $("library-add").addEventListener("click", () => library.openImportPicker?.());
+
+  function saveTextFile(text, name, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    const anchor = make("a"); anchor.href = url; anchor.download = name;
+    document.body.append(anchor); anchor.click(); anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  const localDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const field = (parent, label, control, checkbox = false) => {
+    const wrapper = make("label", undefined, checkbox ? "check" : undefined);
+    if (checkbox) wrapper.append(control, document.createTextNode(label));
+    else wrapper.append(make("span", label), control);
+    parent.append(wrapper); return control;
+  };
+  const checkbox = () => { const input = make("input"); input.type = "checkbox"; return input; };
+  const selectOf = options => {
+    const select = make("select");
+    for (const [value, text] of options) { const option = make("option", text); option.value = String(value); select.append(option); }
+    return select;
+  };
+
+  const autopause = field(settingsBody("audio"), "Автопауза при открытии слова", checkbox(), true); autopause.id = "setting-autopause";
+  autopause.addEventListener("change", () => {
+    const dictionary = window.earApp?.dictionary;
+    if (!dictionary) { notify("Словарь ещё загружается."); autopause.checked = true; return; }
+    dictionary.setOptions({ autoPauseOnWordTap: autopause.checked }).catch(error => notify(error.message));
+  });
+  const study = settingsBody("study");
+  const autoDifficulty = field(study, "Авто-усложнение карточек", checkbox(), true); autoDifficulty.id = "setting-srs-autoDifficulty";
+  const tabBadge = field(study, "Число повторов на вкладке «Слова»", checkbox(), true); tabBadge.id = "setting-srs-showTabBadge";
+  const newPerDay = field(study, "Новых слов в день", selectOf([5, 10, 15, 20, 25, 30].map(n => [n, String(n)]))); newPerDay.id = "setting-srs-newCardsPerDay";
+  const retention = field(study, "Целевая запоминаемость", selectOf([[0.8, "80%"], [0.85, "85%"], [0.9, "90%"], [0.95, "95%"]])); retention.id = "setting-srs-desiredRetention";
+  const srsControls = [[autoDifficulty, "autoDifficulty", "checked"], [tabBadge, "showTabBadge", "checked"], [newPerDay, "newCardsPerDay", "value"], [retention, "desiredRetention", "value"]];
+  for (const [control, key, prop] of srsControls) {
+    control.addEventListener("change", () => {
+      const srs = window.earApp?.srs;
+      if (!srs) { notify("Тренажёр ещё загружается."); return; }
+      const value = prop === "checked" ? control.checked : Number(control.value);
+      srs.setOptions({ [key]: value }).catch(error => { notify(error.message); syncExternalSettings(); });
+    });
+  }
+  async function syncExternalSettings() {
+    const dictionary = window.earApp?.dictionary, srs = window.earApp?.srs;
+    if (dictionary) { await dictionary.ready; autopause.checked = dictionary.options.autoPauseOnWordTap; }
+    if (srs) {
+      await srs.ready;
+      const options = srs.options;
+      for (const [control, key, prop] of srsControls) {
+        if (prop === "checked") control.checked = Boolean(options[key]);
+        else control.value = String(options[key]);
+      }
+    }
+  }
+  document.addEventListener("ear:dictionaryready", () => syncExternalSettings().catch(() => {}));
+  document.addEventListener("ear:srsready", () => syncExternalSettings().catch(() => {}));
+  $("settings-open").addEventListener("click", () => syncExternalSettings().catch(() => {}));
+
+  const memory = settingsBody("memory");
+  const memoryActions = make("div", undefined, "button-row");
+  const needSrs = () => { const srs = window.earApp?.srs; if (!srs) throw new Error("Тренажёр ещё загружается."); return srs; };
+  const action = (label, handler) => {
+    const buttonNode = make("button", label); buttonNode.type = "button";
+    buttonNode.addEventListener("click", () => Promise.resolve().then(handler).catch(error => notify(error.message)));
+    memoryActions.append(buttonNode); return buttonNode;
+  };
+  action("JSON-бэкап всех данных", async () => saveTextFile(JSON.stringify(await needSrs().exportFullBackup(), null, 2), `ear_full_backup_${localDate()}.json`, "application/json"));
+  action("CSV для Anki", async () => saveTextFile(await needSrs().exportAnkiCSV(), `ear_srs_anki_${localDate()}.csv`, "text/csv;charset=utf-8"));
+  action("Обновить старые слова из словаря v2", async () => {
+    const result = await needSrs().enrichCardsFromDict(progress => { if (progress.total) notify(`Слова: ${progress.completed} / ${progress.total}`); });
+    notify(`Готово: дополнено ${result.updated}, ошибок ${result.failed}.`);
+  });
+  const backupFile = make("input"); backupFile.type = "file"; backupFile.accept = ".json,application/json"; backupFile.hidden = true;
+  backupFile.addEventListener("change", async () => {
+    const file = backupFile.files?.[0]; backupFile.value = "";
+    if (!file) return;
+    try {
+      if (file.size > 25 * 1048576) throw new Error("Файл больше 25 МиБ.");
+      if (!window.confirm("Объединить полный бэкап с текущими данными без удаления новых записей?")) return;
+      const summary = await needSrs().importFullBackup(JSON.parse(await file.text()));
+      notify(`Импорт: карточек ${summary.cards}, пропущено более новых ${summary.skipped}. Перезапустите приложение для всех настроек.`);
+    } catch (error) { notify(error.message); }
+  });
+  action("Импорт полного бэкапа", () => backupFile.click());
+  memory.prepend(memoryActions, backupFile);
+
+  // Profile
+  const profileRoot = $("profile-root");
+  const profileCache = { chapters: 0 };
+  async function profileStats() {
+    const [cards, progress, srsRecord] = await Promise.all([
+      storage.all("srs_cards"), storage.all("progress"), storage.get("settings", "srs")
+    ]);
+    const active = cards.filter(card => card.status !== "known");
+    const mastered = cards.filter(card => card.status === "known" || card.fsrs_state === "mastered").length;
+    const chapters = progress.reduce((sum, item) => sum + Math.max(0, Number(item.chapter_index) || 0), 0);
+    const streak = streakFromHistory(srsRecord?.value?.history || {});
+    return { total: cards.length, active: active.length, mastered, chapters, streak };
+  }
+  function setAppearance(patch) { Object.assign(settings, patch); applySettings(); persistSettings(); }
+  async function renderProfile() {
+    const stats = await profileStats();
+    const card = make("section", undefined, "profile-card");
+    const streak = make("div", undefined, "profile-streak");
+    streak.append(icon("flame", { size: 24 }), make("span", `Серия: ${stats.streak} дн.`));
+    const grid = make("div", undefined, "profile-stats");
+    for (const [value, label] of [[stats.active, "в изучении"], [stats.mastered, "освоено"], [stats.chapters, "глав прочитано"]]) {
+      const item = make("div", undefined, "profile-stat"); item.append(make("strong", String(value)), make("span", label)); grid.append(item);
+    }
+    const progress = make("progress", undefined, "profile-progress");
+    progress.max = Math.max(1, stats.total); progress.value = stats.mastered;
+    progress.setAttribute("aria-label", "Доля освоенных слов");
+    card.append(streak, grid, progress, make("p", stats.total ? `Освоено ${stats.mastered} из ${stats.total} слов` : "Добавьте первые слова из книги", "muted small"));
+    const mood = make("section", undefined, "profile-mood");
+    mood.append(make("h2", "Настроение"));
+    const strip = make("div", undefined, "mood-strip");
+    for (const theme of THEMES) {
+      const swatch = make("button", undefined, "theme-swatch swatch-" + theme.id); swatch.type = "button";
+      swatch.dataset.themePick = theme.id; swatch.setAttribute("aria-pressed", String(settings.theme === theme.id));
+      swatch.setAttribute("aria-label", `${theme.name} · ${theme.subtitle}`);
+      swatch.append(make("i"), make("span", theme.short));
+      swatch.addEventListener("click", () => setAppearance({ theme: theme.id }));
+      strip.append(swatch);
+    }
+    const toggle = make("div", undefined, "font-toggle");
+    for (const font of FONT_STYLES) {
+      const item = make("button", font.name); item.type = "button"; item.dataset.fontPick = font.id;
+      item.setAttribute("aria-pressed", String(settings.fontStyle === font.id));
+      item.addEventListener("click", () => setAppearance({ fontStyle: font.id }));
+      toggle.append(item);
+    }
+    mood.append(strip, toggle);
+    profileRoot.replaceChildren(card, mood);
+  }
+
   const api = {
     version: "3.0",
     storage,
@@ -938,7 +1136,6 @@ async function start() {
       const book = library.find(settings.lastBookId);
       $("resume-button").textContent =
         `Продолжить: ${book.title} · глава ${progress.chapter_index + 1}`;
-      $("resume-box").hidden = false;
     }
   }
 
