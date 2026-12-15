@@ -1,7 +1,8 @@
 "use strict";
 
-const SHELL_CACHE = "ear-shell-v6b-1";
-const DATA_CACHE = "ear-data-v5-1";
+const SHELL_CACHE = "ear-shell-v8-1";
+const DATA_CACHE = "ear-data-v7b-1";
+const EXT_CACHE = "ear-dict-ext-v7b-1";
 const SHELL_PATHS = [
   "./",
   "./index.html",
@@ -47,6 +48,7 @@ self.addEventListener("activate", event => {
   event.waitUntil((async () => {
     const names = await caches.keys();
     await Promise.all(names.filter(name => name.startsWith("ear-shell-") && name !== SHELL_CACHE).map(name => caches.delete(name)));
+    try { await caches.delete("ear-data-v5-1"); } catch { /* Optional v1 cleanup. */ }
     await self.clients.claim();
   })());
 });
@@ -95,6 +97,12 @@ self.addEventListener("fetch", event => {
   const url = new URL(request.url);
   if (!["http:", "https:"].includes(url.protocol) || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   if (request.mode === "navigate") { event.respondWith(navigation(request)); return; }
+  const dictRelative = url.pathname.slice(new URL("./data/dict/", scope).pathname.length);
+  if (url.pathname.startsWith(new URL("./data/dict/", scope).pathname) &&
+      /^(?:(?:en_ext|ru_ext)\/|(?:forms_ext|phrases_ext|phrases_index_ext)[^/]*\.json$)/.test(dictRelative)) {
+    event.respondWith(cacheFirst(request, EXT_CACHE).catch(() => Response.error()));
+    return;
+  }
   if (url.pathname.startsWith(dataPrefix)) {
     event.respondWith(cacheFirst(request, DATA_CACHE, url.href === scoped("./data/library.json")));
     return;

@@ -2,975 +2,629 @@ import { normalizeSettings } from "./storage.js";
 
 export const DEFAULT_INTERVALS = Object.freeze([1, 24, 168, 336, 720, 2160]);
 const STORE_NAMES = ["settings", "progress", "bookmarks", "srs_cards"];
-const TAGS = ["Книга", "C2 Оригинал", "IELTS Listening", "IELTS Reading", "IELTS Writing", "IELTS Speaking"];
-const MAX_HOURS = 87600;
+const DAY = 86400000, MINUTE = 60000, MAX_HOURS = 87600;
 const clone = value => structuredClone(value);
-const keyText = value => String(value ?? "").normalize("NFKC").toLocaleLowerCase("en").replace(/[’‘ʼ]/g, "'").trim();
-const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-const node = (tag, text, className) => {
-  const el = document.createElement(tag);
-  if (text !== undefined) el.textContent = text;
-  if (className) el.className = className;
-  return el;
-};
-const button = (text, callback, className) => {
-  const el = node("button", text, className);
-  el.type = "button";
-  el.addEventListener("click", () => {
-    try { Promise.resolve(callback()).catch(error => document.dispatchEvent(new CustomEvent("ear:srserror", { detail: error }))); }
-    catch (error) { document.dispatchEvent(new CustomEvent("ear:srserror", { detail: error })); }
-  });
-  return el;
-};
-
+const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
+const num = (x,f=0) => Number.isFinite(x) ? x : f;
+const int = (x,f=0) => Math.max(0,Math.trunc(num(x,f)));
+const keyText = value => String(value ?? "").normalize("NFKC").toLocaleLowerCase("en").replace(/[’‘ʼ]/g,"'").trim();
+const plain = v => v && typeof v === "object" && !Array.isArray(v);
+const finiteNonnegative = v => Number.isFinite(v) && v >= 0;
+export const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+const emit = (type,detail) => document.dispatchEvent(new CustomEvent(type,{detail}));
+const node = (tag,text,className) => {const e=document.createElement(tag);if(text!==undefined)e.textContent=String(text);if(className)e.className=className;return e;};
+const button = (text,fn,className) => {const e=node("button",text,className);e.type="button";e.addEventListener("click",()=>{try{Promise.resolve(fn()).catch(report);}catch(err){report(err);}});return e;};
+const report = e => emit("ear:srserror",e);
 export function validateIntervals(values) {
-  if (!Array.isArray(values) || !values.length || values.length > 30 ||
-      values.some((value, index) => !Number.isFinite(value) || value <= 0 || value > MAX_HOURS ||
-        (index > 0 && value <= values[index - 1]))) {
-    throw new Error("Укажите от 1 до 30 возрастающих интервалов: больше нуля, не более 10 лет каждый.");
-  }
+  if(!Array.isArray(values)||!values.length||values.length>30||values.some((v,i)=>!Number.isFinite(v)||v<=0||v>MAX_HOURS||(i&&v<=values[i-1])))throw Error("Нужны возрастающие положительные интервалы (до 10 лет).");
   return [...values];
 }
-
-export function normalizeSRSSettings(value = {}) {
-  const intervalsHours = validateIntervals(value.intervalsHours ?? [...DEFAULT_INTERVALS]);
-  const dailyLimit = value.dailyLimit ?? 20;
-  if (!Number.isInteger(dailyLimit) || dailyLimit < 0 || dailyLimit > 10000) throw new Error("Дневной ориентир: целое число от 0 до 10000.");
-  const history = {};
-  if (value.history && typeof value.history === "object" && !Array.isArray(value.history)) {
-    for (const [date, count] of Object.entries(value.history).sort().slice(-35)) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isInteger(count) && count >= 0) history[date] = count;
-    }
+function datedMap(source,arrays=false){
+  const out={};
+  if(plain(source))for(const [date,value]of Object.entries(source).sort().slice(-35)){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date))continue;
+    if(arrays&&Array.isArray(value))out[date]=[...new Set(value.filter(x=>typeof x==="string"))].slice(0,10000);
+    else if(!arrays&&Number.isInteger(value)&&value>=0)out[date]=value;
   }
-  return { intervalsHours, dailyLimit, history };
+  return out;
 }
-
-export function intervalAt(stage, intervals) {
-  const index = Math.max(0, Math.trunc(Number(stage) || 0));
-  if (index < intervals.length) return intervals[index];
-  return Math.min(MAX_HOURS, intervals.at(-1) * 1.5 ** Math.min(100, index - intervals.length + 1));
+export function normalizeSRSSettings(v={}){
+  if(!plain(v))throw Error("Неверные настройки SRS.");
+  const bounded=(name,f,a,b,integer=false)=>{const n=v[name]??f;if(!Number.isFinite(n)||n<a||n>b||(integer&&!Number.isInteger(n)))throw Error("Некорректная настройка: "+name);return n;};
+  const steps=v.learningStepsMinutes??[1,10];
+  if(!Array.isArray(steps)||!steps.length||steps.length>10||steps.some((x,i)=>!Number.isFinite(x)||x<=0||x>1440||(i&&x<=steps[i-1])))throw Error("Шаги заучивания: возрастающие минуты (1–10 шагов).");
+  const pause=v.handsFreePauseSeconds??3;if(![2,3,4,5].includes(pause))throw Error("Пауза: 2, 3, 4 или 5 секунд.");
+  return {intervalsHours:validateIntervals(v.intervalsHours??[...DEFAULT_INTERVALS]),dailyLimit:bounded("dailyLimit",20,0,10000,true),
+    history:datedMap(v.history),newHistory:datedMap(v.newHistory,true),newCardsPerDay:bounded("newCardsPerDay",10,5,30,true),
+    desiredRetention:bounded("desiredRetention",.9,.8,.95),learningStepsMinutes:[...steps],autoDifficulty:v.autoDifficulty!==false,
+    showTabBadge:v.showTabBadge===true,leechThreshold:bounded("leechThreshold",4,2,20,true),handsFreePauseSeconds:pause,
+    handsFreeExample:v.handsFreeExample===true,responseTimes:(Array.isArray(v.responseTimes)?v.responseTimes:[]).filter(x=>Number.isFinite(x)&&x>=300&&x<=120000).slice(-31),
+    bonusNew:plain(v.bonusNew)&&typeof v.bonusNew.date==="string"?{date:v.bonusNew.date,count:clamp(int(v.bonusNew.count),0,1000)}:{date:"",count:0}};
 }
-
-export function scheduleCard(card, rating, intervals, now = Date.now()) {
-  validateIntervals(intervals);
-  const next = { ...card, status: card.status || "active", updated_at: now };
-  const stage = Math.max(0, Math.trunc(Number(card.stage_index) || 0));
-  let hours;
-  if (rating === "forgot") {
-    next.stage_index = 0;
-    next.lapses = (Number(card.lapses) || 0) + 1;
-    hours = intervals[0];
-  } else if (rating === "hard") {
-    next.stage_index = stage;
-    hours = Math.max(1, intervalAt(stage, intervals) / 2);
-  } else if (rating === "remember") {
-    next.stage_index = stage + 1;
-    next.repetitions = (Number(card.repetitions) || 0) + 1;
-    hours = intervalAt(next.stage_index, intervals);
-  } else if (rating === "known") {
-    next.status = "known";
-    return next;
-  } else throw new Error("Неизвестная оценка карточки.");
-  next.status = "active";
-  next.due_at = Math.round(now + hours * 3600000);
-  next.interval_days = hours / 24;
+export function intervalAt(stage,intervals){const i=int(stage);return i<intervals.length?intervals[i]:Math.min(MAX_HOURS,intervals.at(-1)*1.5**Math.min(100,i-intervals.length+1));}
+export function migrateCard(raw,now=Date.now()){
+  const c={...raw};c.status=c.status==="known"?"known":"active";
+  const valid=["new","learning","review","relearning","mastered"];
+  if(!valid.includes(c.fsrs_state))c.fsrs_state=int(c.repetitions)===0&&int(c.lapses)===0?"new":"review";
+  c.stability=Math.max(.01,num(c.stability,Math.max(1,num(c.interval_days,1)||1)));
+  c.difficulty=clamp(num(c.difficulty,5+int(c.lapses)*.7-int(c.repetitions)*.2),1,10);
+  c.step_index=int(c.step_index);c.consecutive_good=int(c.consecutive_good);c.active_passes=int(c.active_passes);
+  c.last_review_at=Math.max(0,num(c.last_review_at,0));c.confusable_with=typeof c.confusable_with==="string"?c.confusable_with:"";
+  c.zipf=Number.isFinite(c.zipf)?c.zipf:null;
+  c.due_at=Math.max(0,num(c.due_at,now));
+  return c;
+}
+export function retrievability(card,now=Date.now()){
+  const c=migrateCard(card,now),t=Math.max(0,now-(c.last_review_at||c.updated_at||now))/DAY;
+  return 1/(1+t/(9*c.stability));
+}
+export const intervalDays = (S,R=.9) => clamp(Math.round(9*S*(1/R-1)),1,3650);
+export function studyStage(card,mode="auto"){
+  if(mode!=="auto")return mode;
+  return int(card.consecutive_good)<2?"passive":int(card.consecutive_good)===2?"active":"audio";
+}
+const ratingName = r => ({forgot:"again",remember:"good"}[r]||r);
+function reviewIntervals(c,opts,now,trainingMode="auto"){
+  const R=retrievability(c,now),D=c.difficulty;
+  const growth=(11-D)*.14*(.18+1-R);
+  const good=clamp(intervalDays(c.stability*(1+growth),opts.desiredRetention),2,3649);
+  const hard=clamp(Math.min(good-1,intervalDays(c.stability*(1+growth*.35)*.8,opts.desiredRetention)),1,3648);
+  const easy=clamp(Math.max(good+1,intervalDays(c.stability*(1+growth*1.8)*1.3,opts.desiredRetention)),3,3650);
+  const futurePasses=c.active_passes+(studyStage(c,trainingMode)!=="passive"?1:0);
+  if(c.fsrs_state==="mastered"||(futurePasses>=2&&good/(9*(1/opts.desiredRetention-1))>=90))return {hard:120,good:240,easy:365};
+  return {hard,good,easy};
+}
+// Deliberately lightweight DSR heuristic, not official FSRS weights/training.
+export function scheduleCard(raw,rating,settings={},now=Date.now(),trainingMode="auto"){
+  rating=ratingName(rating);
+  if(!["again","hard","good","easy","known"].includes(rating))throw Error("Неизвестная оценка карточки.");
+  const opts=normalizeSRSSettings(Array.isArray(settings)?{intervalsHours:settings}:settings);
+  const c=migrateCard(raw,now),next={...c,updated_at:now};
+  if(rating==="known")return {...next,status:"known"};
+  next.status="active";next.last_review_at=now;
+  const long=["review","mastered"].includes(c.fsrs_state),success=["good","easy"].includes(rating);
+  next.difficulty=clamp(c.difficulty*.96+5*.04+({again:.8,hard:.25,good:-.1,easy:-.45}[rating]),1,10);
+  next.consecutive_good=rating==="again"?0:success?c.consecutive_good+1:c.consecutive_good;
+  next.repetitions=int(c.repetitions)+(success?1:0);next.lapses=int(c.lapses)+(rating==="again"&&long?1:0);
+  if(success&&studyStage(c,trainingMode)!=="passive")next.active_passes=c.active_passes+1;
+  let ms;
+  const steps=opts.learningStepsMinutes;
+  if(rating==="again"){
+    next.fsrs_state=long||c.fsrs_state==="relearning"?"relearning":"learning";
+    next.step_index=0;ms=steps[0]*MINUTE;
+    if(long)next.stability=Math.max(.1,c.stability*(.3+.2*retrievability(c,now)));
+  }else if(!long){
+    if(rating==="easy"||(rating==="good"&&((c.fsrs_state!=="new"&&c.step_index>=steps.length-1)||steps.length===1))){
+      next.fsrs_state="review";next.step_index=0;
+      next.stability=c.fsrs_state==="relearning"?Math.max(1,c.stability):rating==="easy"?4:1;
+      ms=(rating==="easy"?Math.max(4,intervalDays(next.stability,opts.desiredRetention)):c.fsrs_state==="relearning"?intervalDays(next.stability,opts.desiredRetention):1)*DAY;
+    }else{
+      next.fsrs_state=c.fsrs_state==="relearning"?"relearning":"learning";
+      next.step_index=rating==="good"?Math.min(steps.length-1,c.fsrs_state==="new"?1:c.step_index+1):c.step_index;
+      ms=(rating==="hard"?(steps[c.step_index]??steps[0])+((steps[Math.min(c.step_index+1,steps.length-1)]??steps[0])-(steps[c.step_index]??steps[0]))/2:steps[next.step_index])*MINUTE;
+    }
+  }else{
+    const days=reviewIntervals(c,opts,now,trainingMode)[rating];
+    // Derive S from the chosen interval using the requested inverse curve.
+    next.stability=Math.max(.1,days/(9*(1/opts.desiredRetention-1)));
+    next.fsrs_state="review";ms=days*DAY;
+  }
+  if(success&&next.fsrs_state==="review"&&next.stability>=90&&next.active_passes>=2){next.fsrs_state="mastered";ms=clamp(ms/DAY,120,365)*DAY;}
+  next.interval_days=ms/DAY;next.due_at=Math.round(now+ms);next.stage_index=next.step_index;
   return next;
 }
-
-function escaped(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
-
-
-export function collocationSelection(chunk, wordIndex, left = wordIndex, right = wordIndex) {
-  const words = chunk?.words || [];
-  if (!words.length || !Number.isInteger(wordIndex) || wordIndex < 0 || wordIndex >= words.length) return null;
-  left = Math.max(0, Math.min(wordIndex, Math.trunc(left)));
-  right = Math.min(words.length - 1, Math.max(wordIndex, Math.trunc(right)));
-  const text = words.slice(left, right + 1).map(word => word[0]).join(" ")
-    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
-  return { wordIndex, left, right, text };
+export function initialGridPatch(){return null;}
+export function deckMatches(c,deck="Все слова"){
+  if(["Все","Все слова",null,undefined].includes(deck))return true;
+  const book=Boolean(c.book_id)||c.tags?.some(t=>t==="Книга"||t==="C2 Оригинал");
+  if(deck==="Книга")return book;
+  if(deck==="IELTS")return !book||c.tags?.includes("IELTS");
+  return c.tags?.includes(deck)||false;
 }
-export function expandCollocation(chunk, selection, direction) {
-  if (!selection) return null;
-  return collocationSelection(chunk, selection.wordIndex,
-    direction === "left" ? selection.left - 1 : direction === "reset" ? selection.wordIndex : selection.left,
-    direction === "right" ? selection.right + 1 : direction === "reset" ? selection.wordIndex : selection.right);
+export function newAllowance(options,now=Date.now()){
+  const date=dayKey(new Date(now));return Math.max(0,options.newCardsPerDay+(options.bonusNew.date===date?options.bonusNew.count:0)-(options.newHistory[date]?.length||0));
 }
-export function collocationAudioFields(payload, editedContext) {
-  if (!payload?.chunk || String(editedContext).trim() !== String(payload.chunk.text).trim()) {
-    return { book_id: "", chapter_id: "", chunk_id: "", audio_start_ms: 0, audio_end_ms: 0 };
-  }
-  return { book_id: payload.bookId || "", chapter_id: payload.chapterId || "", chunk_id: payload.chunk.id || "",
-    audio_start_ms: payload.chunk.start_ms, audio_end_ms: payload.chunk.end_ms };
+export function buildQueue(cards,options,deck="Все слова",now=Date.now(),session="day"){
+  const active=cards.map(c=>migrateCard(c,now)).filter(c=>c.status!=="known"&&deckMatches(c,deck));
+  const due=active.filter(c=>c.fsrs_state!=="new"&&c.due_at<=now).sort((a,b)=>a.due_at-b.due_at);
+  const fresh=active.filter(c=>c.fsrs_state==="new").sort((a,b)=>(b.zipf??-Infinity)-(a.zipf??-Infinity)||num(a.created_at)-num(b.created_at)||a.key.localeCompare(b.key)).slice(0,newAllowance(options,now));
+  if(session==="morning")return due;
+  if(session==="return")return due.sort((a,b)=>(b.zipf??-Infinity)-(a.zipf??-Infinity)||retrievability(b,now)-retrievability(a,now)).slice(0,15);
+  const result=session==="evening"?[...fresh,...due]:[...due,...fresh];
+  return session==="warmup"?result.slice(0,10):result;
 }
-export async function playAudioFirst(card, { excerpt, dictionary, storage, rate = null, onlyWord = false, mainAudio = null, isCurrent = () => true }) {
-  if (!isCurrent()) return "cancelled";
-  if (mainAudio?.playing) mainAudio.pause();
-  excerpt.stop(); dictionary.cancelSpeech?.();
-  if (!onlyWord && card.book_id && card.audio_end_ms > card.audio_start_ms) {
-    try {
-      const audio = await storage.getAudio(card.book_id);
-      if (!isCurrent()) return "cancelled";
-      if (audio?.file && await excerpt.play(card, { rate, quiet: true })) return "book";
-    } catch { /* Missing book audio falls back to local/system TTS. */ }
-  }
-  if (!isCurrent()) return "cancelled";
-  const spoken = await dictionary.speak(card.lemma, rate ? { rate } : {});
-  return spoken ? "tts" : "unavailable";
+export function sessionForHour(hour){return hour>=5&&hour<12?"morning":hour>=12&&hour<19?"day":"evening";}
+export function medianResponse(options){const a=[...options.responseTimes].sort((a,b)=>a-b);return a.length?(a[Math.floor((a.length-1)/2)]+a[Math.floor(a.length/2)])/2:9000;}
+export function estimateMinutes(count,options){return Math.max(0,count*medianResponse(options)/60000);}
+export function activityStreak(history,now=Date.now()){
+  const d=new Date(now);if(!history[dayKey(d)])d.setDate(d.getDate()-1);
+  let n=0;while(history[dayKey(d)]>0&&n<366){n++;d.setDate(d.getDate()-1);}return n;
 }
-export async function recordFullBackup(app, count, timestamp = Date.now()) {
-  if (app.learning?.recordBackup) return app.learning.recordBackup(count, timestamp);
-  const record = await app.storage.get("settings", "learning");
-  const value = { ...(record?.value || {}), lastBackupAt: timestamp, cardsAtLastBackup: count };
-  await app.storage.put("settings", { key: "learning", value });
-  document.dispatchEvent(new CustomEvent("ear:backupdone", { detail: { lastBackupAt: timestamp, cardsAtLastBackup: count } }));
-  return value;
-}
-
-export function makeCloze(card) {
-  const context = String(card.context || "");
-  if (!context.trim()) return { text: "", matched: false, noContext: true, answer: card.surface || card.lemma || "" };
-  const targets = [...new Set([card.surface, card.lemma].filter(Boolean).map(String))].sort((a, b) => b.length - a.length);
-  for (const rawTarget of targets) {
-    const target = rawTarget.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
-    if (!target) continue;
-    const parts = target.split(/\s+/).map(part => escaped(part).replace(/[’']/g, "['’]"));
-    if (!parts.length) continue;
-    const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])(${parts.join("\\s+")})(?=$|[^\\p{L}\\p{N}])`, "giu");
-    let matched = false;
-    const text = context.replace(pattern, (_, prefix) => { matched = true; return prefix + "______"; });
-    if (matched) return { text, matched: true, noContext: false, answer: target };
-  }
-  return { text: context, matched: false, noContext: false, answer: card.surface || card.lemma || "" };
-}
-
-export function ankiCSV(cards) {
-  const quote = value => '"' + String(value ?? "").replaceAll('"', '""') + '"';
-  const rows = [["Word", "IPA", "Translation", "Context", "Context_RU", "Note", "Tags"]];
-  for (const card of cards) rows.push([card.lemma, card.ipa, card.translation, card.context, card.context_ru, card.note,
-    (card.tags || []).map(tag => String(tag).trim().replace(/\s+/g, "_")).join(" ")]);
-  return "\uFEFF" + rows.map(row => row.map(quote).join(";")).join("\r\n") + "\r\n";
-}
-
-function plain(value) { return value && typeof value === "object" && !Array.isArray(value); }
-function validRecord(record) { return plain(record) && typeof record.key === "string" && record.key.length > 0 && record.key.length <= 1000; }
-function finiteNonnegative(value) { return Number.isFinite(value) && value >= 0; }
-
-export function validateBackup(input) {
-  if (!plain(input) || input.type !== "ear_full_backup" || input.schema_version !== "1.0" || !finiteNonnegative(input.exported_at)) throw new Error("Это не полный бэкап ear_full_backup версии 1.0.");
-  const result = { type: "ear_full_backup", schema_version: "1.0", exported_at: input.exported_at };
-  for (const store of STORE_NAMES) {
-    if (!Array.isArray(input[store]) || input[store].length > 100000) throw new Error("Некорректный раздел бэкапа: " + store);
-    const seen = new Set();
-    result[store] = input[store].map(original => {
-      if (!validRecord(original) || seen.has(original.key)) throw new Error("Некорректный или повторяющийся key в " + store);
-      seen.add(original.key);
-      const record = clone(original);
-      if (store === "settings") {
-        if (!plain(record.value)) throw new Error("Некорректные настройки.");
-        if (record.key === "app") record.value = normalizeSettings(record.value);
-        if (record.key === "dictionary" && typeof record.value.autoPauseOnWordTap !== "boolean") throw new Error("Некорректная настройка автопаузы.");
-        if (record.key === "srs") record.value = normalizeSRSSettings(record.value);
-      }
-      if (store === "progress") {
-        if (record.book_id !== record.key || !Number.isInteger(record.chapter_index) || record.chapter_index < 0 ||
-            !finiteNonnegative(record.current_time_ms) || !finiteNonnegative(record.updated_at)) throw new Error("Некорректный прогресс.");
-      }
-      if (store === "bookmarks") {
-        if (typeof record.book_id !== "string") throw new Error("Некорректная закладка.");
-      }
-      if (store === "srs_cards") {
-        if (!record.key.startsWith("card:") || typeof record.lemma !== "string" || !record.lemma.trim() ||
-            !finiteNonnegative(record.due_at) || !finiteNonnegative(record.updated_at)) throw new Error("Некорректная SRS-карточка.");
-        if (record.status !== undefined && !["active", "known"].includes(record.status)) throw new Error("Неизвестный статус SRS.");
-        record.status = record.status || "active";
-        for (const field of ["stage_index", "repetitions", "lapses"]) {
-          if (record[field] !== undefined && (!Number.isInteger(record[field]) || record[field] < 0)) throw new Error("Некорректное поле SRS: " + field);
-        }
-        for (const field of ["interval_days", "ease", "audio_start_ms", "audio_end_ms", "created_at"]) {
-          if (record[field] !== undefined && !finiteNonnegative(record[field])) throw new Error("Некорректное поле SRS: " + field);
-        }
-        if (record.tags !== undefined && (!Array.isArray(record.tags) || record.tags.some(tag => typeof tag !== "string"))) throw new Error("Некорректные теги.");
-        for (const field of ["translation", "surface", "ipa", "pos", "context", "context_ru", "note", "book_id", "chapter_id", "chunk_id"]) {
-          if (record[field] !== undefined && typeof record[field] !== "string") throw new Error("Некорректный текст карточки: " + field);
-        }
-      }
-      return record;
-    });
-  }
-  return result;
-}
-
-export function initialGridPatch(card, intervals, knownKeys = new Set(), now = Date.now()) {
-  if (!card || knownKeys.has(card.key) || intervals[0] === 1 || card.status === "known" ||
-      (card.stage_index || 0) !== 0 || (card.repetitions || 0) !== 0 || (card.lapses || 0) !== 0 ||
-      !finiteNonnegative(card.created_at) || !finiteNonnegative(card.due_at) || now - card.created_at < 0 || now - card.created_at > 10000 ||
-      Math.abs(card.due_at - card.created_at - 3600000) > 250) return null;
-  return { lemma: card.lemma, due_at: Math.round(card.created_at + intervals[0] * 3600000), interval_days: intervals[0] / 24 };
-}
-
-export function planMerge(incoming, existing) {
-  const writes = Object.fromEntries(STORE_NAMES.map(store => [store, []]));
-  let skipped = 0;
-  for (const store of STORE_NAMES) {
-    const current = new Map((existing[store] || []).map(record => [record.key, record]));
-    for (const record of incoming[store]) {
-      const old = current.get(record.key);
-      if (store !== "settings" && old && (old.updated_at || old.created_at || 0) > (record.updated_at || record.created_at || 0)) { skipped++; continue; }
-      writes[store].push({ ...old, ...record });
-    }
-  }
-  return { writes, summary: { cards: writes.srs_cards.length, books: new Set(writes.progress.map(record => record.book_id)).size,
-    bookmarks: writes.bookmarks.length, settings: writes.settings.length, skipped } };
-}
-
-async function openExistingDB(storage) {
-  if (storage.backend !== "indexeddb" || !globalThis.indexedDB) return null;
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open("ear_pwa_db", 1);
-    request.onupgradeneeded = () => { request.transaction.abort(); };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error || new Error("Не удалось открыть базу для бэкапа."));
-    request.onblocked = () => reject(new Error("Закройте другие вкладки приложения и повторите импорт."));
+export function deckStatistics(cards,options,now=Date.now()){
+  const normalized=cards.map(c=>migrateCard(c,now));
+  return ["Все слова","Книга","IELTS"].map(name=>{
+    const all=normalized.filter(c=>deckMatches(c,name)),active=all.filter(c=>c.status!=="known");
+    const n=active.filter(c=>c.fsrs_state==="new").length;
+    const learning=active.filter(c=>["learning","relearning"].includes(c.fsrs_state)&&c.due_at<=now).length;
+    const review=active.filter(c=>["review","mastered"].includes(c.fsrs_state)&&c.due_at<=now).length;
+    return {name,total:active.length,mastered:active.filter(c=>c.fsrs_state==="mastered").length,archived:all.length-active.length,
+      new:Math.min(n,newAllowance(options,now)),newTotal:n,learning,review,minutes:estimateMinutes(Math.min(n,newAllowance(options,now))+learning+review,options)};
   });
 }
+export function requeueLearning(queue,key){const q=queue.filter(x=>x!==key);q.splice(Math.min(2,q.length),0,key);return q;}
+function escaped(v){return v.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");}
+export function makeCloze(card){
+  const context=String(card.context||"");if(!context.trim())return {text:"",matched:false,noContext:true,answer:card.surface||card.lemma||""};
+  const targets=[...new Set([card.surface,card.lemma].filter(Boolean).map(String))].sort((a,b)=>b.length-a.length);
+  for(const rawTarget of targets){const target=rawTarget.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"");if(!target)continue;
+    const parts=target.split(/\s+/).map(p=>escaped(p).replace(/[’']/g,"['’]"));
+    const re=new RegExp(`(^|[^\\p{L}\\p{N}])(${parts.join("\\s+")})(?=$|[^\\p{L}\\p{N}])`,"giu");
+    let matched=false;const text=context.replace(re,(_,prefix)=>{matched=true;return prefix+"______";});
+    if(matched)return {text,matched:true,noContext:false,answer:target};
+  }return {text:context,matched:false,noContext:false,answer:card.surface||card.lemma||""};
+}
+export function activePrompt(card){
+  const cloze=makeCloze(card);if(cloze.matched)return {kind:"cloze",text:cloze.text,answer:cloze.answer};
+  if(card.en_def){const masked=makeCloze({...card,context:card.en_def});return {kind:"definition",text:masked.text,answer:card.lemma};}
+  return {kind:"translation",text:card.translation||"Вспомните слово по смыслу",answer:card.lemma};
+}
+export function spellingDiff(input,answer){
+  const a=Array.from(keyText(input)).slice(0,240),b=Array.from(keyText(answer)).slice(0,240);const n=a.length,m=b.length;
+  const dp=Array.from({length:n+1},(_,i)=>Array.from({length:m+1},(_,j)=>i?j?0:i:j));
+  for(let i=1;i<=n;i++)for(let j=1;j<=m;j++)dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]!==b[j-1]));
+  const out=[];let i=n,j=m;while(i||j){if(i&&j&&dp[i][j]===dp[i-1][j-1]+(a[i-1]!==b[j-1])){out.push({text:a[--i],expected:b[--j],ok:a[i]===b[j]});}else if(i&&dp[i][j]===dp[i-1][j]+1){out.push({text:a[--i],expected:"",ok:false});}else out.push({text:"_",expected:b[--j],ok:false});}return out.reverse();
+}
+export function collocationSelection(chunk,wordIndex,left=wordIndex,right=wordIndex){const w=chunk?.words||[];if(!w.length||!Number.isInteger(wordIndex)||wordIndex<0||wordIndex>=w.length)return null;left=Math.max(0,Math.min(wordIndex,Math.trunc(left)));right=Math.min(w.length-1,Math.max(wordIndex,Math.trunc(right)));return {wordIndex,left,right,text:w.slice(left,right+1).map(w=>w[0]).join(" ").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"")};}
+export function expandCollocation(chunk,s,d){return !s?null:collocationSelection(chunk,s.wordIndex,d==="left"?s.left-1:d==="reset"?s.wordIndex:s.left,d==="right"?s.right+1:d==="reset"?s.wordIndex:s.right);}
+export function collocationAudioFields(payload,editedContext){if(!payload?.chunk||String(editedContext).trim()!==String(payload.chunk.text).trim())return {book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0};return {book_id:payload.bookId||"",chapter_id:payload.chapterId||"",chunk_id:payload.chunk.id||"",audio_start_ms:payload.chunk.start_ms,audio_end_ms:payload.chunk.end_ms};}
+export async function playAudioFirst(card,{excerpt,dictionary,storage,rate=null,onlyWord=false,mainAudio=null,isCurrent=()=>true}){
+  if(!isCurrent())return "cancelled";if(mainAudio?.playing)mainAudio.pause();excerpt.stop();dictionary.cancelSpeech?.();
+  if(!onlyWord&&card.book_id&&card.audio_end_ms>card.audio_start_ms){try{const a=await storage.getAudio(card.book_id);if(!isCurrent())return "cancelled";if(a?.file){const played=await excerpt.play(card,{rate,quiet:true});if(!isCurrent()){excerpt.stop();return "cancelled";}if(played)return "book";}}catch{}}
+  if(!isCurrent())return "cancelled";return await dictionary.speak(card.lemma,rate?{rate}:{})?"tts":"unavailable";
+}
+export async function recordFullBackup(app,count,timestamp=Date.now()){
+  if(app.learning?.recordBackup)return app.learning.recordBackup(count,timestamp);
+  const r=await app.storage.get("settings","learning"),value={...(r?.value||{}),lastBackupAt:timestamp,cardsAtLastBackup:count};await app.storage.put("settings",{key:"learning",value});emit("ear:backupdone",{lastBackupAt:timestamp,cardsAtLastBackup:count});return value;
+}
+export function ankiCSV(cards){const q=v=>'"'+String(v??"").replaceAll('"','""')+'"';const r=[["Word","IPA","Translation","Context","Context_RU","Note","Tags"]];for(const c of cards)r.push([c.lemma,c.ipa,c.translation,c.context,c.context_ru,c.note,(c.tags||[]).map(t=>String(t).trim().replace(/\s+/g,"_")).join(" ")]);return "\uFEFF"+r.map(row=>row.map(q).join(";")).join("\r\n")+"\r\n";}
+export function downloadText(text,filename,type){const url=URL.createObjectURL(new Blob([text],{type})),a=node("a");a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
 
-async function databaseSnapshot(storage) {
-  const db = await openExistingDB(storage);
-  if (!db) return Object.fromEntries(await Promise.all(STORE_NAMES.map(async store => [store, await storage.all(store)])));
-  try {
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAMES, "readonly");
-      const result = {};
-      for (const store of STORE_NAMES) {
-        const request = tx.objectStore(store).getAll();
-        request.onsuccess = () => { result[store] = request.result; };
+export function validateBackup(input){
+  if(!plain(input)||input.type!=="ear_full_backup"||input.schema_version!=="1.0"||!finiteNonnegative(input.exported_at))throw Error("Это не ear_full_backup версии 1.0.");
+  const out={type:input.type,schema_version:input.schema_version,exported_at:input.exported_at};
+  for(const store of STORE_NAMES){
+    if(!Array.isArray(input[store])||input[store].length>100000)throw Error("Неверный раздел: "+store);const seen=new Set();
+    out[store]=input[store].map(raw=>{
+      if(!plain(raw)||typeof raw.key!=="string"||!raw.key||raw.key.length>1000||seen.has(raw.key))throw Error("Неверный/повторный key: "+store);
+      seen.add(raw.key);const r=clone(raw);
+      if(store==="settings"){
+        if(!plain(r.value))throw Error("Неверные настройки");
+        if(r.key==="app")r.value=normalizeSettings(r.value);
+        if(r.key==="srs")r.value=normalizeSRSSettings(r.value);
+        if(r.key==="dictionary"&&typeof r.value.autoPauseOnWordTap!=="boolean")throw Error("Неверная автопауза");
       }
-      tx.oncomplete = () => resolve(result);
-      tx.onerror = tx.onabort = () => reject(tx.error || new Error("Не удалось прочитать бэкап."));
+      if(store==="progress"&&(r.book_id!==r.key||!Number.isInteger(r.chapter_index)||r.chapter_index<0||!finiteNonnegative(r.current_time_ms)||!finiteNonnegative(r.updated_at)))throw Error("Неверный прогресс");
+      if(store==="bookmarks"&&typeof r.book_id!=="string")throw Error("Неверная закладка");
+      if(store==="srs_cards"){
+        if(!r.key.startsWith("card:")||typeof r.lemma!=="string"||!r.lemma.trim()||!finiteNonnegative(r.due_at)||!finiteNonnegative(r.updated_at))throw Error("Неверная SRS-карточка");
+        if(r.status!==undefined&&!["active","known"].includes(r.status))throw Error("Неверный status");
+        r.status=r.status||"active";
+        if(r.fsrs_state!==undefined&&!["new","learning","review","relearning","mastered"].includes(r.fsrs_state))throw Error("Неверный fsrs_state");
+        for(const f of ["stage_index","repetitions","lapses","step_index","consecutive_good","active_passes"])if(r[f]!==undefined&&(!Number.isInteger(r[f])||r[f]<0))throw Error("Неверное целое: "+f);
+        for(const f of ["interval_days","ease","audio_start_ms","audio_end_ms","created_at","last_review_at"])if(r[f]!==undefined&&!finiteNonnegative(r[f]))throw Error("Неверное время/число: "+f);
+        if(r.stability!==undefined&&(!Number.isFinite(r.stability)||r.stability<=0))throw Error("Неверная стабильность");
+        if(r.difficulty!==undefined&&(!Number.isFinite(r.difficulty)||r.difficulty<1||r.difficulty>10))throw Error("Неверная сложность");
+        if(r.zipf!==undefined&&r.zipf!==null&&(!Number.isFinite(r.zipf)||r.zipf<0||r.zipf>10))throw Error("Неверная частотность");
+        if(r.tags!==undefined&&(!Array.isArray(r.tags)||r.tags.some(t=>typeof t!=="string")))throw Error("Неверные теги");
+        for(const f of ["translation","surface","ipa","ipa_us","pos","context","context_ru","note","book_id","chapter_id","chunk_id","en_def","en_example","confusable_with"])if(r[f]!==undefined&&typeof r[f]!=="string")throw Error("Неверный текст: "+f);
+      }
+      return r;
     });
-  } finally { db.close(); }
+  }return out;
 }
-
-async function mergeDatabase(storage, input) {
-  const db = await openExistingDB(storage);
-  if (db) {
-    try {
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAMES, "readwrite");
-        const existing = {};
-        let pending = STORE_NAMES.length;
-        let plan;
-        for (const store of STORE_NAMES) {
-          const request = tx.objectStore(store).getAll();
-          request.onsuccess = () => {
-            existing[store] = request.result;
-            if (--pending) return;
-            try {
-              plan = planMerge(input, existing);
-              for (const target of STORE_NAMES) for (const record of plan.writes[target]) tx.objectStore(target).put(record);
-            } catch { tx.abort(); }
-          };
-        }
-        tx.oncomplete = () => resolve(plan.summary);
-        tx.onerror = tx.onabort = () => reject(tx.error || new Error("Импорт отменён целиком: ошибка записи."));
-      });
-    } finally { db.close(); }
-  }
-  const existing = await databaseSnapshot(storage);
-  const plan = planMerge(input, existing);
-  const rollback = [];
-  try {
-    for (const store of STORE_NAMES) {
-      const old = new Map(existing[store].map(record => [record.key, record]));
-      for (const record of plan.writes[store]) {
-        rollback.push({ store, key: record.key, old: old.get(record.key) });
-        await storage.put(store, record);
-      }
-    }
-  } catch (error) {
-    let rollbackFailed = false;
-    for (const item of rollback.reverse()) {
-      try { if (item.old) await storage.put(item.store, item.old); else await storage.remove(item.store, item.key); }
-      catch { rollbackFailed = true; }
-    }
-    throw new Error("Ошибка импорта: " + error.message + (rollbackFailed ? ". Откат не завершён: проверьте хранилище." : ". Изменения отменены."));
-  }
-  return plan.summary;
+export function planMerge(incoming,existing){const writes=Object.fromEntries(STORE_NAMES.map(s=>[s,[]]));let skipped=0;for(const s of STORE_NAMES){const old=new Map((existing[s]||[]).map(r=>[r.key,r]));for(const r of incoming[s]){const before=old.get(r.key);if(s!=="settings"&&before&&(before.updated_at||before.created_at||0)>(r.updated_at||r.created_at||0)){skipped++;continue;}writes[s].push({...before,...r});}}return {writes,summary:{cards:writes.srs_cards.length,books:new Set(writes.progress.map(r=>r.book_id)).size,bookmarks:writes.bookmarks.length,settings:writes.settings.length,skipped}};}
+async function openExistingDB(storage){
+  if(storage.backend!=="indexeddb"||!globalThis.indexedDB)return null;
+  return new Promise((resolve,reject)=>{const r=indexedDB.open("ear_pwa_db",1);r.onupgradeneeded=()=>r.transaction.abort();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error("Ошибка открытия базы"));r.onblocked=()=>reject(Error("Закройте другие вкладки"));});
 }
-
-export function downloadText(text, filename, type) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const anchor = node("a");
-  anchor.href = url; anchor.download = filename;
-  document.body.append(anchor); anchor.click(); anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+async function databaseSnapshot(storage){const db=await openExistingDB(storage);if(!db)return Object.fromEntries(await Promise.all(STORE_NAMES.map(async s=>[s,await storage.all(s)])));try{return await new Promise((resolve,reject)=>{const tx=db.transaction(STORE_NAMES,"readonly"),out={};for(const s of STORE_NAMES){const r=tx.objectStore(s).getAll();r.onsuccess=()=>out[s]=r.result;}tx.oncomplete=()=>resolve(out);tx.onerror=tx.onabort=()=>reject(tx.error||Error("Ошибка чтения базы"));});}finally{db.close();}}
+async function writeRecords(storage,writes){
+  const names=Object.keys(writes),db=await openExistingDB(storage);
+  if(db){try{await new Promise((resolve,reject)=>{const tx=db.transaction(names,"readwrite");for(const s of names)for(const r of writes[s])tx.objectStore(s).put(r);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error("Запись отменена"));});}finally{db.close();}return;}
+  const undo=[];
+  try{for(const s of names)for(const r of writes[s]){undo.push({s,key:r.key,old:await storage.get(s,r.key)});await storage.put(s,r);}}
+  catch(e){let bad=false;for(const x of undo.reverse())try{if(x.old)await storage.put(x.s,x.old);else await storage.remove(x.s,x.key);}catch{bad=true;}throw Error(e.message+(bad?"; откат не завершён":"; изменения отменены"));}
 }
-
+async function mergeDatabase(storage,input){
+  const db=await openExistingDB(storage);
+  if(!db){const snap=await databaseSnapshot(storage),p=planMerge(input,snap);await writeRecords(storage,p.writes);return p.summary;}
+  try{return await new Promise((resolve,reject)=>{const tx=db.transaction(STORE_NAMES,"readwrite"),old={};let remaining=STORE_NAMES.length,plan;for(const s of STORE_NAMES){const r=tx.objectStore(s).getAll();r.onsuccess=()=>{old[s]=r.result;if(--remaining)return;try{plan=planMerge(input,old);for(const n of STORE_NAMES)for(const v of plan.writes[n])tx.objectStore(n).put(v);}catch{tx.abort();}};}tx.oncomplete=()=>resolve(plan.summary);tx.onerror=tx.onabort=()=>reject(tx.error||Error("Импорт отменён целиком"));});}finally{db.close();}
+}
 export class ExcerptPlayer {
-  constructor(app) {
-    this.app = app;
-    this.el = new Audio();
-    this.el.preload = "metadata";
-    this.el.preservesPitch = true;
-    this.urls = new Map();
-    this.bookId = null;
-    this.token = 0;
-    this.timer = null;
-    this.pendingCancel = null;
-    this.onMainPlay = () => { if (app.audio.playing) this.stop(); };
-    app.audio.el.addEventListener("play", this.onMainPlay);
-  }
-  stop() {
-    this.token++;
-    clearInterval(this.timer); this.timer = null;
-    this.pendingCancel?.(); this.pendingCancel = null;
-    this.el.pause();
-    this.el.ontimeupdate = null; this.el.onended = null; this.el.onerror = null;
-  }
-  release() {
-    this.stop();
-    this.el.removeAttribute("src"); this.el.load();
-    for (const url of this.urls.values()) URL.revokeObjectURL(url);
-    this.urls.clear(); this.bookId = null;
-  }
-  destroy() { this.release(); this.app.audio.el.removeEventListener("play", this.onMainPlay); }
-  async play(card, { rate = null, quiet = false } = {}) {
-    const start = card.audio_start_ms;
-    if (!card.book_id || !finiteNonnegative(start) || !(card.audio_end_ms > start)) { this.app.notify("У карточки нет книжного аудиоотрывка."); return; }
-    if (this.bookId !== card.book_id) this.release();
-    else this.stop();
-    const token = this.token;
-    this.bookId = card.book_id;
-    try {
-      let url = this.urls.get(card.book_id);
-      if (!url) {
-        const source = await this.app.storage.getAudio(card.book_id);
-        if (token !== this.token) return;
-        if (!source?.file) { if (!quiet) this.app.notify("Подключите .m4b в Библиотеке, чтобы слушать голос из книги"); return false; }
-        url = URL.createObjectURL(source.file.slice(0, source.file.size, "audio/mp4"));
-        this.urls.set(card.book_id, url);
-      }
-      if (this.app.audio.playing) this.app.audio.pause();
-      globalThis.speechSynthesis?.cancel();
-      if (this.el.getAttribute("src") !== url || this.el.readyState < 1) {
-        await new Promise((resolve, reject) => {
-          let timer;
-          const cleanup = () => {
-            clearTimeout(timer);
-            this.el.removeEventListener("loadedmetadata", loaded);
-            this.el.removeEventListener("error", failed);
-            if (this.pendingCancel === cancel) this.pendingCancel = null;
-          };
-          const loaded = () => { cleanup(); resolve(); };
-          const failed = () => { cleanup(); reject(new Error("Не удалось прочитать книжный аудиоотрывок.")); };
-          const cancel = () => { cleanup(); reject(new DOMException("Отменено", "AbortError")); };
-          this.pendingCancel = cancel;
-          this.el.addEventListener("loadedmetadata", loaded);
-          this.el.addEventListener("error", failed);
-          timer = setTimeout(failed, 15000);
-          this.el.src = url;
-          this.el.load();
-        });
-      }
-      if (token !== this.token) return;
-      const duration = this.el.duration * 1000;
-      const end = Math.min(card.audio_end_ms + 80, Number.isFinite(duration) ? duration : Infinity);
-      if (start >= end) throw new Error("Отрывок выходит за длительность аудио.");
-      this.el.currentTime = start / 1000;
-      this.el.playbackRate = Number.isFinite(rate) && rate > 0 ? Math.max(0.5, Math.min(1.2, rate)) : this.app.audio.el.playbackRate || 1;
-      const check = () => { if (this.el.currentTime * 1000 >= end) this.stop(); };
-      this.el.ontimeupdate = check;
-      this.el.onended = () => this.stop();
-      this.el.onerror = () => { this.stop(); this.app.notify("Ошибка воспроизведения отрывка."); };
-      this.timer = setInterval(check, 25);
-      await this.el.play();
-      return token === this.token;
-    } catch (error) {
-      if (token === this.token && error.name !== "AbortError") { this.stop(); if (!quiet) this.app.notify(error.message); }
-      return false;
-    }
+  constructor(app){this.app=app;this.el=new Audio();this.el.preload="metadata";this.el.preservesPitch=true;this.urls=new Map();this.bookId=null;this.token=0;this.timer=null;this.pendingCancel=null;this.onMainPlay=()=>{if(app.audio.playing)this.stop();};app.audio.el.addEventListener("play",this.onMainPlay);}
+  stop(){this.token++;clearInterval(this.timer);this.timer=null;this.pendingCancel?.();this.pendingCancel=null;this.el.pause();this.el.ontimeupdate=null;this.el.onended=null;this.el.onerror=null;}
+  release(){this.stop();this.el.removeAttribute("src");this.el.load();for(const u of this.urls.values())URL.revokeObjectURL(u);this.urls.clear();this.bookId=null;}
+  destroy(){this.release();this.app.audio.el.removeEventListener("play",this.onMainPlay);}
+  async play(card,{rate=null,quiet=false}={}){
+    const start=card.audio_start_ms;if(!card.book_id||!finiteNonnegative(start)||!(card.audio_end_ms>start)){if(!quiet)this.app.notify("У карточки нет книжного аудиоотрывка.");return false;}
+    if(this.bookId!==card.book_id)this.release();else this.stop();const token=this.token;this.bookId=card.book_id;
+    try{let url=this.urls.get(card.book_id);if(!url){const source=await this.app.storage.getAudio(card.book_id);if(token!==this.token)return false;if(!source?.file){if(!quiet)this.app.notify("Подключите .m4b в Библиотеке, чтобы слушать голос из книги");return false;}url=URL.createObjectURL(source.file.slice(0,source.file.size,"audio/mp4"));this.urls.set(card.book_id,url);}
+      if(this.app.audio.playing)this.app.audio.pause();globalThis.speechSynthesis?.cancel();
+      if(this.el.getAttribute("src")!==url||this.el.readyState<1){await new Promise((resolve,reject)=>{
+        let timer;const clean=()=>{clearTimeout(timer);this.el.removeEventListener("loadedmetadata",loaded);this.el.removeEventListener("error",failed);if(this.pendingCancel===cancel)this.pendingCancel=null;};
+        const loaded=()=>{clean();resolve();},failed=()=>{clean();reject(Error("Не удалось прочитать аудиоотрывок"));},cancel=()=>{clean();reject(new DOMException("Отменено","AbortError"));};
+        this.pendingCancel=cancel;this.el.addEventListener("loadedmetadata",loaded);this.el.addEventListener("error",failed);timer=setTimeout(failed,15000);this.el.src=url;this.el.load();});}
+      if(token!==this.token)return false;const duration=this.el.duration*1000,end=Math.min(card.audio_end_ms+80,Number.isFinite(duration)?duration:Infinity);if(start>=end)throw Error("Отрывок вне длительности аудио");
+      this.el.currentTime=start/1000;this.el.playbackRate=Number.isFinite(rate)&&rate>0?clamp(rate,.5,1.2):this.app.audio.el.playbackRate||1;
+      const check=()=>{if(this.el.currentTime*1000>=end)this.stop();};this.el.ontimeupdate=check;this.el.onended=()=>this.stop();this.el.onerror=()=>{this.stop();if(!quiet)this.app.notify("Ошибка воспроизведения отрывка");};this.timer=setInterval(check,25);await this.el.play();return token===this.token;
+    }catch(e){if(token===this.token&&e.name!=="AbortError"){this.stop();if(!quiet)this.app.notify(e.message);}return false;}
   }
 }
+export class HandsFreePlayer {
+  constructor(app,service,{excerpt=null}={}){this.app=app;this.service=service;this.excerpt=excerpt||new ExcerptPlayer(app);this.running=false;this.paused=false;this.generation=0;this.lock=null;this.wakePending=null;this.listeners=new Set();this.mediaOwned=false;this.controller=null;this.queue=[];this.index=0;this.onMainPlay=()=>{if(app.audio.playing)this.stop();};app.audio.el.addEventListener("play",this.onMainPlay);}
+  publish(phase=this.phase){this.phase=phase;for(const f of this.listeners)try{f(this.snapshot());}catch(e){report(e);}}
+  snapshot(){return {running:this.running,paused:this.paused,phase:this.phase||"",remaining:this.remaining||0,index:this.index,total:this.queue.length,card:this.queue[this.index]||null};}
+  subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn);}
+  async wake(){
+    if(!this.running||this.paused||document.hidden){const l=this.lock;this.lock=null;try{await l?.release();}catch{}return;}
+    if(this.lock&&!this.lock.released||this.wakePending)return;
+    const generation=this.generation;this.wakePending=(async()=>{try{const l=await navigator.wakeLock?.request("screen");if(!l)return;if(generation!==this.generation||!this.running||this.paused||document.hidden)await l.release();else {this.lock=l;l.addEventListener?.("release",()=>{if(this.lock===l)this.lock=null;},{once:true});}}catch{}})();
+    try{await this.wakePending;}finally{this.wakePending=null;if(generation!==this.generation&&this.running&&!this.paused&&!document.hidden)void this.wake();}
+  }
+  ownMedia(){
+    const media=navigator.mediaSession;if(!media?.setActionHandler)return;this.savedMetadata=media.metadata;this.mediaOwned=true;
+    for(const [name,fn]of Object.entries({play:()=>this.resume(),pause:()=>this.pause(),stop:()=>this.stop(),nexttrack:()=>this.skip(),previoustrack:()=>this.repeat(),seekbackward:()=>this.repeat(),seekforward:()=>this.skip(),seekto:()=>{}}))try{media.setActionHandler(name,()=>{try{Promise.resolve(fn()).catch(report);}catch(e){report(e);}});}catch{}
+    try{media.playbackState="playing";}catch{}
+  }
+  restoreMedia(){if(!this.mediaOwned)return;this.mediaOwned=false;const m=navigator.mediaSession;if(m){for(const k of ["play","pause","stop","nexttrack","previoustrack","seekbackward","seekforward","seekto"])try{m.setActionHandler(k,null);}catch{}m.metadata=this.savedMetadata;try{m.playbackState=this.app.audio.playing?"playing":"paused";}catch{}}this.app.audio.installMediaSession?.();this.app.audio.updateMetadata?.();this.app.audio.playbackState?.();}
+  cancelTask(){this.controller?.abort();this.controller=null;this.excerpt.stop();this.app.dictionary.cancelSpeech?.();}
+  async delay(ms,signal){if(signal.aborted)throw new DOMException("Отменено","AbortError");return new Promise((resolve,reject)=>{const end=()=>{clearTimeout(t);signal.removeEventListener("abort",cancel);resolve();};const cancel=()=>{clearTimeout(t);signal.removeEventListener("abort",cancel);reject(new DOMException("Отменено","AbortError"));};const t=setTimeout(end,ms);signal.addEventListener("abort",cancel,{once:true});});}
+  async say(text,signal){if(!text||signal.aborted)return;await this.app.dictionary.speak(text);if(signal.aborted)return;const start=Date.now();await this.delay(150,signal);while((globalThis.speechSynthesis?.speaking||globalThis.speechSynthesis?.pending)&&Date.now()-start<45000)await this.delay(80,signal);}
+  async start({deck="Все слова",cards=null,pauseSeconds=this.service.options.handsFreePauseSeconds,includeExample=this.service.options.handsFreeExample}={}){
+    this.stop();const startup=this.generation;await this.service.ready;if(startup!==this.generation)return this.snapshot();this.app.audio.cancelShadowing?.("srs-handsfree");this.app.audio.setChunkLoop?.({enabled:false});this.app.audio.pause();
+    this.queue=(cards||buildQueue(this.service.cards,this.service.options,deck)).map(clone);this.index=0;this.pauseSeconds=[2,3,4,5].includes(pauseSeconds)?pauseSeconds:3;this.includeExample=includeExample;this.running=!!this.queue.length;this.paused=false;
+    if(!this.running){this.publish("Нет карточек для аудиоповтора");return this.snapshot();}
+    this.ownMedia();void this.wake();this.run();return this.snapshot();
+  }
+  run(){
+    this.cancelTask();if(!this.running||this.paused)return;
+    const ctrl=new AbortController();this.controller=ctrl;const signal=ctrl.signal;const generation=this.generation;
+    void(async()=>{while(this.running&&!this.paused&&!signal.aborted&&this.index<this.queue.length){
+      const c=this.queue[this.index];this.publish("Слово");
+      if(navigator.mediaSession&&globalThis.MediaMetadata)try{navigator.mediaSession.metadata=new MediaMetadata({title:c.lemma,artist:"Аудиоповтор слов"});}catch{}
+      await this.say(c.lemma,signal);if(signal.aborted)return;
+      if(c.book_id&&c.audio_end_ms>c.audio_start_ms){const played=await this.excerpt.play(c,{quiet:true});if(signal.aborted){this.excerpt.stop();return;}if(played){this.publish("Из книги");const start=Date.now(),limit=clamp(c.audio_end_ms-c.audio_start_ms+5000,1000,120000);while(!this.excerpt.el.paused&&Date.now()-start<limit)await this.delay(80,signal);this.excerpt.stop();}}
+      this.publish("Вспомните смысл");for(let s=this.pauseSeconds;s>0;s--){this.remaining=s;this.publish();await this.delay(1000,signal);}
+      this.remaining=0;this.publish("English definition");await this.say(c.en_def||"No definition available.",signal);
+      if(this.includeExample)await this.say(c.en_example||c.context,signal);
+      if(signal.aborted)return;this.index++;
+    }if(!signal.aborted&&generation===this.generation)this.stop("Аудиоповтор завершён");})().catch(e=>{if(!signal.aborted&&generation===this.generation&&e.name!=="AbortError"){this.app.notify(e.message);this.stop("Ошибка аудиоповтора");}});
+  }
+  pause(){if(!this.running)return;this.paused=true;this.generation++;this.cancelTask();void this.wake();if(navigator.mediaSession)navigator.mediaSession.playbackState="paused";this.publish("Пауза");}
+  resume(){if(!this.running||!this.paused)return;this.paused=false;this.generation++;void this.wake();if(navigator.mediaSession)navigator.mediaSession.playbackState="playing";this.run();}
+  repeat(){if(!this.running)return;this.generation++;this.run();}
+  skip(){if(!this.running)return;this.index++;this.generation++;if(this.index>=this.queue.length)this.stop("Аудиоповтор завершён");else this.run();}
+  async markHard(){if(this.marking||!this.running)return;const c=this.queue[this.index],generation=this.generation;if(!c)return;this.marking=true;try{await this.service.rate(c.key,"hard");if(this.running&&generation===this.generation)this.skip();}finally{this.marking=false;}}
+  stop(message="Остановлено"){this.running=false;this.paused=false;this.generation++;this.cancelTask();this.excerpt.release();const l=this.lock;this.lock=null;try{Promise.resolve(l?.release()).catch(()=>{});}catch{}this.restoreMedia();this.remaining=0;this.publish(message);}
+  destroy(){this.stop();this.excerpt.destroy();this.app.audio.el.removeEventListener("play",this.onMainPlay);this.listeners.clear();}
+}
 
-export function createSRSService(app) {
-  let cards = [];
-  let options = normalizeSRSSettings();
-  let writes = Promise.resolve();
-  const listeners = new Set();
-  let refreshRevision = 0;
-  const notifyListeners = () => { for (const callback of listeners) callback(); };
-  const ready = app.storage.get("settings", "srs").then(record => {
-    if (record?.value) options = normalizeSRSSettings(record.value);
-  }).catch(error => app.notify("Настройки SRS сброшены к стандартным: " + error.message));
-  const api = {
-    ready,
-    get cards() { return cards; },
-    get options() { return clone(options); },
-    subscribe(callback) { listeners.add(callback); return () => listeners.delete(callback); },
-    async refresh() {
-      await ready;
-      const revision = ++refreshRevision;
-      const records = await app.storage.all("srs_cards");
-      if (revision === refreshRevision) { cards = records.map(card => ({ ...card, status: card.status || "active" })); notifyListeners(); }
-      return cards;
-    },
-    getDueCount(tag = "Все", now = Date.now()) {
-      return cards.filter(card => card.status !== "known" && card.due_at <= now && (tag === "Все" || card.tags?.includes(tag))).length;
-    },
-    async setOptions(patch) {
-      await ready;
-      const requested = clone(patch);
-      writes = writes.catch(() => {}).then(async () => {
-        const next = normalizeSRSSettings({ ...options, ...requested });
-        await app.storage.put("settings", { key: "srs", value: next });
-        options = next; notifyListeners();
-      });
-      await writes;
-      return api.options;
-    },
-    async rate(key, rating) {
-      await ready;
-      writes = writes.catch(() => {}).then(async () => {
-        const card = await app.storage.get("srs_cards", key);
-        if (!card || card.status === "known") throw new Error("Карточка уже удалена или находится в архиве.");
-        const next = scheduleCard(card, rating, options.intervalsHours);
-        await app.dictionary.saveCard(next);
-        const date = dayKey();
-        const history = { ...options.history, [date]: (options.history[date] || 0) + 1 };
-        options = normalizeSRSSettings({ ...options, history });
-        await app.storage.put("settings", { key: "srs", value: options });
-      });
-      await writes;
-      await api.refresh();
-    },
-    async exportFullBackup() {
-      await ready; await writes;
-      const book = app.reader.book;
-      if (book) {
-        const time = app.audio.loaded ? app.audio.timeMs : app.reader.lastTime;
-        await app.storage.saveProgress(book.book_id, { chapter_index: Math.max(0, app.reader.chapterAt(time)), current_time_ms: time });
-      }
-      const snapshot = await databaseSnapshot(app.storage);
-      const marked = await recordFullBackup(app, snapshot.srs_cards.length);
-      snapshot.settings = snapshot.settings.filter(record => record.key !== "learning");
-      snapshot.settings.push({ key: "learning", value: marked });
-      return { type: "ear_full_backup", schema_version: "1.0", exported_at: Date.now(), ...snapshot };
-    },
-    async importFullBackup(input) {
-      const validated = validateBackup(input);
-      await ready;
-      let summary;
-      writes = writes.catch(() => {}).then(async () => {
-        api.stopAudio?.();
-        app.audio.pause();
-        globalThis.speechSynthesis?.cancel();
-        await new Promise(resolve => setTimeout(resolve, 0));
-        const book = app.reader.book;
-        if (book) {
-          const time = app.audio.loaded ? app.audio.timeMs : app.reader.lastTime;
-          await app.storage.saveProgress(book.book_id, { chapter_index: Math.max(0, app.reader.chapterAt(time)), current_time_ms: time });
+export function createSRSService(app){
+  let cards=[],options=normalizeSRSSettings(),writes=Promise.resolve(),revision=0,lastUndo=null,enrichTask=null;
+  const listeners=new Set();const publish=()=>{for(const cb of listeners)try{cb();}catch(e){report(e);}};
+  const ready=Promise.all([app.storage.get("settings","srs"),app.storage.all("srs_cards")]).then(([r,all])=>{if(r?.value)options=normalizeSRSSettings(r.value);cards=all.map(c=>migrateCard(c));}).catch(e=>{app.notify("Не удалось загрузить SRS: "+e.message);throw e;});
+  const serialize=fn=>{const task=writes.catch(()=>{}).then(fn);writes=task;return task;};
+  const saveState=async(card,opts)=>{await writeRecords(app.storage,{srs_cards:[card],settings:[{key:"srs",value:opts}]});options=opts;};
+  let handsFree=null;
+  const api={ready,get cards(){return cards;},get options(){return clone(options);},
+    subscribe(cb){listeners.add(cb);return()=>listeners.delete(cb);},
+    async refresh(){await ready;const r=++revision,all=await app.storage.all("srs_cards");if(r===revision){cards=all.map(c=>migrateCard(c));publish();}return cards;},
+    getDueCount(deck="Все",now=Date.now()){return buildQueue(cards,options,deck,now).length;},
+    getDeckStats(now=Date.now()){return deckStatistics(cards,options,now);},
+    async setOptions(patch){await ready;const requested=clone(patch);await serialize(async()=>{const next=normalizeSRSSettings({...options,...requested});await app.storage.put("settings",{key:"srs",value:next});options=next;lastUndo=null;});publish();return api.options;},
+    async rate(key,rating,{responseMs=null,mode="auto"}={}){
+      await ready;let saved;
+      await serialize(async()=>{
+        const raw=await app.storage.get("srs_cards",key);if(!raw||raw.status==="known")throw Error("Карточка удалена или в архиве");
+        const now=Date.now(),before=migrateCard(raw,now),r=ratingName(rating),next=scheduleCard(before,r,options,now,mode);
+        const oldOptions=clone(options),date=dayKey(new Date(now)),patch={...options};
+        if(r!=="known"){
+          patch.history={...options.history,[date]:(options.history[date]||0)+1};
+          if(before.fsrs_state==="new")patch.newHistory={...options.newHistory,[date]:[...new Set([...(options.newHistory[date]||[]),key])]};
+          if(Number.isFinite(responseMs))patch.responseTimes=[...options.responseTimes,clamp(responseMs,300,120000)].slice(-31);
         }
-        summary = await mergeDatabase(app.storage, validated);
-        const stored = await app.storage.get("settings", "srs");
-        options = normalizeSRSSettings(stored?.value || {});
+        const opts=normalizeSRSSettings(patch);await saveState(next,opts);lastUndo={raw:clone(raw),options:oldOptions,after:clone(next)};saved=next;
       });
-      await writes;
-      await api.refresh();
-      document.dispatchEvent(new CustomEvent("ear:srschange", { detail: { action: "import", summary } }));
-      return summary;
+      await api.refresh();emit("ear:srschange",{action:"rate",key,card:saved});return saved;
     },
-    async exportAnkiCSV() { await api.refresh(); return ankiCSV(cards); }
+    async undoLast(){await ready;let restored;
+      await serialize(async()=>{if(!lastUndo)throw Error("Нет оценки для отмены");const undo=lastUndo,current=await app.storage.get("srs_cards",undo.raw.key);
+        if(JSON.stringify(current)!==JSON.stringify(undo.after))throw Error("Карточка изменилась после оценки; отмена недоступна");
+        await saveState(undo.raw,undo.options);restored=clone(undo.raw);lastUndo=null;
+      });await api.refresh();emit("ear:srschange",{action:"undo",key:restored.key,card:restored});return restored;
+    },
+    async updateNotes(key,patch){await ready;await serialize(async()=>{const c=await app.storage.get("srs_cards",key);if(!c)return;for(const f of ["note","confusable_with"])if(typeof patch[f]==="string")c[f]=patch[f].slice(0,4000);c.updated_at=Date.now();await app.storage.put("srs_cards",c);lastUndo=null;});await api.refresh();emit("ear:srschange",{action:"edit",key});},
+    async enrichCardsFromDict(onProgress=()=>{}){
+      if(enrichTask)return enrichTask;
+      const task=(async()=>{await api.refresh();const needed=cards.filter(c=>c.zipf==null||!c.en_def||!c.en_example||!c.ipa_us).map(c=>c.key);let done=0,updated=0,failed=0;
+        const progress=()=>{try{onProgress({completed:done,total:needed.length,updated,failed});}catch{}};progress();
+        for(const key of needed){try{const old=await app.storage.get("srs_cards",key);if(!old){done++;progress();continue;}
+          const info=await app.dictionary.lookupWord(old.lemma,{bookId:old.book_id||undefined,includeRu:false,includeExt:true});
+          await serialize(async()=>{const c=await app.storage.get("srs_cards",key);if(!c)return;let changed=false;
+            for(const [to,from]of [["zipf","zipf"],["en_def","enDef"],["en_example","enExample"],["ipa_us","ipaUs"]]){
+              if((c[to]==null||c[to]==="")&&info[from]!=null&&info[from]!==""){c[to]=typeof info[from]==="string"?info[from].slice(0,240):info[from];changed=true;}
+            }
+            if(changed){c.updated_at=Date.now();await app.storage.put("srs_cards",c);updated++;lastUndo=null;}
+          });
+        }catch{failed++;}done++;progress();}
+        await api.refresh();emit("ear:srschange",{action:"enrich",updated});return {completed:done,total:needed.length,updated,failed};
+      })();enrichTask=task;try{return await task;}finally{if(enrichTask===task)enrichTask=null;}
+    },
+    async exportFullBackup(){
+      await ready;return serialize(async()=>{
+        const book=app.reader.book;if(book){const time=app.audio.loaded?app.audio.timeMs:app.reader.lastTime;await app.storage.saveProgress(book.book_id,{chapter_index:Math.max(0,app.reader.chapterAt(time)),current_time_ms:time});}
+        const snap=await databaseSnapshot(app.storage),marked=await recordFullBackup(app,snap.srs_cards.length);
+        snap.settings=snap.settings.filter(r=>r.key!=="learning");snap.settings.push({key:"learning",value:marked});return {type:"ear_full_backup",schema_version:"1.0",exported_at:Date.now(),...snap};
+      });
+    },
+    async importFullBackup(input){const valid=validateBackup(input);await ready;let summary;
+      await serialize(async()=>{api.stopAudio();app.audio.pause();const book=app.reader.book;if(book){const time=app.audio.loaded?app.audio.timeMs:app.reader.lastTime;await app.storage.saveProgress(book.book_id,{chapter_index:Math.max(0,app.reader.chapterAt(time)),current_time_ms:time});}
+        summary=await mergeDatabase(app.storage,valid);options=normalizeSRSSettings((await app.storage.get("settings","srs"))?.value||{});lastUndo=null;});
+      await api.refresh();emit("ear:srschange",{action:"import",summary});return summary;
+    },
+    async exportAnkiCSV(){await api.refresh();return ankiCSV(cards);},
+    async startHandsFree(opts={}){api.stopStudyAudio?.();if(!handsFree)handsFree=new HandsFreePlayer(app,api);const before=handsFree.generation;await api.refresh();if(before!==handsFree.generation)return handsFree.snapshot();const state=await handsFree.start(opts);emit("ear:srshandsfree",state);return state;},
+    stopHandsFree(){handsFree?.stop();},
+    get handsFree(){return handsFree;},
+    stopAudio(){api.stopStudyAudio?.();handsFree?.stop();app.dictionary.cancelSpeech?.();},
+    destroy(){api.stopAudio();handsFree?.destroy();listeners.clear();}
   };
   return api;
 }
 
-const durationLabel = hours => {
-  if (hours < 1) return Math.max(1, Math.round(hours * 60)) + " мин.";
-  if (hours < 24) return Number(hours.toFixed(1)) + " ч";
-  if (hours < 168) return Number((hours / 24).toFixed(1)) + " дн.";
-  if (hours < 720) return Number((hours / 168).toFixed(1)) + " нед.";
-  return Number((hours / 720).toFixed(1)) + " мес.";
-};
-const dueLabel = card => card.status === "known" ? "Архив" : card.due_at <= Date.now() ? "Повтор сейчас" : "Через " + durationLabel((card.due_at - Date.now()) / 3600000);
-
-function labelled(label, input) {
-  const wrapper = node("label", undefined, "srs-field");
-  wrapper.append(node("span", label), input);
-  return wrapper;
+const timeLabel = ms => ms<3600000?Math.max(1,Math.round(ms/MINUTE))+" мин":ms<DAY?Math.round(ms/3600000)+" ч":Math.round(ms/DAY)+" д";
+const minutesLabel = n => "~"+Math.max(.1,n).toLocaleString("ru-RU",{maximumFractionDigits:1})+" мин";
+const field = (label,input) => {const e=node("label",undefined,"srs-field");e.append(node("span",label),input);return e;};
+const input = (value="",tag="input") => {const e=node(tag);if(tag==="input")e.type="text";e.value=String(value??"");return e;};
+function zipfNode(z){return node("span",Number.isFinite(z)?"Zipf · "+z.toFixed(1):"Zipf —","srs-zipf");}
+async function jumpToCard(app,c){
+  if(!c.book_id||!app.library.find(c.book_id))throw Error("Импортируйте книгу в Библиотеке");
+  const old=app.storage.getProgress;let used=false;
+  const wrapper=function(id){if(id===c.book_id&&!used){used=true;return Promise.resolve({key:id,book_id:id,chapter_index:0,current_time_ms:c.audio_start_ms||0,updated_at:Date.now()});}return old.call(this,id);};
+  app.storage.getProgress=wrapper;try{await app.openBook(c.book_id);}finally{if(app.storage.getProgress===wrapper)app.storage.getProgress=old;}
+  if(app.reader.book?.book_id!==c.book_id)return;if(app.audio.loaded)app.audio.seekMs(c.audio_start_ms||0);app.navigate("reader");app.reader.sync(c.audio_start_ms||0);app.reader.returnToCurrent();
 }
-
-function textInput(tag = "input", placeholder = "") {
-  const input = node(tag);
-  if (tag === "input") input.type = "text";
-  input.placeholder = placeholder;
-  return input;
-}
-
-function tagChooser(multiple, callback) {
-  const container = node("div", undefined, "srs-chips");
-  const selected = new Set(multiple ? [] : ["Все"]);
-  const buttons = new Map();
-  for (const tag of multiple ? TAGS : ["Все", ...TAGS]) {
-    const chip = button(tag, () => {
-      if (multiple) { if (selected.has(tag)) selected.delete(tag); else selected.add(tag); }
-      else { selected.clear(); selected.add(tag); }
-      render(); callback([...selected]);
-    });
-    buttons.set(tag, chip); container.append(chip);
+export function mountSRS(container,app,service){
+  container.classList.remove("empty-state");container.classList.add("srs-root");
+  const root=node("div",undefined,"srs-app"),home=node("section"),page=node("section");page.hidden=true;
+  const study=node("dialog",undefined,"srs-fullscreen"),hfDialog=node("dialog",undefined,"srs-fullscreen");study.id="srs-study-v8";hfDialog.id="srs-handsfree-v8";
+  study.setAttribute("aria-label","Учебная сессия");hfDialog.setAttribute("aria-label","Аудиоповтор");root.append(home,page,study,hfDialog);container.replaceChildren(root);
+  const excerpt=new ExcerptPlayer(app);let alive=true,activeView="home",session=null,audioToken=0,mode="auto",formToken=0,formTimer=null,hfUnsubscribe=null,localUndo=null,ratingBusy=false,selectedDeck="Все слова";
+  let tickTimer,refreshTimer,formBusy=false,viewRequest=0;const noteTimers=new Set(),noteFlushers=new Set();
+  const flushNotes=()=>Promise.all([...noteFlushers].map(fn=>Promise.resolve().then(fn)));
+  const isSrsVisible=()=>!document.getElementById("view-srs")?.hidden&&!document.hidden;
+  const stopStudyAudio=()=>{audioToken++;excerpt.release();app.dictionary.cancelSpeech?.();};service.stopStudyAudio=stopStudyAudio;
+  const stopAll=()=>{service.stopAudio();};
+  const onMainPlay=()=>{if(app.audio.playing)stopAll();};app.audio.el.addEventListener("play",onMainPlay);
+  const openDialog=d=>{if(!d.open)d.showModal();};
+  const closeStudy=()=>{void flushNotes().catch(report);stopStudyAudio();session=null;localUndo=null;renderHome();};study.addEventListener("close",closeStudy);
+  hfDialog.addEventListener("close",()=>{service.stopHandsFree();hfUnsubscribe?.();hfUnsubscribe=null;renderHome();});
+  function goHome(){formToken++;clearTimeout(formTimer);stopAll();activeView="home";page.hidden=true;home.hidden=false;renderHome();}
+  function showPage(title){formToken++;clearTimeout(formTimer);stopAll();activeView=title;home.hidden=true;page.hidden=false;page.replaceChildren(button("← Колоды",goHome),node("h2",title));}
+  function updateBadge(){const b=document.querySelector('[data-view="srs"]');if(!b)return;if(service.options.showTabBadge)b.setAttribute("data-srs-count",String(service.getDueCount()));else b.removeAttribute("data-srs-count");}
+  function renderHome(){
+    if(!alive)return;updateBadge();if(activeView!=="home"||study.open||hfDialog.open)return;
+    const o=service.options,now=Date.now(),date=dayKey(),done=o.history[date]||0,all=service.getDeckStats(now),today=all[0],total=today.new+today.learning+today.review;
+    const header=node("header",undefined,"srs-home-head"),title=node("div");title.append(node("h2","Мои слова"),node("p","🔥 "+activityStreak(o.history)+" дн.","srs-muted"));
+    const menu=node("details",undefined,"srs-menu"),summary=node("summary","⋮");summary.setAttribute("aria-label","Меню тренажёра");menu.append(summary);
+    menu.append(button("Список всех слов и поиск",()=>showList()),button("Бэкап JSON / CSV Anki",showBackup),button("Обновить старые слова из словаря v2",showEnrichment),button("Настройки тренажёра",showSettings));
+    header.append(title,button("+ Добавить слово",()=>showForm()),menu);
+    const progress=node("progress");progress.max=Math.max(1,done+total);progress.value=done;progress.setAttribute("aria-label","Дневной прогресс");
+    const stats=node("p",`Сегодня: ${total} карточек · ${minutesLabel(estimateMinutes(total,o))}. Пройдено: ${done}.`,"srs-muted");
+    const calendar=node("details",undefined,"srs-calendar"),grid=node("div",undefined,"srs-heatmap");calendar.append(node("summary","Активность за 30 дней"));
+    for(let i=29;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const date=dayKey(d),n=o.history[date]||0,sq=node("span",n?String(n):"·","srs-day");sq.dataset.level=String(n?Math.min(4,Math.ceil(n/5)):0);sq.title=`${date}: ${n}`;sq.setAttribute("aria-label",sq.title);grid.append(sq);}calendar.append(grid);
+    const plan=node("section",undefined,"srs-day-plan");
+    for(const [key,name]of [["morning","🌅 Утро"],["day","☀️ День"],["evening","🌙 Вечер"]]){const n=buildQueue(service.cards,o,selectedDeck,now,key).length,b=button(name+" · "+minutesLabel(estimateMinutes(n,o)),()=>startStudy(selectedDeck,key));b.setAttribute("aria-pressed",String(sessionForHour(new Date().getHours())===key));plan.append(b);}
+    plan.append(node("p","Сон помогает закреплению новых слов. Можно пройти весь план за один раз.","srs-muted srs-plan-note"));
+    const overdue=service.cards.filter(c=>c.status!=="known"&&["review","mastered"].includes(c.fsrs_state)&&c.due_at<now).length;
+    const recovery=node("div");if(overdue>30){recovery.className="srs-panel";recovery.append(node("p",`Накопилось ${overdue} повторов — разберём порциями по 15`),button("Разобрать завал спокойно",()=>startStudy(selectedDeck,"return")));}
+    const decks=node("section",undefined,"srs-decks");
+    for(const d of all){const row=button("",()=>{selectedDeck=d.name;startStudy(d.name);},"srs-deck");
+      const head=node("span",d.name,"srs-deck-name"),counts=node("span",undefined,"srs-counts");
+      counts.append(node("span",d.new+" Новые","srs-count-new"),node("span",d.learning+" Доучить","srs-count-learn"),node("span",d.review+" Повтор","srs-count-review"));
+      row.append(head,node("span",`Освоено: ${d.mastered} · ${minutesLabel(d.minutes)}`,"srs-muted"),counts);decks.append(row);}
+    const hfDeck=node("select");hfDeck.setAttribute("aria-label","Колода аудиоповтора");for(const name of ["Все слова","Книга","IELTS"]){const op=node("option",name);op.value=name;hfDeck.append(op);}hfDeck.value=selectedDeck;hfDeck.addEventListener("change",()=>{selectedDeck=hfDeck.value;renderHome();});
+    const actions=node("div",undefined,"srs-home-actions"),warmN=buildQueue(service.cards,o,selectedDeck,now,"warmup").length;
+    actions.append(button(`⚡ Быстрая разминка (${warmN} карточек · ${minutesLabel(estimateMinutes(warmN,o))})`,()=>startStudy(selectedDeck,"warmup")),hfDeck,button("🎧 Повторять на слух без экрана",()=>startHF({deck:selectedDeck})));
+    const hint=node("div");if(service.cards.some(c=>c.zipf==null||!c.en_def))hint.append(button("Есть старые слова — дополнить их из словаря v2",showEnrichment,"srs-subtle"));
+    home.replaceChildren(header,progress,stats,calendar,plan,recovery,decks,actions,hint);
   }
-  const render = () => { for (const [tag, chip] of buttons) chip.setAttribute("aria-pressed", String(selected.has(tag))); };
-  render();
-  return { container, get: () => [...selected], set(values) { selected.clear(); for (const value of values) selected.add(value); render(); } };
-}
-
-export function mountSRS(container, app, service) {
-  container.classList.add("srs-root");
-  const excerpt = new ExcerptPlayer(app);
-  const state = { tab: "review", reviewTag: "Все", listTag: "Все", mode: "recognition", current: null,
-    revealed: false, search: "", status: "active", limit: 50, editing: null, lookupRevision: 0, alive: true };
-  state.collocation = null; state.selection = null; state.audioRequest = 0;
-  const cancelAudioRequest = () => { state.audioRequest++; app.dictionary.cancelSpeech?.(); };
-  app.audio.el.addEventListener("play", cancelAudioRequest);
-  let lookupTimer;
-  let ratingBusy = false;
-  let jumping = false;
-  let importBusy = false;
-  const root = node("div");
-  const tabs = node("nav", undefined, "srs-tabs");
-  tabs.setAttribute("aria-label", "Разделы словаря");
-  const sections = new Map();
-  const tabButtons = new Map();
-  for (const [key, title] of [["review", "Повторение"], ["add", "+ Добавить (IELTS)"], ["list", "Список и бэкап"]]) {
-    const section = node("section"); sections.set(key, section);
-    const tab = button(title, () => showTab(key)); tabButtons.set(key, tab); tabs.append(tab);
+  async function audioCard(card,{onlyWord=false,rate=null}={}){
+    const token=++audioToken;return playAudioFirst(card,{excerpt,dictionary:app.dictionary,storage:app.storage,mainAudio:app.audio,onlyWord,rate,isCurrent:()=>alive&&token===audioToken&&!!session&&study.open&&isSrsVisible()});
   }
-  root.append(tabs, ...sections.values()); container.replaceChildren(root);
-  const stats = node("div", undefined, "srs-stats");
-  const review = sections.get("review");
-  const reviewTags = tagChooser(false, values => { state.reviewTag = values[0]; state.current = null; renderReview(); });
-  const mode = node("select");
-  for (const [value, text] of [["recognition", "Узнавание"], ["cloze", "Пропуск Cloze"], ["audio", "На слух"]]) { const option = node("option", text); option.value = value; mode.append(option); }
-  mode.addEventListener("change", () => { state.mode = mode.value; renderReview(true); });
-  const reviewCard = node("div", undefined, "srs-review-slot");
-  review.append(stats, reviewTags.container, labelled("Режим тренировки", mode), reviewCard);
-
-  function showTab(tab) {
-    if (state.tab !== tab) { state.audioRequest++; excerpt.release(); app.dictionary.cancelSpeech?.(); globalThis.speechSynthesis?.cancel(); }
-    state.tab = tab;
-    for (const [key, section] of sections) section.hidden = key !== tab;
-    for (const [key, btn] of tabButtons) btn.setAttribute("aria-pressed", String(key === tab));
-    if (tab === "review") renderReview();
-    if (tab === "list") renderList();
+  async function startStudy(deck="Все слова",kind="day"){
+    const request=++viewRequest;stopAll();await service.refresh();if(!alive||request!==viewRequest||document.hidden)return;selectedDeck=deck;mode=service.options.autoDifficulty?"auto":"passive";
+    session={deck,kind,queue:buildQueue(service.cards,service.options,deck,Date.now(),kind).map(c=>c.key),completed:0,repeat:false,startedAt:Date.now()};localUndo=null;
+    app.audio.cancelShadowing?.("srs-study");app.audio.pause();renderStudy();openDialog(study);if(session.queue.length&&studyStage(service.cards.find(c=>c.key===session.queue[0]),mode)==="audio"&&isSrsVisible())void audioCard(service.cards.find(c=>c.key===session.queue[0]));
   }
-  async function pronounce(text) {
-    excerpt.stop();
-    if (app.audio.playing) app.audio.pause();
-    await app.dictionary.speak(text);
-  }
-  function renderStats() {
-    const cards = service.cards;
-    const count = service.options.history[dayKey()] || 0;
-    const limit = service.options.dailyLimit;
-    stats.replaceChildren(...[
-      `На повтор сейчас: ${service.getDueCount(state.reviewTag)}`,
-      `Сегодня повторено: ${count} / ${limit || "без лимита"}`,
-      `Всего активных: ${cards.filter(card => card.status !== "known").length}`,
-      `Уже знаю (архив): ${cards.filter(card => card.status === "known").length}`
-    ].map(text => node("span", text)));
-  }
-  function renderReview(force = false) {
-    renderStats();
-    const due = service.cards.filter(card => card.status !== "known" && card.due_at <= Date.now() &&
-      (state.reviewTag === "Все" || card.tags?.includes(state.reviewTag))).sort((a, b) => a.due_at - b.due_at);
-    const current = due.find(card => card.key === state.current) || due[0];
-    if (!force && current?.key === reviewCard.dataset.key) return;
-    excerpt.stop(); app.dictionary.cancelSpeech?.();
-    state.current = current?.key || null;
-    state.revealed = false;
-    reviewCard.dataset.key = current?.key || "";
-    if (!current) {
-      reviewCard.replaceChildren(node("p", "На сейчас всё. Новые слова можно добавить из книги или вручную.", "srs-empty")); return;
+  function renderStudy(){
+    stopStudyAudio();if(!session||!alive)return;
+    const byKey=new Map(service.cards.map(c=>[c.key,c]));
+    session.queue=session.queue.filter(key=>byKey.has(key)&&byKey.get(key).status!=="known");
+    const current=byKey.get(session.queue[0]),o=service.options;
+    if(!current){
+      const end=node("section",undefined,"srs-complete");end.append(node("h2","Сессия завершена"),node("p",`Пройдено: ${session.completed} · 🔥 ${activityStreak(o.history)} дн.`));
+      if(service.cards.some(c=>c.status!=="known"&&c.fsrs_state==="new"&&deckMatches(c,session.deck)))end.append(button("Ещё +5 новых",async()=>{const date=dayKey(),count=(o.bonusNew.date===date?o.bonusNew.count:0)+5;await service.setOptions({bonusNew:{date,count}});await startStudy(session.deck,"day");}));
+      if(localUndo)end.append(button("↩️ Отменить последнюю оценку",undoStudy));end.append(button("К колодам",()=>study.close()));study.replaceChildren(end);return;
     }
-    const card = node("article", undefined, "srs-study-card");
-    const cloze = makeCloze(current);
-    const audioFirst = state.mode === "audio";
-    const useCloze = state.mode === "cloze" && cloze.matched;
-    const playListening = (rate = null, onlyWord = false) => {
-      const request = ++state.audioRequest;
-      return playAudioFirst(current, {
-        excerpt, dictionary: app.dictionary, storage: app.storage, mainAudio: app.audio, rate, onlyWord,
-        isCurrent: () => state.alive && state.audioRequest === request && state.mode === "audio" && state.current === current.key && state.tab === "review" && !document.getElementById("view-srs")?.hidden
-      });
+    const c=migrateCard(current),stage=studyStage(c,mode),cardKey=c.key;
+    session.startedAt=Date.now();let revealed=false,answerMs=null,typed="";
+    const counts={new:0,learning:0,review:0};for(const key of session.queue){const q=byKey.get(key);counts[q.fsrs_state==="new"?"new":["learning","relearning"].includes(q.fsrs_state)?"learning":"review"]++;}
+    const top=node("header",undefined,"srs-study-top");
+    top.append(button("×",()=>study.close()),node("span",`🔵 ${counts.new} · 🔴 ${counts.learning} · 🟢 ${counts.review} · ${minutesLabel(estimateMinutes(session.queue.length,o))}`));
+    const undo=button("↩️ Отменить",undoStudy);undo.disabled=!localUndo;top.append(undo,button("✓ Уже знаю",()=>grade("known")));
+    const modeSelect=node("select");modeSelect.setAttribute("aria-label","Режим этой сессии");for(const [v,t]of [["auto","Авто-усложнение"],["passive","Пассив"],["active","Актив"],["audio","На слух"]]){const x=node("option",t);x.value=v;modeSelect.append(x);}modeSelect.value=mode;
+    modeSelect.addEventListener("change",()=>{mode=modeSelect.value;renderStudy();if(mode==="audio")void audioCard(c);});
+    const body=node("section",undefined,"srs-study-card");body.append(zipfNode(c.zipf),node("span",stage==="passive"?"Пассив":stage==="active"?"Актив":"На слух","srs-stage"));
+    if(session.repeat)body.append(node("p","Закрепляем ещё раз","srs-muted"));
+    const front=node("div",undefined,"srs-front"),back=node("section",undefined,"srs-answer"),grades=node("footer",undefined,"srs-grades");back.hidden=true;grades.hidden=true;
+    const sound=node("div",undefined,"srs-actions");sound.append(button("🔊 Только слово",()=>audioCard(c,{onlyWord:true})));
+    if(c.book_id&&c.audio_end_ms>c.audio_start_ms){const bookButton=button("🎧 Из книги",()=>audioCard(c));bookButton.hidden=true;sound.append(bookButton);const token=audioToken;app.storage.getAudio(c.book_id).then(a=>{if(alive&&study.open&&session?.queue[0]===cardKey&&a?.file)bookButton.hidden=false;}).catch(()=>{});}
+    if(stage==="passive")front.append(node("h2",c.lemma,"srs-word"),node("p",c.ipa||"","srs-ipa"),node("p",c.context||c.en_example||"","srs-context"),sound);
+    else if(stage==="active"){
+      const prompt=activePrompt(c);front.append(node("p",prompt.kind==="cloze"?"Восстановите пропуск":prompt.kind==="definition"?"Which word fits this meaning?":"Вспомните английское слово","srs-muted"),node("p",prompt.text,"srs-cloze"));
+      const hint=node("p",`${Array.from(prompt.answer)[0]||""}… · ${Array.from(prompt.answer).length} символов`,"srs-muted");hint.hidden=true;front.append(button("Подсказка: первая буква и длина",()=>{hint.hidden=false;}),hint);
+    }else{
+      front.append(node("h2","Узнайте на слух","srs-audio-prompt"),button("🎧 Послушать снова",()=>audioCard(c),"srs-audio-big"),button("0.75× Медленнее",()=>audioCard(c,{rate:.75})),sound);
+      const hint=node("p",c.lemma,"srs-word");hint.hidden=true;front.append(button("Подсказка (показать написание)",()=>{hint.hidden=false;}),hint,button("Стоп",stopStudyAudio));
+    }
+    const spelling=input();spelling.placeholder="Можно ввести слово — необязательно";spelling.maxLength=180;spelling.autocomplete="off";spelling.spellcheck=false;spelling.setAttribute("autocapitalize","none");
+    spelling.addEventListener("input",()=>typed=spelling.value);if(stage!=="passive")front.append(field("Проверка орфографии",spelling));
+    const show=button("Показать ответ",()=>{
+      if(revealed)return;revealed=true;answerMs=Date.now()-session.startedAt;back.hidden=false;grades.hidden=false;show.hidden=true;
+      if(typed){const diff=node("p",undefined,"srs-spelling-diff");for(const part of spellingDiff(typed,stage==="active"?activePrompt(c).answer:c.lemma)){const x=node("span",part.text,part.ok?"srs-letter-ok":"srs-letter-error");if(!part.ok)x.title="Ожидалось: "+(part.expected||"без символа");diff.append(x);}back.prepend(diff);}
+    },"srs-primary");
+    back.append(node("h2",c.lemma,"srs-word"),node("p",[c.ipa,c.ipa_us?"US "+c.ipa_us:""].filter(Boolean).join(" · "),"srs-ipa"));
+    if(c.en_def)back.append(node("p",c.en_def,"srs-en-definition"));
+    if(c.context||c.en_example)back.append(node("p",c.context||c.en_example,"srs-context"));
+    if(c.confusable_with)back.append(node("p","Не путать с: "+c.confusable_with,"srs-confusable"));
+    if(c.note)back.append(node("p",c.note,"srs-note"));
+    const ru=node("div",undefined,"srs-russian");ru.hidden=true;
+    ru.append(node("p",c.translation||"Перевод не заполнен.","srs-translation"));if(c.context_ru)ru.append(node("p",c.context_ru,"srs-context-ru"));
+    const ruToggle=button("Показать перевод (RU)",()=>{ru.hidden=!ru.hidden;ruToggle.textContent=ru.hidden?"Показать перевод (RU)":"Скрыть перевод (RU)";ruToggle.setAttribute("aria-expanded",String(!ru.hidden));});ruToggle.setAttribute("aria-expanded","false");back.append(ruToggle,ru);
+    if(int(c.lapses)>=o.leechThreshold){
+      back.append(node("p",`Трудное слово (${c.lapses} ошибок)`,"srs-leech"));
+      for(const [key,label]of [["note","Личная ассоциация"],["confusable_with","Не путать с…"]]){const x=input(c[key]||"","textarea");let timer=null;
+        const save=()=>{noteFlushers.delete(save);if(timer){clearTimeout(timer);noteTimers.delete(timer);timer=null;}return service.updateNotes(c.key,{[key]:x.value});};
+        x.addEventListener("input",()=>{noteFlushers.add(save);if(timer){clearTimeout(timer);noteTimers.delete(timer);}timer=setTimeout(()=>{noteTimers.delete(timer);timer=null;void save().catch(report);},350);noteTimers.add(timer);});x.addEventListener("change",()=>void save().catch(report));back.append(field(label,x));}
+    }
+    for(const [r,t]of [["again","Снова"],["hard","Трудно"],["good","Хорошо"],["easy","Легко"]]){const next=scheduleCard(c,r,o,Date.now(),mode),b=button("",()=>grade(r),"srs-grade srs-grade-"+r);b.append(node("span",t),node("small",timeLabel(next.due_at-Date.now())));grades.append(b);}
+    body.append(front,show,back);study.replaceChildren(top,modeSelect,body,grades);
+    async function grade(rating){
+      if(ratingBusy||session?.queue[0]!==cardKey)return;ratingBusy=true;stopStudyAudio();
+      const before=clone(session);try{
+        await flushNotes();const next=await service.rate(cardKey,rating,{responseMs:answerMs??Date.now()-session.startedAt,mode});
+        if(!alive||!study.open||!session)return;
+        localUndo=before;session.queue.shift();session.completed++;
+        if(next.status!=="known"&&["learning","relearning"].includes(next.fsrs_state))session.queue=requeueLearning(session.queue,next.key);
+        session.repeat=session.queue.length===1&&session.queue[0]===next.key;renderStudy();
+        const nc=service.cards.find(c=>c.key===session?.queue[0]);if(nc&&studyStage(nc,mode)==="audio"&&isSrsVisible())void audioCard(nc);
+      }finally{ratingBusy=false;}
+    }
+  }
+  async function undoStudy(){if(!localUndo||ratingBusy)return;ratingBusy=true;stopStudyAudio();try{await service.undoLast();session=clone(localUndo);localUndo=null;renderStudy();}finally{ratingBusy=false;}}
+  async function startHF(opts={}){
+    const request=++viewRequest;stopStudyAudio();if(study.open)study.close();hfUnsubscribe?.();await service.startHandsFree(opts);if(!alive||request!==viewRequest)return;
+    const draw=s=>{const box=node("section",undefined,"srs-hf");box.append(button("× Стоп",()=>hfDialog.close()),node("h2","Аудиоповтор"),node("p",`${Math.min(s.index+1,s.total)} / ${s.total}`,"srs-muted"),node("h3",s.card?.lemma||""),node("p",s.phase),node("p",s.remaining?String(s.remaining):"","srs-timer"));
+      const controls=node("div",undefined,"srs-actions");controls.append(button(s.paused?"Продолжить":"Пауза",()=>s.paused?service.handsFree.resume():service.handsFree.pause()),button("Повторить",()=>service.handsFree.repeat()),button("Пропустить",()=>service.handsFree.skip()),button("Отметить трудным",()=>service.handsFree.markHard()));box.append(controls,node("p","Оценки автоматически не ставятся. Android может приостановить воспроизведение при блокировке экрана.","srs-muted"));hfDialog.replaceChildren(box);};
+    hfUnsubscribe=service.handsFree.subscribe(draw);draw(service.handsFree.snapshot());openDialog(hfDialog);
+  }
+
+  function showForm(payload=null,editing=null){
+    showPage(editing?"Изменить слово":"Добавить слово · IELTS");const token=++formToken;
+    const form=node("form",undefined,"srs-form"),search=input(editing?.lemma||payload?.cleanWord||payload?.wordText||""),status=node("p","Поиск в офлайн/онлайн словаре v2","srs-muted");
+    search.placeholder="Английское слово или выражение";const searchRow=node("div",undefined,"srs-actions");searchRow.append(field("Найти в словаре",search),button("Найти",()=>lookup()));form.append(searchRow,status);
+    const fields={},dirty=new Set();let data={zipf:editing?.zipf??null},request=0,selection=payload?collocationSelection(payload.chunk,payload.wordIndex):null;
+    const names=[["lemma","Слово / выражение"],["ipa","IPA UK"],["ipa_us","IPA US"],["pos","Часть речи"],["en_def","English definition"],["translation","Перевод RU"],["context","Пример EN"],["context_ru","Перевод примера RU"],["en_example","Готовый словарный пример"],["note","Личная ассоциация"],["confusable_with","Не путать с…"],["tags","Теги через запятую"]];
+    const values={...editing};if(payload){values.context=payload.chunk.text||"";values.context_ru=payload.chunk.ru||"";values.lemma=selection?.text||payload.wordText;values.tags=["Книга"];}
+    if(!values.tags)values.tags=["IELTS"];
+    const zip=zipfNode(data.zipf);form.append(zip);
+    let collocationBox=null;
+    if(payload&&selection){collocationBox=node("div",undefined,"srs-collocation-tools");const selected=node("p",selection.text,"srs-selection");
+      const expand=direction=>{selection=expandCollocation(payload.chunk,selection,direction);search.value=selection.text;fields.lemma.value=selection.text;dirty.delete("lemma");selected.textContent=selection.text;request++;clearTimeout(formTimer);formTimer=setTimeout(()=>lookup(),80);};
+      collocationBox.append(selected,button("← +слово",()=>expand("left")),button("+слово →",()=>expand("right")),button("Сбросить",()=>expand("reset")));form.append(collocationBox);}
+    for(const [key,label]of names){const val=key==="tags"?(values.tags||[]).join(", "):values[key]||"",x=input(val,["en_def","translation","context","context_ru","en_example","note","confusable_with"].includes(key)?"textarea":"input");x.name=key;
+      x.addEventListener("input",()=>dirty.add(key));fields[key]=x;form.append(field(label,x));}
+    search.addEventListener("input",()=>{request++;clearTimeout(formTimer);formTimer=setTimeout(()=>lookup(),350);});
+    async function lookup(){
+      const word=search.value.trim();if(!word||!alive||token!==formToken)return;const req=++request;
+      status.textContent="Ищем…";
+      try{const opts={includeRu:true,includeExt:true};if(payload?.bookId)opts.bookId=payload.bookId;
+        const r=await app.dictionary.lookupWord(word,opts);if(!alive||token!==formToken||req!==request)return;
+        const e=r.generalDirect||r.generalLemma,english=r.enCore||r.enExt,first=["sm","wn","wk","wb"].flatMap(f=>english?.[f]||[])[0];
+        const auto={lemma:r.lemma||word,ipa:r.ipa||"",ipa_us:r.ipaUs||"",pos:first?.[0]||e?.s?.[0]?.[0]||"",en_def:r.enDef||"",translation:r.bestTranslation||"",en_example:r.enExample||"",context:r.enExample||""};
+        if(payload||editing?.context)delete auto.context;
+        for(const [key,v]of Object.entries(auto))if(!dirty.has(key))fields[key].value=v;
+        data.zipf=Number.isFinite(r.zipf)?r.zipf:null;zip.textContent=Number.isFinite(data.zipf)?"Zipf · "+data.zipf.toFixed(1):"Zipf —";
+        status.textContent=r.errors?.length?"Часть словарей недоступна. Поля можно заполнить вручную.":"Найденные поля заполнены; ваши изменения сохранены.";
+      }catch(e){if(token===formToken&&req===request)status.textContent="Словарь недоступен: "+e.message;}
+    }
+    const submit=button("Сохранить слово",()=>save(),"srs-primary");form.append(submit);form.addEventListener("submit",e=>{e.preventDefault();void save().catch(report);});page.append(form);
+    async function save(){
+      if(formBusy||token!==formToken)return;const lemma=fields.lemma.value.trim();if(!lemma)throw Error("Введите английское слово");
+      const key=app.dictionary.getCardKey(lemma),old=await app.storage.get("srs_cards",key);if(!alive||token!==formToken)return;
+      if(old&&(!editing||editing.key!==key)&&!window.confirm("Слово уже есть. Дополнить существующую карточку без сброса расписания?"))return;
+      if(editing&&editing.key!==key&&!window.confirm("Будет создана другая карточка. Исходная останется. Продолжить?"))return;
+      formBusy=true;submit.disabled=true;request++;
+      try{
+        const now=Date.now(),record={...(old||{}),lemma,surface:editing?.surface||lemma,zipf:data.zipf,tags:fields.tags.value.split(",").map(x=>x.trim()).filter(Boolean)};
+        for(const [name]of names)if(name!=="tags"&&name!=="lemma")record[name]=fields[name].value.trim();
+        if(old&&!editing){record.tags=[...new Set([...(old.tags||[]),...record.tags])];if(!record.context)record.context=old.context||"";if(!record.translation)record.translation=old.translation||"";}
+        if(!old)Object.assign(record,{status:"active",fsrs_state:"new",stability:1,difficulty:5,step_index:0,consecutive_good:0,active_passes:0,last_review_at:0,due_at:now,repetitions:0,lapses:0,interval_days:0,created_at:now});
+        if(payload)Object.assign(record,collocationAudioFields(payload,fields.context.value));
+        else if(editing){if(fields.context.value.trim()!==String(editing.context||"").trim())Object.assign(record,{book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0});}
+        else if(!old)Object.assign(record,{book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0});
+        await app.dictionary.saveCard(record);await service.refresh();if(alive&&token===formToken)goHome();app.notify("Слово сохранено");
+      }finally{formBusy=false;submit.disabled=false;}
+    }
+    if(search.value.trim())void lookup();
+  }
+  function showList(){
+    showPage("Все слова и поиск");const search=input();search.type="search";search.placeholder="Слово, перевод, тег";
+    const deck=node("select"),status=node("select");for(const name of ["Все слова","Книга","IELTS"]){const op=node("option",name);op.value=name;deck.append(op);}for(const [v,t]of [["active","В изучении"],["known","Архив"],["all","Все состояния"]]){const op=node("option",t);op.value=v;status.append(op);}
+    const rows=node("div");let limit=50;const render=()=>{
+      const query=keyText(search.value),list=service.cards.filter(c=>deckMatches(c,deck.value)&&(status.value==="all"||c.status===status.value)&&keyText([c.lemma,c.surface,c.translation,...c.tags||[]].join(" ")).includes(query));
+      const frag=document.createDocumentFragment();frag.append(node("p",`Найдено: ${list.length}`,"srs-muted"));
+      for(const c of list.slice(0,limit)){const box=node("article",undefined,"srs-list-card");box.append(node("h3",c.lemma),zipfNode(c.zipf),node("p",c.translation||"Перевод не заполнен"),node("small",`${c.status==="known"?"Архив":c.fsrs_state} · ${c.tags?.join(", ")||""}`));
+        const controls=node("div",undefined,"srs-actions");controls.append(button("Изменить",()=>showForm(null,c)),button("🔊",()=>{stopAll();app.audio.pause();return app.dictionary.speak(c.lemma);}));
+        if(c.book_id)controls.append(button("К месту в книге",async()=>{stopAll();await jumpToCard(app,c);}));
+        if(c.status==="known")controls.append(button("Вернуть в изучение",async()=>{await app.dictionary.saveCard({...c,status:"active",due_at:Date.now()});await service.refresh();render();}));
+        else controls.append(button("Уже знаю",async()=>{await service.rate(c.key,"known");render();}));
+        controls.append(button("Удалить",async()=>{if(window.confirm("Удалить карточку «"+c.lemma+"»?")){await app.dictionary.removeCard(c.key);await service.refresh();render();}}));box.append(controls);frag.append(box);
+      }
+      if(list.length>limit)frag.append(button("Показать ещё 50",()=>{limit+=50;render();}));rows.replaceChildren(frag);
     };
-    if (state.mode === "cloze" && !useCloze) card.append(node("p", cloze.noContext ? "Узнавание · без примера" : "Узнавание · слово не найдено в примере", "srs-muted"));
-    if (audioFirst) {
-      card.append(node("h3", "Узнайте на слух", "srs-audio-prompt"),
-        button("🎧 Послушать снова", () => playListening(), "srs-audio-big"),
-        button("0.75× Медленнее", () => playListening(0.75)),
-        button("🔊 Только слово", () => playListening(null, true)),
-        button("Стоп", () => { state.audioRequest++; excerpt.stop(); app.dictionary.cancelSpeech?.(); }));
-      const spelling = node("p", current.lemma, "srs-audio-spelling"); spelling.hidden = true;
-      card.append(button("Подсказка (показать написание)", () => { spelling.hidden = !spelling.hidden; }), spelling);
-    } else if (useCloze) {
-      card.append(node("p", cloze.text, "srs-cloze"), node("p", current.translation || "Перевод не задан"));
-      const hint = node("p", "", "srs-muted");
-      const answerInput = textInput("input", "Ваш вариант — необязательно"); answerInput.lang = "en"; answerInput.autocomplete = "off";
-      card.append(button("Подсказка", () => { const chars = [...cloze.answer]; hint.textContent = `Первая буква: ${chars[0] || "—"}; длина: ${chars.length} символов.`; }), hint, answerInput);
-      card._answerInput = answerInput;
-    } else {
-      const title = node("h3", current.lemma); title.lang = "en";
-      card.append(title, node("p", current.ipa || "", "srs-ipa"));
-      if (current.context) { const quote = node("blockquote", current.context, "srs-context"); quote.lang = "en"; card.append(quote); }
-    }
-    card.append(node("p", (current.tags || []).join(" · "), "srs-tags"));
-    const audioTools = node("div", undefined, "srs-actions");
-    audioTools.append(button("🔊 Произнести", () => pronounce(current.lemma)));
-    if (current.book_id && current.audio_end_ms > current.audio_start_ms) audioTools.append(
-      button("🎧 Голос из книги", () => excerpt.play(current)), button("Стоп отрывок", () => excerpt.stop()));
-    if (!audioFirst) card.append(audioTools);
-    const answer = node("div", undefined, "srs-answer"); answer.hidden = true;
-    if (useCloze || audioFirst) answer.append(node("h3", current.lemma), node("p", current.ipa || "", "srs-ipa"));
-    answer.append(node("p", current.translation || "Перевод не задан", "srs-translation"));
-    if (audioFirst && current.context) answer.append(node("blockquote", current.context, "srs-context"));
-    if (current.context_ru) answer.append(node("p", current.context_ru, "srs-context-ru"));
-    if (current.note) answer.append(node("p", current.note, "srs-muted"));
-    const selfCheck = node("p", "", "srs-muted"); answer.append(selfCheck);
-    const grades = node("div", undefined, "srs-grades"); grades.hidden = true;
-    for (const [rating, title] of [["forgot", "Забыл"], ["hard", "Трудно"], ["remember", "Помню"], ["known", "Уже знаю"]]) {
-      const btn = button(title, async () => {
-        if (ratingBusy) return;
-        ratingBusy = true; excerpt.stop();
-        grades.querySelectorAll("button").forEach(button => { button.disabled = true; });
-        try { await service.rate(current.key, rating); state.current = null; reviewCard.dataset.key = ""; renderReview(true); }
-        finally { ratingBusy = false; if (grades.isConnected) grades.querySelectorAll("button").forEach(button => { button.disabled = false; }); }
-      }, "srs-grade srs-grade-" + rating);
-      const preview = scheduleCard(current, rating, service.options.intervalsHours);
-      btn.replaceChildren(node("span", title), node("small", rating === "known" ? "В архив" : "Через " + durationLabel((preview.due_at - preview.updated_at) / 3600000)));
-      if (rating !== "known") {
-        btn.title = new Date(preview.due_at).toLocaleString("ru-RU");
-        btn.append(node("small", new Date(preview.due_at).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })));
-      }
-      grades.append(btn);
-    }
-    const reveal = button("Показать ответ", () => {
-      state.revealed = true; answer.hidden = false; grades.hidden = false; reveal.hidden = true;
-      if (card._answerInput?.value.trim()) {
-        const provided = keyText(card._answerInput.value);
-        const correct = [current.lemma, current.surface, cloze.answer].filter(Boolean).some(value => keyText(value) === provided);
-        selfCheck.textContent = correct ? "Ваш вариант совпадает." : "Сравните свой вариант с ответом и оцените себя.";
-      }
-    }, "srs-primary");
-    card.append(reveal, answer, grades);
-    reviewCard.replaceChildren(card);
-    if (audioFirst) queueMicrotask(() => playListening().catch(error => app.notify("Нажмите «Послушать снова»: " + error.message)));
+    for(const e of [search,deck,status])e.addEventListener(e===search?"input":"change",()=>{limit=50;render();});page.append(search,deck,status,rows);render();
   }
-
-  const add = sections.get("add");
-  const form = node("form", undefined, "srs-form");
-  form.addEventListener("submit", event => { event.preventDefault(); saveManual().catch(error => app.notify(error.message)); });
-  const fields = {
-    word: textInput("input", "Например: draw a conclusion"),
-    lemma: textInput(), translation: textInput("textarea"), ipa: textInput(), pos: textInput(),
-    context: textInput("textarea"), context_ru: textInput("textarea"), note: textInput("textarea")
-  };
-  fields.word.required = true; fields.translation.required = true;
-  fields.word.maxLength = 180;
-  for (const key of ["word", "lemma", "ipa", "context"]) fields[key].lang = "en";
-  const expansion = node("div", undefined, "srs-collocation-tools"); expansion.hidden = true;
-  expansion.append(node("p", "Расширить связку", "srs-muted"));
-  const selectionLabel = node("p", "", "srs-selection");
-  const expand = direction => {
-    state.selection = expandCollocation(state.collocation.chunk, state.selection, direction);
-    if (!state.selection) return;
-    fields.word.value = state.selection.text; fields.lemma.value = state.selection.text;
-    dirty.delete("lemma"); dirty.delete("translation"); dirty.delete("ipa"); dirty.delete("pos");
-    selectionLabel.textContent = state.selection.text;
-    state.lookupRevision++; clearTimeout(lookupTimer); lookupTimer = setTimeout(() => lookup(false), 80);
-  };
-  expansion.append(selectionLabel, button("← +слово", () => expand("left")), button("+слово →", () => expand("right")), button("Сбросить", () => expand("reset")));
-  const lookupStatus = node("p", "", "srs-muted");
-  const dirty = new Map(); const revisions = new Map();
-  for (const [name, field] of Object.entries(fields)) {
-    revisions.set(name, 0);
-    field.addEventListener("input", () => { dirty.set(name, true); revisions.set(name, revisions.get(name) + 1); });
+  function showBackup(){
+    showPage("Бэкап и Anki");const status=node("p","JSON включает все настройки, карточки и прогресс; книги и .m4b храните отдельно.","srs-muted"),file=node("input");file.type="file";file.accept=".json,application/json";file.hidden=true;
+    file.addEventListener("change",async()=>{const f=file.files?.[0];file.value="";if(!f)return;try{if(f.size>25*1048576)throw Error("Файл больше 25 МиБ");const data=JSON.parse(await f.text());validateBackup(data);if(!window.confirm("Объединить бэкап с текущими данными без удаления новых записей?"))return;const r=await service.importFullBackup(data);status.textContent=`Импорт: карточек ${r.cards}, настроек ${r.settings}, пропущено более новых ${r.skipped}. Для применения всех настроек перезапустите приложение.`;}catch(e){status.textContent=e.message;report(e);}});
+    page.append(status,button("Сохранить полный JSON-бэкап",async()=>{const data=await service.exportFullBackup();downloadText(JSON.stringify(data,null,2),`ear_full_backup_${dayKey()}.json`,"application/json");status.textContent="Бэкап подготовлен. Убедитесь, что браузер сохранил файл вне PWA.";}),button("Импорт JSON",()=>file.click()),button("Экспорт CSV Anki",async()=>downloadText(await service.exportAnkiCSV(),`ear_srs_anki_${dayKey()}.csv`,"text/csv;charset=utf-8")),file);
   }
-  fields.word.addEventListener("input", () => {
-    if (state.collocation && !dirty.get("lemma")) fields.lemma.value = fields.word.value;
-    clearTimeout(lookupTimer); state.lookupRevision++;
-    lookupTimer = setTimeout(() => lookup(false), 400);
-  });
-  const lookupButton = button("Найти в словаре", () => lookup(true));
-  const pronunciation = button("🔊 Проверить произношение", () => pronounce(fields.lemma.value || fields.word.value));
-  const manualTags = tagChooser(true, () => {}); manualTags.set(["IELTS Reading"]);
-  form.append(labelled("Английское слово или фраза", fields.word), expansion, lookupButton, lookupStatus,
-    labelled("Базовая форма — можно изменить", fields.lemma), labelled("Перевод — можно изменить", fields.translation),
-    labelled("IPA — можно изменить", fields.ipa), labelled("Часть речи", fields.pos), pronunciation,
-    labelled("Пример из IELTS (Listening / Reading)", fields.context), labelled("Перевод примера — необязательно", fields.context_ru),
-    labelled("Пометка", fields.note), node("p", "Теги", "srs-muted"), manualTags.container);
-  const saveButton = node("button", "Сохранить в словарь", "srs-primary"); saveButton.type = "submit";
-  form.append(saveButton, button("Очистить / закончить редактирование", resetForm)); add.append(form);
-
-  function resetForm() {
-    clearTimeout(lookupTimer); state.lookupRevision++; state.editing = null;
-    state.collocation = null; state.selection = null; expansion.hidden = true;
-    for (const field of Object.values(fields)) field.value = "";
-    dirty.clear(); lookupStatus.textContent = ""; manualTags.set(["IELTS Reading"]);
+  async function showEnrichment(){showPage("Дополнение слов из v2");const generation=formToken,p=node("p","Подготавливаем…");page.append(p);const r=await service.enrichCardsFromDict(v=>{if(alive&&generation===formToken)p.textContent=`Обработано ${v.completed} / ${v.total} · дополнено ${v.updated} · ошибок ${v.failed}`;});if(alive&&generation===formToken)p.textContent=`Готово: дополнено ${r.updated}, ошибок ${r.failed}. Расписание, переводы и ваши примеры не менялись.`;}
+  function showSettings(){
+    showPage("Настройки тренажёра");const o=service.options,form=node("form",undefined,"srs-form"),values={};
+    for(const [key,label,min,max,step]of [["newCardsPerDay","Новых в день",5,30,1],["desiredRetention","Целевая запоминаемость",.8,.95,.01],["leechThreshold","Пиявка после ошибок",2,20,1]]){const x=input(o[key]);x.type="number";x.min=min;x.max=max;x.step=step;values[key]=x;form.append(field(label,x));}
+    const steps=input(o.learningStepsMinutes.join(", "));form.append(field("Шаги заучивания, минуты через запятую",steps));
+    const pause=node("select");for(const n of [2,3,4,5]){const x=node("option",n+" сек");x.value=String(n);pause.append(x);}pause.value=String(o.handsFreePauseSeconds);form.append(field("Пауза аудиоповтора",pause));
+    const checks={};for(const [key,label]of [["autoDifficulty","Авто-усложнение"],["showTabBadge","Показывать число повторов на вкладке «Слова»"],["handsFreeExample","Озвучивать пример после EN-определения"]]){const x=input();x.type="checkbox";x.checked=o[key];checks[key]=x;form.append(field(label,x));}
+    form.append(node("p","Модель DSR облегчённая: интервалы — ориентир, не гарантия запоминания. Изменения настроек не переносят назначенные due_at.","srs-muted"));
+    const save=async()=>{const patch={learningStepsMinutes:steps.value.split(",").map(x=>Number(x.trim())),handsFreePauseSeconds:Number(pause.value)};for(const [k,e]of Object.entries(values))patch[k]=Number(e.value);for(const [k,e]of Object.entries(checks))patch[k]=e.checked;await service.setOptions(patch);goHome();};form.append(button("Сохранить",save,"srs-primary"));form.addEventListener("submit",e=>{e.preventDefault();void save().catch(report);});page.append(form);
   }
-  async function lookup(force) {
-    const query = fields.word.value.trim();
-    if (!query || !state.alive) return;
-    const revision = ++state.lookupRevision;
-    const fieldRevisions = new Map(revisions);
-    lookupStatus.textContent = "Поиск в офлайн-словаре…";
-    try {
-      const result = await app.dictionary.lookupWord(query, state.collocation ? { bookId: state.collocation.bookId } : undefined);
-      if (!state.alive || revision !== state.lookupRevision || fields.word.value.trim() !== query) return;
-      const entry = result.contextMatch?.entry || result.generalDirect || result.generalLemma;
-      const values = { lemma: result.lemma || result.cleanWord, translation: result.bestTranslation, ipa: result.ipa, pos: entry?.s?.[0]?.[0] || "" };
-      for (const [name, value] of Object.entries(values)) {
-        if (revisions.get(name) === fieldRevisions.get(name) && (force || !dirty.get(name))) fields[name].value = value;
-      }
-      lookupStatus.textContent = result.bestTranslation ? "Найдено. Все поля можно уточнить вручную." : "Не найдено — введите собственный перевод и пример.";
-      if (result.errors?.length) lookupStatus.textContent += " Часть файлов словаря недоступна: скачайте офлайн-пакет или повторите поиск.";
-    } catch (error) { if (revision === state.lookupRevision && state.alive) lookupStatus.textContent = error.message; }
-  }
-  async function saveManual() {
-    if (importBusy || saveButton.disabled) return;
-    const word = fields.word.value.trim();
-    const lemma = fields.lemma.value.trim() || word;
-    if (!word || !fields.translation.value.trim()) throw new Error("Заполните английское слово и русский перевод.");
-    const key = app.dictionary.getCardKey(lemma);
-    const existing = await app.storage.get("srs_cards", key);
-    if (existing && !window.confirm("Слово уже есть. Обновить перевод и дополнить пример/теги, сохранив расписание?")) return;
-    if (state.editing && state.editing !== key && !window.confirm("Базовая форма изменена: создать отдельную карточку? Исходная останется в словаре.")) return;
-    saveButton.disabled = true;
-    try {
-      const data = {
-        lemma, surface: word, translation: fields.translation.value.trim(), ipa: fields.ipa.value.trim(), pos: fields.pos.value.trim(),
-        context: state.collocation || state.editing === key ? fields.context.value.trim() : fields.context.value.trim() || existing?.context || "",
-        context_ru: state.collocation || state.editing === key ? fields.context_ru.value.trim() : fields.context_ru.value.trim() || existing?.context_ru || "", note: fields.note.value.trim(),
-        tags: state.editing === key ? manualTags.get() : [...new Set([...(existing?.tags || []), ...manualTags.get()])], status: existing?.status || "active",
-        ...(!existing ? { stage_index: 0, due_at: Date.now() + service.options.intervalsHours[0] * 3600000, interval_days: service.options.intervalsHours[0] / 24 } : {})
-      };
-      if (existing?.book_id && data.context !== existing.context) {
-        data.book_id = ""; data.chapter_id = ""; data.chunk_id = ""; data.audio_start_ms = 0; data.audio_end_ms = 0;
-        app.notify("Пример изменён: книжная аудиопривязка снята, чтобы не воспроизводить другую фразу.");
-      }
-      if (state.collocation) Object.assign(data, collocationAudioFields(state.collocation, data.context));
-      await app.dictionary.saveCard(data);
-      app.notify(existing ? "Карточка обновлена; расписание сохранено." : "Добавлено в словарь (повтор через 1 ч)");
-      resetForm(); await service.refresh();
-    } finally { saveButton.disabled = false; }
-  }
-  service.openAddWithContext = async payload => {
-    service.stopAudio?.(); app.audio.pause(); app.dictionary.cancelSpeech?.();
-    if (!payload?.chunk || typeof payload.chunk.text !== "string") throw new Error("Не передана фраза для связки.");
-    resetForm(); state.collocation = payload;
-    state.selection = collocationSelection(payload.chunk, payload.wordIndex);
-    fields.word.value = state.selection?.text || payload.cleanWord || payload.wordText || "";
-    fields.lemma.value = fields.word.value;
-    fields.context.value = payload.chunk.text; fields.context_ru.value = payload.chunk.ru || "";
-    manualTags.set(["Книга"]); expansion.hidden = !state.selection;
-    selectionLabel.textContent = fields.word.value;
-    showTab("add"); app.navigate("srs");
-    fields.word.focus(); lookup(false).catch(error => app.notify(error.message));
-  };
-
-  function editCard(card) {
-    resetForm(); state.editing = card.key;
-    for (const name of Object.keys(fields)) fields[name].value = name === "word" ? card.surface || card.lemma : card[name] || "";
-    for (const name of Object.keys(fields)) dirty.set(name, true);
-    manualTags.set(card.tags || []); showTab("add"); fields.word.focus();
-    lookupStatus.textContent = "Редактирование. Расписание останется прежним.";
-  }
-
-  const listSection = sections.get("list");
-  const search = textInput("input", "Поиск: английское слово или русский перевод");
-  search.type = "search";
-  search.addEventListener("input", () => { state.search = keyText(search.value); state.limit = 50; renderList(); });
-  const statusFilter = node("select");
-  for (const [value, text] of [["active", "Активные"], ["known", "Архив — уже знаю"], ["all", "Все статусы"]]) { const option = node("option", text); option.value = value; statusFilter.append(option); }
-  statusFilter.addEventListener("change", () => { state.status = statusFilter.value; state.limit = 50; renderList(); });
-  const listTags = tagChooser(false, values => { state.listTag = values[0]; state.limit = 50; renderList(); });
-  const wordList = node("div");
-  listSection.append(labelled("Поиск по словарю", search), labelled("Показывать", statusFilter), listTags.container, wordList);
-
-  async function jumpToBook(card) {
-    if (jumping) return;
-    const book = app.library.find(card.book_id);
-    if (!book) { app.notify("Книга этой карточки отсутствует в библиотеке."); return; }
-    jumping = true; excerpt.release();
-    const original = app.storage.getProgress;
-    let used = false;
-    const time = finiteNonnegative(card.audio_start_ms) ? card.audio_start_ms : 0;
-    const meta = await app.library.meta(book).catch(error => { jumping = false; throw error; });
-    const chapter = meta.chapters.find(ch => ch.chapter_id === card.chapter_id) ||
-      meta.chapters.find(ch => time >= ch.start_ms && time < ch.end_ms) || meta.chapters[0];
-    const target = Math.max(chapter.start_ms, Math.min(time || chapter.start_ms, chapter.end_ms - 1));
-    const position = { key: card.book_id, book_id: card.book_id, chapter_index: chapter.chapter_index, current_time_ms: target, updated_at: Date.now() };
-    // Scoped progress-read adapter also supports text-only mode of the accepted core.
-    const wrapper = function (bookId) {
-      if (!used && bookId === card.book_id) { used = true; return Promise.resolve(position); }
-      return original.call(this, bookId);
-    };
-    app.storage.getProgress = wrapper;
-    try {
-      await app.openBook(card.book_id);
-      if (app.audio.loaded) app.audio.seekMs(target);
-      app.navigate("reader");
-      app.reader.sync(target); app.reader.returnToCurrent();
-      await app.storage.saveProgress(card.book_id, position);
-    } finally {
-      if (app.storage.getProgress === wrapper) app.storage.getProgress = original;
-      jumping = false;
-    }
-  }
-  function renderList() {
-    if (!state.alive) return;
-    const filtered = service.cards.filter(card => (state.status === "all" || card.status === state.status) &&
-      (state.listTag === "Все" || card.tags?.includes(state.listTag)) &&
-      (!state.search || keyText(card.lemma + " " + (card.translation || "") + " " + (card.surface || "")).includes(state.search)))
-      .sort((a, b) => String(a.lemma).localeCompare(String(b.lemma), "en"));
-    const fragment = document.createDocumentFragment();
-    fragment.append(node("p", `Найдено: ${filtered.length}`, "srs-muted"));
-    for (const card of filtered.slice(0, state.limit)) {
-      const item = node("article", undefined, "srs-list-card");
-      item.append(node("h3", card.lemma), node("p", card.ipa || "", "srs-ipa"), node("p", card.translation || "Без перевода"),
-        node("p", (card.tags || []).join(" · "), "srs-tags"), node("p", dueLabel(card), "srs-muted"));
-      const actions = node("div", undefined, "srs-actions");
-      actions.append(button("🔊", () => pronounce(card.lemma)), button("Редактировать", () => editCard(card)),
-        button(card.status === "known" ? "Вернуть в изучение" : "В архив", async () => {
-          await app.dictionary.saveCard({ lemma: card.lemma, status: card.status === "known" ? "active" : "known", ...(card.status === "known" ? { due_at: Date.now() } : {}) });
-          await service.refresh();
-        }), button("Удалить", async () => {
-          if (window.confirm(`Удалить «${card.lemma}»?`)) { await app.dictionary.removeCard(card.key); await service.refresh(); }
-        }));
-      if (card.book_id) actions.append(button("К месту в книге", () => jumpToBook(card)));
-      item.append(actions); fragment.append(item);
-    }
-    if (filtered.length > state.limit) fragment.append(button("Показать ещё 50", () => { state.limit += 50; renderList(); }));
-    wordList.replaceChildren(fragment);
-  }
-
-  const settingsBox = node("details", undefined, "srs-panel");
-  settingsBox.append(node("summary", "Интервалы и дневной ориентир"));
-  const intervalRows = node("div", undefined, "srs-intervals");
-  const limitInput = textInput(); limitInput.type = "number"; limitInput.min = "0"; limitInput.max = "10000"; limitInput.step = "1";
-  function addIntervalRow(hours = 24) {
-    const row = node("div", undefined, "srs-interval-row");
-    const value = textInput(); value.type = "number"; value.min = "0.01"; value.step = "any";
-    const unit = node("select");
-    const units = [[1, "часов"], [24, "дней"], [168, "недель"], [720, "месяцев (30 дней)"]];
-    const chosen = [...units].reverse().find(([factor]) => hours >= factor && hours % factor === 0) || units[0];
-    for (const [factor, text] of units) { const option = node("option", text); option.value = String(factor); unit.append(option); }
-    unit.value = String(chosen[0]); value.value = String(hours / chosen[0]);
-    value.setAttribute("aria-label", "Число единиц интервала"); unit.setAttribute("aria-label", "Единица интервала");
-    row.append(value, unit, button("Убрать", () => row.remove())); intervalRows.append(row);
-  }
-  function resetIntervalEditor(values) { intervalRows.replaceChildren(); values.forEach(addIntervalRow); }
-  resetIntervalEditor(service.options.intervalsHours); limitInput.value = String(service.options.dailyLimit);
-  settingsBox.append(intervalRows, button("+ Добавить шаг", () => addIntervalRow(24)),
-    button("Сбросить по умолчанию", () => { resetIntervalEditor(DEFAULT_INTERVALS); limitInput.value = "20"; }),
-    labelled("Дневной ориентир (0 — без лимита)", limitInput), node("p", "Ориентир не блокирует занятия. Сегодня считаются все оценки, включая повторные. Изменение сетки не сдвигает уже назначенные даты; новая сетка применяется при следующей оценке.", "srs-muted"),
-    button("Сохранить интервалы", async () => {
-      const values = [...intervalRows.children].map(row => Number(row.children[0].value) * Number(row.children[1].value));
-      await service.setOptions({ intervalsHours: validateIntervals(values), dailyLimit: Number(limitInput.value) });
-      renderReview(true); app.notify("Интервалы сохранены.");
-    }));
-  listSection.append(settingsBox);
-
-  const backupBox = node("section", undefined, "srs-panel"); backupBox.append(node("h3", "Бэкап и экспорт"));
-  const importFile = node("input"); importFile.type = "file"; importFile.accept = ".json,application/json"; importFile.hidden = true;
-  const backupStatus = node("p", "Бэкап включает настройки, прогресс, закладки и карточки. Аудио в него не входит.", "srs-muted");
-  const backupActions = node("div", undefined, "srs-actions");
-  backupActions.append(button("Экспорт полного бэкапа (.json)", async () => {
-    const data = await service.exportFullBackup();
-    downloadText(JSON.stringify(data, null, 2), `ear_full_backup_${dayKey()}.json`, "application/json;charset=utf-8");
-  }), button("Импорт бэкапа (.json)", () => importFile.click()), button("Экспорт в CSV (для Anki)", async () => {
-    downloadText(await service.exportAnkiCSV(), `ear_srs_anki_${dayKey()}.csv`, "text/csv;charset=utf-8");
-  }));
-  importFile.addEventListener("change", async () => {
-    const file = importFile.files?.[0]; importFile.value = "";
-    if (!file || importBusy) return;
-    if (file.size > 25 * 1024 * 1024) { app.notify("Бэкап слишком большой: максимум 25 МиБ."); return; }
-    try {
-      const data = validateBackup(JSON.parse(await file.text()));
-      if (!window.confirm(`Восстановить ${data.srs_cards.length} карточек и прогресс ${data.progress.length} книг? Более новые местные записи сохранятся. Настройки из бэкапа заменят совпадающие.`)) return;
-      importBusy = true; excerpt.release(); app.audio.pause(); globalThis.speechSynthesis?.cancel();
-      const summary = await service.importFullBackup(data);
-      backupStatus.textContent = `Импортировано карточек: ${summary.cards}; книг: ${summary.books}; закладок: ${summary.bookmarks}; более новых местных записей сохранено: ${summary.skipped}. Аудио не затронуто.`;
-      backupBox.append(button("Перезапустить для применения всех настроек", () => location.reload()));
-      resetIntervalEditor(service.options.intervalsHours); limitInput.value = String(service.options.dailyLimit);
-      app.notify("Бэкап восстановлен. Перезапустите приложение, чтобы применить тему и автопаузу.");
-    } catch (error) { app.notify("Не удалось импортировать: " + error.message); }
-    finally { importBusy = false; }
-  });
-  backupBox.append(backupActions, importFile, backupStatus); listSection.append(backupBox);
-
-  const refreshUI = () => {
-    if (!state.alive) return;
-    renderStats(); renderList(); renderReview();
-  };
-  const unsubscribe = service.subscribe(refreshUI);
-  let refreshTimer;
-  const adopting = new Set();
-  const onSRSChange = event => {
-    const incoming = event.detail?.action === "save" ? event.detail.card : null;
-    const patch = initialGridPatch(incoming, service.options.intervalsHours, new Set(service.cards.map(card => card.key)));
-    if (patch && !adopting.has(incoming.key)) {
-      adopting.add(incoming.key);
-      (async () => {
-        const stored = await app.storage.get("srs_cards", incoming.key);
-        if (state.alive && stored?.updated_at === incoming.updated_at && stored.due_at === incoming.due_at) {
-          await app.dictionary.saveCard(patch);
-          app.notify("По вашей сетке первый повтор через " + durationLabel(service.options.intervalsHours[0]) + ".");
-        }
-      })().catch(error => app.notify(error.message)).finally(() => adopting.delete(incoming.key));
-    }
-    clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => service.refresh().catch(error => app.notify(error.message)), 40);
-  };
-  const onNavigate = event => {
-    if (event.detail.view !== "srs") { state.audioRequest++; excerpt.release(); app.dictionary.cancelSpeech?.(); globalThis.speechSynthesis?.cancel(); }
-    else service.refresh().catch(error => app.notify(error.message));
-  };
-  const onError = event => app.notify(event.detail.message || String(event.detail));
-  const onHide = () => excerpt.release();
-  document.addEventListener("ear:srschange", onSRSChange);
-  document.addEventListener("ear:navigate", onNavigate);
-  document.addEventListener("ear:srserror", onError);
-  window.addEventListener("pagehide", onHide);
-  const clock = setInterval(() => { if (!document.hidden && state.tab === "review") { renderStats(); if (!state.current) renderReview(); } }, 30000);
-  service.stopAudio = () => { state.audioRequest++; excerpt.release(); app.dictionary.cancelSpeech?.(); };
-  showTab("review"); refreshUI();
-  service.refresh().catch(error => app.notify(error.message));
-  return () => {
-    state.alive = false; state.lookupRevision++;
-    clearTimeout(lookupTimer); clearTimeout(refreshTimer); clearInterval(clock);
-    app.audio.el.removeEventListener("play", cancelAudioRequest);
-    excerpt.destroy(); unsubscribe(); app.dictionary.cancelSpeech?.(); globalThis.speechSynthesis?.cancel();
-    document.removeEventListener("ear:srschange", onSRSChange);
-    document.removeEventListener("ear:navigate", onNavigate);
-    document.removeEventListener("ear:srserror", onError);
-    window.removeEventListener("pagehide", onHide);
-    delete service.stopAudio; delete service.openAddWithContext;
-    container.classList.remove("srs-root");
+  const openAdd=async payload=>{stopAll();app.audio.cancelShadowing?.("srs-add");app.audio.pause();if(study.open)study.close();if(hfDialog.open)hfDialog.close();app.navigate("srs");showForm(payload);};service.openAddWithContext=openAdd;
+  // Public API starts audio independently; UI button supplies its own dialog.
+  const unsubscribe=service.subscribe(()=>{if(alive)renderHome();});
+  const onNavigate=e=>{if(e.detail?.view!=="srs"){viewRequest++;stopAll();if(study.open)study.close();if(hfDialog.open)hfDialog.close();formToken++;clearTimeout(formTimer);activeView="home";page.hidden=true;home.hidden=false;}else if(alive)renderHome();};
+  const onPagehide=()=>{viewRequest++;void flushNotes().catch(report);stopAll();if(study.open)study.close();if(hfDialog.open)hfDialog.close();};
+  const onVisibility=()=>{if(document.hidden&&!service.handsFree?.running)stopStudyAudio();void service.handsFree?.wake();};
+  const onChange=()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(alive)service.refresh().catch(report);},50);};
+  document.addEventListener("ear:navigate",onNavigate);document.addEventListener("ear:srschange",onChange);document.addEventListener("visibilitychange",onVisibility);window.addEventListener("pagehide",onPagehide);
+  tickTimer=setInterval(()=>{if(alive&&!document.hidden)renderHome();},30000);renderHome();
+  return ()=>{
+    alive=false;viewRequest++;formToken++;void flushNotes().catch(report);clearTimeout(formTimer);clearTimeout(refreshTimer);clearInterval(tickTimer);for(const t of noteTimers)clearTimeout(t);noteTimers.clear();
+    stopAll();hfUnsubscribe?.();excerpt.destroy();unsubscribe();if(study.open)study.close();if(hfDialog.open)hfDialog.close();
+    app.audio.el.removeEventListener("play",onMainPlay);document.removeEventListener("ear:navigate",onNavigate);document.removeEventListener("ear:srschange",onChange);document.removeEventListener("visibilitychange",onVisibility);window.removeEventListener("pagehide",onPagehide);
+    if(service.openAddWithContext===openAdd)delete service.openAddWithContext;if(service.stopStudyAudio===stopStudyAudio)delete service.stopStudyAudio;
+    document.querySelector('[data-view="srs"]')?.removeAttribute("data-srs-count");root.remove();
   };
 }
-
-export async function installSRS(app) {
-  if (app.srs) return app.srs;
-  if (!app.dictionary) await new Promise(resolve => document.addEventListener("ear:dictionaryready", resolve, { once: true }));
-  await app.dictionary.ready;
-  const service = createSRSService(app);
-  await service.ready;
-  await service.refresh();
-  app.srs = service;
-  app.registerSRS(container => mountSRS(container, app, service));
-  document.dispatchEvent(new CustomEvent("ear:srsready", { detail: service }));
-  return service;
+export async function installSRS(app){
+  if(app.srs)return app.srs;
+  if(!app.dictionary)await new Promise(resolve=>{const f=e=>{if(!e.detail||e.detail===app.dictionary){document.removeEventListener("ear:dictionaryready",f);resolve();}};document.addEventListener("ear:dictionaryready",f);});
+  await app.dictionary.ready;const service=createSRSService(app);await service.ready;app.srs=service;
+  app.registerSRS(container=>mountSRS(container,app,service));
+  emit("ear:srsready",service);return service;
 }
-
-function boot(app) { installSRS(app).catch(error => app.notify("Не удалось подключить SRS: " + error.message)); }
-if (globalThis.window?.earApp) boot(window.earApp);
-else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
+if(globalThis.window?.earApp)boot(window.earApp);
+else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});

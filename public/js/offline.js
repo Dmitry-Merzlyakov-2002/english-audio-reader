@@ -1,5 +1,6 @@
-export const SHELL_CACHE = "ear-shell-v6b-1";
-export const DATA_CACHE = "ear-data-v5-1";
+export const SHELL_CACHE = "ear-shell-v8-1";
+export const DATA_CACHE = "ear-data-v7b-1";
+export const EXT_CACHE = "ear-dict-ext-v7b-1";
 export const SHELL_PATHS = [
   "./",
   "./index.html",
@@ -34,6 +35,18 @@ export function scopedURL(path, scope, base = "./") {
 }
 
 export function dictionaryMetaPaths(meta, scope) {
+  if (meta?.schema_version === "2.0" && Array.isArray(meta.core_files)) {
+    const urls = [], errors = [];
+    for (const raw of meta.core_files) {
+      try {
+        if (typeof raw !== "string" || !/^[a-zA-Z0-9_/-]+\.json$/.test(raw) ||
+            raw.startsWith("/") || raw.split("/").some(p => !p || p === "." || p === "..") ||
+            /^(?:en_ext|ru_ext)\//.test(raw) || /^(?:forms_ext|phrases_ext|phrases_index_ext)/.test(raw)) throw new Error("Unsafe core_files path");
+        urls.push(scopedURL("./data/dict/" + raw, scope));
+      } catch (e) { errors.push({path:String(raw), message:e.message}); }
+    }
+    return {urls:[...new Set(urls)],errors};
+  }
   const found = new Set();
   const errors = [];
   const add = raw => {
@@ -80,7 +93,7 @@ export async function collectPlan(readJSON, scope) {
   };
   const libraryURL = add("./data/library.json");
   const formsURL = add("./data/dict/forms.json");
-  for (const letter of "abcdefghijklmnopqrstuvwxyz") add(`./data/dict/${letter}.json`);
+
   const dictMetaURL = add("./data/dict/dict_meta.json");
   const [library, dictMeta] = await Promise.all([read(libraryURL), read(dictMetaURL)]);
   if (dictMeta) {
@@ -89,6 +102,9 @@ export async function collectPlan(readJSON, scope) {
       const extras = dictionaryMetaPaths(dictMeta, scope);
       extras.urls.forEach(url => urls.add(url)); errors.push(...extras.errors);
     }
+  }
+  if (!(dictMeta?.schema_version === "2.0" && Array.isArray(dictMeta.core_files))) {
+    for (const letter of "abcdefghijklmnopqrstuvwxyz") add(`./data/dict/${letter}.json`);
   }
   if (!library || library.schema_version !== "1.0" || !Array.isArray(library.books)) {
     if (library) errors.push({ path: libraryURL, message: "Неверная структура library.json." });
@@ -139,7 +155,10 @@ export function createOfflineManager(app) {
     const timer = setTimeout(cancel, 25000);
     try {
       const relative = "./" + new URL(url).pathname.slice(new URL(scope).pathname.length);
-      const response = await fetch(relative, { signal: abort.signal, cache: "no-cache" });
+      let response = await fetch(relative, { signal: abort.signal, cache: "no-cache" });
+      if (response.status === 404 && url === scopedURL("./data/library.json", scope)) {
+        response = new Response(JSON.stringify({schema_version:"1.0",books:[]}), {headers:{"Content-Type":"application/json"}});
+      }
       if (!response.ok || response.type === "opaque" || response.status === 206) throw new Error(`HTTP ${response.status}: ${relative}`);
       if (response.url && !response.url.startsWith(scope)) throw new Error("Перенаправление за пределы папки приложения: " + relative);
       if (new URL(url).pathname.endsWith(".json")) {
@@ -287,7 +306,7 @@ export function createOfflineManager(app) {
     async clearDataCache() {
       ensureSupported();
       if (downloading) { controller.abort(); await downloading.catch(() => {}); }
-      await caches.delete(DATA_CACHE);
+      await Promise.all([caches.delete(DATA_CACHE), caches.delete(EXT_CACHE)]);
       publish();
     },
     async applyUpdate() {
