@@ -192,3 +192,9 @@
 #ai-mini-panel label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
 #ai-mini-panel input[type="range"] { width: 100%; }
 @media (prefers-reduced-motion: reduce) { #ai-mini-panel .ai-mp-bar > i { transition: none; } }
+
+/* ===== Release v1.9: зоны нажатия ===== */
+.ai-margin-dot::after { content: ""; position: absolute; left: 50%; top: 50%; width: 40px; height: 40px; transform: translate(-50%, -50%); border-radius: 50%; }
+#ai-mini-panel .ai-mp-close { min-height: 40px; min-width: 40px; padding: 6px 12px; }
+#ai-mini-panel { top: calc(env(safe-area-inset-top, 0px) + var(--topbar-h) + var(--modes-h, 42px) + 6px); max-height: calc(100% - var(--topbar-h) - var(--modes-h, 42px) - 24px); }
+.ai-diag-raw { margin: 2px 0 0; font: 12px/1.35 var(--font-mono, ui-monospace, monospace); color: var(--muted); overflow-wrap: anywhere; }

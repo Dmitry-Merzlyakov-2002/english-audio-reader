@@ -4387,3 +4387,44 @@ node --check, баланс скобок CSS и автотесты Node выпо�
 ### 33.9. Проверки
 
 `node --check` изменённых модулей, баланс скобок в CSS, автотесты в Node (не входят в архив).
+
+## 34. Релиз v1.9 — Стабилизация UI/UX, шрифты f01–f20, фикс Gemini Lite, безопасное аудио, утечки и CI
+
+### 34.1. Состав и границы
+
+Обновлены: index.html не менялся (все ID и заглушка #setting-font-style сохранены), css/fonts.css, layout.css, reading.css, srs.css, ai_tutor.css, js/app.js, storage.js, audio.js, library.js, reading.js, dictionary.js, srs.js, profile.js, ai_tutor.js, sw.js, offline.js, .github/workflows/pages.yml, DATA_CONTRACT.md. Не тронуты: reader.js, zip.js, learning.js, art.js, sound.js, public/data/, public/fonts/, public/icons/, manifest*.webmanifest, themes.css. DATA_CACHE = "ear-data-v7b-1" и EXT_CACHE = "ear-dict-ext-v7b-1" без изменений. Запрещены innerHTML / outerHTML / insertAdjacentHTML. Публичные API, события и формат хранилищ сохранены.
+
+### 34.2. Шапка и экран Чтения (Samsung 360–393 px)
+
+Шапка Чтения — ровно пять элементов в одну строку: [Полка] · [Название ▾] · 🔍 · ✦ · ⚙. Кнопка #settings-open снова видима на экране reader (прежнее правило display: none снято). #chapter-title — сжимаемая кнопка (flex: 0 1 auto), шеврон ▾ стоит сразу после текста и остаётся рядом при text-overflow: ellipsis; блок кнопок прижат вправо. На ширине ≤ 400 px кнопки 40 px. #ai-status-open — inline-flex по центру, пустая подпись .ai-st-count:empty скрыта. Нить дневной цели #ear-daily-thread при скрытой шапке уходит к верхнему краю (top: 0) и гаснет. В режиме «Читать» #return-current скрыт CSS (!important), JS-стражем ReadingController.guardReturnButton() (MutationObserver) и сбросом при applyMode; .chunk-play, .chunk-active, .chunk-selected, .word-active не подсвечиваются. Повторный тап по «Книга» в режиме «Читать» не нажимает #return-current.
+
+### 34.3. Низ, слои и зоны нажатия
+
+.read-progress: нижний padding с env(safe-area-inset-bottom), градиентная подложка (::before) над плашкой и сплошная (::after) под ней; в иммерсивном режиме bottom: 0. Нижний padding #reader-scroll в «Читать» — не меньше max(32vh, nav-h + player-h + 96px + safe-area). Класс .has-mini-player на #app (ставит updateMiniPlayer) добавляет +64px к нижнему резерву .view. #toast перенесён вниз (над доком / мини-плеером) и не накрывает .ear-catchup-card и #ai-mini-panel; #ai-mini-panel опущен ниже полосы режимов. notify() при открытом <dialog> показывает баннер .sheet-banner внутри шторки (sticky, role="status", автоскрытие, тап закрывает). .book-card.hero больше не обрезает .book-menu-panel (overflow: visible, свечение ::before ограничено собственным радиусом). Зоны нажатия ≥ 40 px: .ai-margin-dot (::after 40×40), #chapter-seek (40 px), .mode-chip, .srs-pill, .ear-catchup-close, .ear-catchup-ai, .ai-mp-close, .update-hint.
+
+### 34.4. Профиль, версия, CSS, #night-peek
+
+Все группы «Кабинета памяти» (ProfileController.fold, isFoldOpen, ветки, секретные реликвии, «Карта пути», «Дела Дейла») свёрнуты по умолчанию, пока пользователь не менял состояние (Map folds). APP_VERSION = "1.9"; api.appVersion = "1.9". Из layout.css удалены мёртвые дубли .topbar, .bottom-nav (+ button, [aria-current]), #mini-player (bottom) и #toast. #night-peek: кнопки #8f7d62 на #050504 (≈ 5.1:1), #night-chapter #8a7961 (≈ 4.8:1), .night-top #7d6e58.
+
+### 34.5. Gemini Lite, диагностика и очередь ИИ
+
+Причина «401» у Gemini Lite: checkLink подменял любой HTTP 400 Gemini на 401 («Ключ не принят»). Теперь статус не маскируется; ProviderChain.callLink читает тело любого неуспешного ответа и кладёт в AiError.raw строку rawApiError(): «HTTP 400 · API_KEY_INVALID», «HTTP 400 · thinkingBudget …» (ключи вырезаются). Диагностика («Проверить ключи и модели») и «Копировать отчёт» выводят «Ответ API: …»; describeLastRun добавляет raw в «Последнюю ошибку». Пинг: PING_TIMEOUT_GEMINI_MS = 48000 для Gemini (PING_TIMEOUT_MS = 30000 для остальных), maxOutputTokens = 256 (PING_MAX_OUTPUT_TOKENS), thinking = fast (thinkingBudget 0) с прежним откатом min → none только при HTTP 400 про thinking; несвязанные 400 не повторяются. Фоновый разбор — MAIN_ANALYSIS_TIMEOUT_MS = 70000. safetySettings BLOCK_NONE по 4 категориям сохранены во всех запросах Gemini. geminiLite использует тот же пул ключей Gemini и эндпоинт v1beta/models/{model}:generateContent?key=….
+
+Гонки: analyseBlock проверяет токен сессии (generation, bookId, chapter_id, revision, isAsleep) до и после сети и перед записью/отрисовкой. chapterRevision(chapter) = число чанков + хеш id/текста; putBlock пишет поле revision; isFreshBlock отбрасывает записи с чужой ревизией, а у старых записей без revision требует, чтобы все chunk_id существовали в главе. PrefetchQueue.hold() / waitHolds(): ручные запросы (разбор фразы, Connected Speech, микро-пересказ, тест разбора, «Напомнить сцену») идут через manualRun и ставят фон на паузу (текущая задача дорабатывает, предохранитель HOLD_MAX_MS = 90 с).
+
+### 34.6. Шрифты f01–f20, App Shell, бэкап
+
+fonts.css: один набор @font-face на семейство. Inter f01–f02, JetBrains Mono f03–f04, Literata f05–f06, Lora f07–f08, Merriweather f09–f10, EB Garamond f11–f12, PT Serif f13–f14, Source Serif 4 f15–f16, Fira Code f17–f18 (первый файл — cyrillic, второй — latin). f19.woff2 и f20.woff2 есть в public/fonts, но CSS их не использует; они остаются в SHELL_PATHS. SHELL_PATHS: 61 путь (59 + f19, f20), ./data/library.json последний; sw.js и offline.js совпадают, SHELL_CACHE = "ear-shell-v19-1". storage.js: FONT_FAMILY_IDS содержит все 9 семейств, выбор хранится в settings/app и переживает экспорт/импорт. Прежний ключ localStorage "ear_font_ext_v1" читается один раз при запуске, значение переносится в settings/app, ключ удаляется.
+
+### 34.7. Безопасное аудио и утечки
+
+library.js: замена .m4b — сначала storage.checkDuration(file) (временный Object URL освобождается в finally); при нечитаемом файле замена отменяется, старое аудио и onAudioChanged не затрагиваются; при расхождении длительности > 5 с до записи показывается window.confirm. audio.js: positionState() не вызывается из timeupdate, только из play/pause/seeked/ratechange/loadedmetadata (через playbackState) и при смене главы. reading.js: слушатели контроллера, DailyThread, CatchupLayer (карточка — отдельный AbortController на показ) и ProductivityLayer используют AbortSignal; кнопки .chapter-end-nav пересоздаются с navAc.abort(); ReadingController.destroy() вызывается на pagehide (не persisted). srs.js: ExcerptPlayer.play очищает интервал 25 мс и обработчики в finally при любом неуспехе (включая таймаут загрузки 15 с); HandsFreePlayer возвращает MediaSession книги на pagehide, при переходе на вкладку «Книга» и при возврате видимости. dictionary.js: «Послушать фразу из книги» запоминает позицию и возвращает её при остановке; «Читать с этого слова» остаётся явным переходом.
+
+### 34.8. Service Worker и CI
+
+sw.js activate удаляет все кэши с префиксами ear-shell-, ear-data-, ear-dict-ext-, кроме текущих SHELL_CACHE / DATA_CACHE / EXT_CACHE. install НЕ вызывает skipWaiting(); новая версия ждёт SKIP_WAITING из offline.js (applyUpdate) и перезагрузки страницы. pages.yml: шаг «Sanity Check (App Shell, Fonts & JS syntax)» перед upload-pages-artifact: (1) SHELL_CACHE и SHELL_PATHS в sw.js и offline.js совпадают; (2) каждый путь существует и > 0 байт; (3) каждый url() из fonts.css существует и входит в SHELL_PATHS; (4) node --input-type=module --check для public/js/*.js и node --check для sw.js. Публикация: configure-pages@v5, upload-pages-artifact@v4 (артефакт github-pages), deploy-pages@v4.
+
+### 34.9. Проверки
+
+`node --input-type=module --check` изменённых модулей, баланс скобок в CSS, автотесты в Node (не входят в архив).
+

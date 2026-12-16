@@ -243,12 +243,12 @@ async function mergeDatabase(storage,input){
 }
 export class ExcerptPlayer {
   constructor(app){this.app=app;this.el=new Audio();this.el.preload="metadata";this.el.preservesPitch=true;this.urls=new Map();this.bookId=null;this.token=0;this.timer=null;this.pendingCancel=null;this.onMainPlay=()=>{if(app.audio.playing)this.stop();};app.audio.el.addEventListener("play",this.onMainPlay);}
-  stop(){this.token++;clearInterval(this.timer);this.timer=null;this.pendingCancel?.();this.pendingCancel=null;this.el.pause();this.el.ontimeupdate=null;this.el.onended=null;this.el.onerror=null;}
+  stop(){this.token++;clearInterval(this.timer);this.timer=null;this.pendingCancel?.();this.pendingCancel=null;try{this.el.pause();}catch{}this.el.ontimeupdate=null;this.el.onended=null;this.el.onerror=null;}
   release(){this.stop();this.el.removeAttribute("src");this.el.load();for(const u of this.urls.values())URL.revokeObjectURL(u);this.urls.clear();this.bookId=null;}
   destroy(){this.release();this.app.audio.el.removeEventListener("play",this.onMainPlay);}
   async play(card,{rate=null,quiet=false}={}){
     const start=card.audio_start_ms;if(!card.book_id||!finiteNonnegative(start)||!(card.audio_end_ms>start)){if(!quiet)this.app.notify("У карточки нет книжного аудиоотрывка.");return false;}
-    if(this.bookId!==card.book_id)this.release();else this.stop();const token=this.token;this.bookId=card.book_id;
+    if(this.bookId!==card.book_id)this.release();else this.stop();const token=this.token;this.bookId=card.book_id;let ok=false;
     try{let url=this.urls.get(card.book_id);if(!url){const source=await this.app.storage.getAudio(card.book_id);if(token!==this.token)return false;if(!source?.file){if(!quiet)this.app.notify("Подключите .m4b в Библиотеке, чтобы слушать голос из книги");return false;}url=URL.createObjectURL(source.file.slice(0,source.file.size,"audio/mp4"));this.urls.set(card.book_id,url);}
       if(this.app.audio.playing)this.app.audio.pause();globalThis.speechSynthesis?.cancel();
       if(this.el.getAttribute("src")!==url||this.el.readyState<1){await new Promise((resolve,reject)=>{
@@ -257,12 +257,18 @@ export class ExcerptPlayer {
         this.pendingCancel=cancel;this.el.addEventListener("loadedmetadata",loaded);this.el.addEventListener("error",failed);timer=setTimeout(failed,15000);this.el.src=url;this.el.load();});}
       if(token!==this.token)return false;const duration=this.el.duration*1000,end=Math.min(card.audio_end_ms+80,Number.isFinite(duration)?duration:Infinity);if(start>=end)throw Error("Отрывок вне длительности аудио");
       this.el.currentTime=start/1000;this.el.playbackRate=Number.isFinite(rate)&&rate>0?clamp(rate,.5,1.2):this.app.audio.el.playbackRate||1;
-      const check=()=>{if(this.el.currentTime*1000>=end)this.stop();};this.el.ontimeupdate=check;this.el.onended=()=>this.stop();this.el.onerror=()=>{this.stop();if(!quiet)this.app.notify("Ошибка воспроизведения отрывка");};this.timer=setInterval(check,25);await this.el.play();return token===this.token;
+      const check=()=>{if(this.el.currentTime*1000>=end)this.stop();};this.el.ontimeupdate=check;this.el.onended=()=>this.stop();this.el.onerror=()=>{this.stop();if(!quiet)this.app.notify("Ошибка воспроизведения отрывка");};this.timer=setInterval(check,25);await this.el.play();ok=token===this.token;return ok;
     }catch(e){if(token===this.token&&e.name!=="AbortError"){this.stop();if(!quiet)this.app.notify(e.message);}return false;}
+    finally{if(!ok&&token===this.token){clearInterval(this.timer);this.timer=null;this.pendingCancel=null;this.el.ontimeupdate=null;this.el.onended=null;this.el.onerror=null;}}
   }
 }
 export class HandsFreePlayer {
-  constructor(app,service,{excerpt=null}={}){this.app=app;this.service=service;this.excerpt=excerpt||new ExcerptPlayer(app);this.running=false;this.paused=false;this.generation=0;this.lock=null;this.wakePending=null;this.listeners=new Set();this.mediaOwned=false;this.controller=null;this.queue=[];this.index=0;this.onMainPlay=()=>{if(app.audio.playing)this.stop();};app.audio.el.addEventListener("play",this.onMainPlay);}
+  constructor(app,service,{excerpt=null}={}){this.app=app;this.service=service;this.excerpt=excerpt||new ExcerptPlayer(app);this.running=false;this.paused=false;this.generation=0;this.lock=null;this.wakePending=null;this.listeners=new Set();this.mediaOwned=false;this.controller=null;this.queue=[];this.index=0;this.onMainPlay=()=>{if(app.audio.playing)this.stop();};app.audio.el.addEventListener("play",this.onMainPlay);
+    /* v1.9: аварийный выход (pagehide, возврат на вкладку книги, возврат на страницу) всегда возвращает обработчики MediaSession книги. */
+    this.onPageHide=()=>{if(this.running)this.stop();else this.restoreMedia();};
+    this.onNavigate=e=>{if(e?.detail?.view==="reader"){if(this.running)this.stop();else this.restoreMedia();}};
+    this.onVisible=()=>{if(!document.hidden&&this.mediaOwned&&!this.running)this.restoreMedia();};
+    globalThis.addEventListener?.("pagehide",this.onPageHide);document.addEventListener?.("ear:navigate",this.onNavigate);document.addEventListener?.("visibilitychange",this.onVisible);}
   publish(phase=this.phase){this.phase=phase;for(const f of this.listeners)try{f(this.snapshot());}catch(e){report(e);}}
   snapshot(){return {running:this.running,paused:this.paused,phase:this.phase||"",remaining:this.remaining||0,index:this.index,total:this.queue.length,card:this.queue[this.index]||null};}
   subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn);}
@@ -307,7 +313,7 @@ export class HandsFreePlayer {
   skip(){if(!this.running)return;this.index++;this.generation++;if(this.index>=this.queue.length)this.stop("Аудиоповтор завершён");else this.run();}
   async markHard(){if(this.marking||!this.running)return;const c=this.queue[this.index],generation=this.generation;if(!c)return;this.marking=true;try{await this.service.rate(c.key,"hard");if(this.running&&generation===this.generation)this.skip();}finally{this.marking=false;}}
   stop(message="Остановлено"){this.running=false;this.paused=false;this.generation++;this.cancelTask();this.excerpt.release();const l=this.lock;this.lock=null;try{Promise.resolve(l?.release()).catch(()=>{});}catch{}this.restoreMedia();this.remaining=0;this.publish(message);}
-  destroy(){this.stop();this.excerpt.destroy();this.app.audio.el.removeEventListener("play",this.onMainPlay);this.listeners.clear();}
+  destroy(){this.stop();this.excerpt.destroy();this.app.audio.el.removeEventListener("play",this.onMainPlay);globalThis.removeEventListener?.("pagehide",this.onPageHide);document.removeEventListener?.("ear:navigate",this.onNavigate);document.removeEventListener?.("visibilitychange",this.onVisible);this.listeners.clear();}
 }
 
 // ===== Release v1.1B: EWA games, swipes, phrase breakdown (pure helpers) =====
@@ -1016,4 +1022,5 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
 

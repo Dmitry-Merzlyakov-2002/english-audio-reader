@@ -707,12 +707,16 @@ export function installDictionary(app) {
     }
   }
 
-  function stopClip(s, pause = true) {
+  function stopClip(s, pause = true, restore = true) {
     if (!s?.clip) return;
     const clip = s.clip;
     s.clip = null;
     clip.dispose();
     if (pause) internalPause(s);
+    /* v1.9: прослушивание примера не сдвигает место чтения — возвращаем исходную позицию книги. */
+    if (pause && restore && Number.isFinite(clip.origin) && !s.closedPosition && audio.loaded && sameSource(s)) {
+      try { internalSeek(s, clip.origin); } catch { /* позиция не критична */ }
+    }
     if (clip.button.isConnected) clip.button.textContent = "🎧 Послушать фразу из книги";
   }
 
@@ -833,6 +837,7 @@ export function installDictionary(app) {
       app.notify("Временные метки фразы недоступны.");
       return;
     }
+    const origin = audio.timeMs;
     internalSeek(s, chunk.start_ms);
     const check = () => {
       if (isCurrent(s) && s.clip && audio.timeMs >= endMs) stopClip(s, true);
@@ -845,6 +850,7 @@ export function installDictionary(app) {
     el.addEventListener("error", failed);
     const clip = {
       button,
+      origin,
       dispose() {
         clearInterval(timer);
         audio.removeEventListener("tick", check);
@@ -873,7 +879,7 @@ export function installDictionary(app) {
       return;
     }
     s.allowResume = false;
-    stopClip(s, true);
+    stopClip(s, true, false);
     cancelSpeech();
     const tuple = s.payload.chunk.words?.[s.payload.wordIndex];
     const target = Number.isFinite(tuple?.[1]) ? tuple[1] : s.payload.chunk.start_ms;
@@ -1346,3 +1352,4 @@ if (globalThis.window?.earApp) {
     catch (error) { (event.detail || window.earApp)?.notify(error.message); }
   }, { once: true });
 }
+

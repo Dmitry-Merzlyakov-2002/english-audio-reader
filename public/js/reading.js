@@ -241,17 +241,19 @@ export function profileSecondsToday(app, now = new Date()) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 export class DailyThread {
-  constructor(app, { doc = globalThis.document, timers = globalThis, ls = globalThis.localStorage, now = () => new Date(), intervalMs = 4000 } = {}) {
-    this.app = app; this.doc = doc; this.timers = timers; this.ls = ls; this.now = now; this.intervalMs = intervalMs;
+  constructor(app, { doc = globalThis.document, timers = globalThis, ls = globalThis.localStorage, now = () => new Date(), intervalMs = 4000, signal = undefined } = {}) {
+    this.signal = signal; this.app = app; this.doc = doc; this.timers = timers; this.ls = ls; this.now = now; this.intervalMs = intervalMs;
     this.own = 0; this.base = null; this.lastTick = 0; this.day = ""; this.el = null; this.flashTimer = 0;
   }
   init() {
     const host = this.doc.getElementById("view-reader"); if (!host) return this;
     const el = this.doc.createElement("div"); el.id = "ear-daily-thread"; el.setAttribute("aria-hidden", "true"); el.hidden = true;
     host.append(el); this.el = el;
-    this.doc.addEventListener("ear:navigate", () => this.update());
-    this.doc.addEventListener("ear:settingschange", () => this.update());
-    this.timers.setInterval(() => this.update(), this.intervalMs);
+    const opts = this.signal ? { signal: this.signal } : undefined;
+    this.doc.addEventListener("ear:navigate", () => this.update(), opts);
+    this.doc.addEventListener("ear:settingschange", () => this.update(), opts);
+    this.interval = this.timers.setInterval(() => this.update(), this.intervalMs);
+    this.signal?.addEventListener?.("abort", () => { this.timers.clearInterval(this.interval); this.timers.clearTimeout(this.flashTimer); }, { once: true });
     this.update(); return this;
   }
   doneToday() { try { return this.ls?.getItem(GOAL_DONE_KEY) === this.day; } catch { return false; } }
@@ -318,16 +320,17 @@ export class AutoDismiss {
 }
 
 export class CatchupLayer {
-  constructor(app, { doc = globalThis.document, win = globalThis.window, timers = globalThis, ls = globalThis.localStorage, now = () => Date.now() } = {}) {
-    this.app = app; this.doc = doc; this.win = win; this.timers = timers; this.ls = ls; this.now = now; this.card = null; this.ctl = null;
+  constructor(app, { doc = globalThis.document, win = globalThis.window, timers = globalThis, ls = globalThis.localStorage, now = () => Date.now(), signal = undefined } = {}) {
+    this.signal = signal; this.cardAc = null; this.app = app; this.doc = doc; this.win = win; this.timers = timers; this.ls = ls; this.now = now; this.card = null; this.ctl = null;
   }
   init() {
     const a = this.app, d = this.doc;
-    a.audio?.el?.addEventListener("pause", () => this.mark());
-    d.addEventListener("ear:chapterchange", () => this.evaluate());
-    d.addEventListener("ear:navigate", event => { if (event.detail?.view === "reader") this.evaluate(); else this.mark(); });
-    d.addEventListener("visibilitychange", () => { if (d.hidden) this.mark(); else this.evaluate(); });
-    this.win?.addEventListener?.("pagehide", () => this.mark());
+    const o = this.signal ? { signal: this.signal } : undefined;
+    a.audio?.el?.addEventListener("pause", () => this.mark(), o);
+    d.addEventListener("ear:chapterchange", () => this.evaluate(), o);
+    d.addEventListener("ear:navigate", event => { if (event.detail?.view === "reader") this.evaluate(); else this.mark(); }, o);
+    d.addEventListener("visibilitychange", () => { if (d.hidden) this.mark(); else this.evaluate(); }, o);
+    this.win?.addEventListener?.("pagehide", () => this.mark(), o);
     return this;
   }
   position() {
@@ -350,12 +353,13 @@ export class CatchupLayer {
     if (show) this.show({ force: true });
     return show;
   }
-  hide() { this.ctl?.pause(); this.card?.remove(); this.card = null; this.ctl = null; }
+  hide() { this.ctl?.pause(); this.cardAc?.abort(); this.cardAc = null; this.card?.remove(); this.card = null; this.ctl = null; }
   show({ force = false } = {}) {
     const pos = this.position(), bookId = this.app.reader?.book?.book_id, host = this.doc.getElementById("view-reader");
     if (!pos || !bookId || !host) return null;
     if (!force && !shouldShowCatchup({ prev: readLastSeen(this.ls)[bookId], now: this.now(), chapterIndex: pos.chapter.chapter_index, timeMs: pos.timeMs })) return null;
     this.hide();
+    const cardAc = new AbortController(), sig = { signal: cardAc.signal }; this.cardAc = cardAc;
     const d = this.doc, el = (tag, cls, text) => { const e = d.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
     const card = el("aside", "ear-catchup-card"); card.setAttribute("role", "status");
     const head = el("div", "ear-catchup-head"), title = el("strong", "ear-catchup-title", `На чём остановились · Гл. ${pos.chapter.chapter_index + 1}`);
@@ -364,7 +368,7 @@ export class CatchupLayer {
     const quote = catchupQuote(pos.chapter.chunks, pos.chunkIndex, 2);
     if (quote) { const q = el("blockquote", "ear-catchup-quote", quote); q.lang = "en"; card.append(q); }
     const ctl = new AutoDismiss({ timers: this.timers, onDismiss: () => { if (this.card === card) { card.classList.add("is-leaving"); this.timers.setTimeout(() => { if (this.card === card) this.hide(); }, 180); } } });
-    close.addEventListener("click", () => ctl.dismiss());
+    close.addEventListener("click", () => ctl.dismiss(), sig);
     const ai = this.app.aiTutor, keys = ai?.getKeys?.() || {};
     if (ai?.options?.enabled && (keys.geminiKey || keys.groqKey || keys.openrouterKey) && typeof ai.recapScene === "function") {
       const btn = el("button", "ear-catchup-ai", "✦ Напомнить сцену"); btn.type = "button";
@@ -375,26 +379,26 @@ export class CatchupLayer {
         try {
           const r = await ai.recapScene({ bookId, chapter: pos.chapter, chunkIndex: pos.chunkIndex });
           out.replaceChildren(el("p", "ear-catchup-summary", r.summary)); btn.hidden = true;
-        } catch (error) { out.replaceChildren(el("p", "muted small", "Не удалось напомнить сцену: " + (error.message || error))); btn.disabled = false; }
-      });
+        } catch (error) { if (cardAc.signal.aborted) return; out.replaceChildren(el("p", "muted small", "Не удалось напомнить сцену: " + (error.message || error))); btn.disabled = false; }
+      }, sig);
       card.append(btn, out);
     }
-    for (const [ev, fn] of [["pointerenter", () => ctl.pause()], ["pointerleave", () => ctl.resume()]]) card.addEventListener(ev, fn);
-    card.addEventListener("pointerdown", e => { if (e.target.closest?.("button")) return; ctl.down(e.clientX, e.clientY); });
-    card.addEventListener("pointermove", e => { const m = ctl.move(e.clientX, e.clientY); if (m) { card.style.setProperty("--catch-dx", m.dx + "px"); card.style.setProperty("--catch-dy", Math.min(0, m.dy) + "px"); } });
+    for (const [ev, fn] of [["pointerenter", () => ctl.pause()], ["pointerleave", () => ctl.resume()]]) card.addEventListener(ev, fn, sig);
+    card.addEventListener("pointerdown", e => { if (e.target.closest?.("button")) return; ctl.down(e.clientX, e.clientY); }, sig);
+    card.addEventListener("pointermove", e => { const m = ctl.move(e.clientX, e.clientY); if (m) { card.style.setProperty("--catch-dx", m.dx + "px"); card.style.setProperty("--catch-dy", Math.min(0, m.dy) + "px"); } }, sig);
     const release = () => { const r = ctl.up(); if (r === "snap") { card.style.setProperty("--catch-dx", "0px"); card.style.setProperty("--catch-dy", "0px"); } };
-    card.addEventListener("pointerup", release); card.addEventListener("pointercancel", release);
+    card.addEventListener("pointerup", release, sig); card.addEventListener("pointercancel", release, sig);
     host.append(card); this.card = card; this.ctl = ctl; ctl.start();
     return card;
   }
 }
 
 export class ProductivityLayer {
-  constructor(app, { doc = globalThis.document, win = globalThis.window, timers = globalThis } = {}) { this.app = app; this.doc = doc; this.win = win; this.timers = timers; }
+  constructor(app, { doc = globalThis.document, win = globalThis.window, timers = globalThis, signal = undefined } = {}) { this.app = app; this.doc = doc; this.win = win; this.timers = timers; this.signal = signal; }
   init() {
     const { app, doc, timers } = this, container = doc.getElementById("reader-content"), scroll = doc.getElementById("reader-scroll");
-    this.thread = new DailyThread(app, { doc, timers }).init();
-    this.catchup = new CatchupLayer(app, { doc, win: this.win, timers }).init();
+    this.thread = new DailyThread(app, { doc, timers, signal: this.signal }).init();
+    this.catchup = new CatchupLayer(app, { doc, win: this.win, timers, signal: this.signal }).init();
     if (!container) return this;
     this.press = new LongPressGesture({
       container, timers,
@@ -406,12 +410,13 @@ export class ProductivityLayer {
       onTrigger: ({ ci, wi }) => quickSaveWord(app, { ci, wi }).catch(error => app.notify?.("Не удалось сохранить слово: " + error.message))
     });
     const down = e => { if (e.pointerType === "mouse" && e.button !== 0) return; const span = e.target?.closest?.("span.w[data-ci][data-wi]"); if (span) this.press.start(span, e.clientX, e.clientY); };
-    container.addEventListener("pointerdown", down, { capture: true });
-    container.addEventListener("pointermove", e => this.press.moveTo(e.clientX, e.clientY), { capture: true, passive: true });
-    container.addEventListener("pointerup", () => this.press.end(), { capture: true });
-    container.addEventListener("pointercancel", () => this.press.cancel(true), { capture: true });
-    container.addEventListener("contextmenu", e => { if (this.press.holding) e.preventDefault(); }, { capture: true });
-    scroll?.addEventListener("scroll", () => this.press.cancel(true), { passive: true });
+    const sg = this.signal ? { signal: this.signal } : {};
+    container.addEventListener("pointerdown", down, { capture: true, ...sg });
+    container.addEventListener("pointermove", e => this.press.moveTo(e.clientX, e.clientY), { capture: true, passive: true, ...sg });
+    container.addEventListener("pointerup", () => this.press.end(), { capture: true, ...sg });
+    container.addEventListener("pointercancel", () => this.press.cancel(true), { capture: true, ...sg });
+    container.addEventListener("contextmenu", e => { if (this.press.holding) e.preventDefault(); }, { capture: true, ...sg });
+    scroll?.addEventListener("scroll", () => this.press.cancel(true), { passive: true, ...sg });
     return this;
   }
 }
@@ -425,28 +430,43 @@ export class ReadingController {
   get settings() { return this.app.settings; }
   get mode() { return this.settings.readingMode; }
   el(tag, cls, text) { const e = this.doc.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = String(text); return e; }
-  button(label, cls, onClick, aria) { const b = this.el("button", cls, label); b.type = "button"; if (aria) b.setAttribute("aria-label", aria); if (onClick) b.addEventListener("click", onClick); return b; }
+  button(label, cls, onClick, aria, signal) { const b = this.el("button", cls, label); b.type = "button"; if (aria) b.setAttribute("aria-label", aria); if (onClick) b.addEventListener("click", onClick, signal ? { signal } : undefined); return b; }
 
   init() {
     const view = this.$("view-reader"); if (!view) return this;
+    /* v1.9: все долгоживущие слушатели контроллера отменяются одним AbortController (destroy / pagehide). */
+    this.ac = new AbortController(); const sg = { signal: this.ac.signal };
     this.view = view; this.scroll = this.$("reader-scroll");
     this.buildStrip(); this.buildListen(); this.buildReadProgress();
     const refresh = () => { this.applyMode(); this.decorateTitle(); };
-    this.doc.addEventListener("ear:settingschange", refresh);
-    this.doc.addEventListener("ear:navigate", () => { this.measure(); this.updateAll(true); });
-    this.doc.addEventListener("ear:bookchange", () => { this.measured = {}; this.wordsCache.clear(); this.buildSegments(); this.updateAll(true); });
-    this.doc.addEventListener("ear:chapterchange", event => this.onChapter(event.detail?.chapter));
+    this.doc.addEventListener("ear:settingschange", refresh, sg);
+    this.doc.addEventListener("ear:navigate", () => { this.measure(); this.updateAll(true); }, sg);
+    this.doc.addEventListener("ear:bookchange", () => { this.measured = {}; this.wordsCache.clear(); this.buildSegments(); this.updateAll(true); }, sg);
+    this.doc.addEventListener("ear:chapterchange", event => this.onChapter(event.detail?.chapter), sg);
     const a = this.app.audio;
-    for (const name of ["tick", "state", "sleepchange", "chunkloopchange"]) a.addEventListener(name, () => this.updateListen(name !== "tick"));
-    this.scroll.addEventListener("scroll", () => this.onScroll(), { passive: true });
-    this.win.addEventListener("resize", () => this.measure());
+    for (const name of ["tick", "state", "sleepchange", "chunkloopchange"]) a.addEventListener(name, () => this.updateListen(name !== "tick"), sg);
+    this.scroll.addEventListener("scroll", () => this.onScroll(), { passive: true, ...sg });
+    this.win.addEventListener("resize", () => this.measure(), sg);
+    this.win.addEventListener("pagehide", event => { if (!event.persisted) this.destroy(); }, sg);
+    this.guardReturnButton();
     if (this.win.ResizeObserver) { this.ro = new this.win.ResizeObserver(() => this.measure()); for (const id of ["player", "topbar", "read-progress"]) { const node = this.$(id); if (node) this.ro.observe(node); } }
     if (this.win.MutationObserver) { this.mo = new this.win.MutationObserver(() => this.measure()); const player = this.$("player"); if (player) this.mo.observe(player, { attributes: true, attributeFilter: ["hidden"] }); }
     this.refreshTimer = this.timers.setInterval(() => { if (this.mode === "listen" && this.app.view === "reader" && !this.doc.hidden) this.updateListen(true); }, 500);
     this.applyMode(true);
-    try { this.productivity = new ProductivityLayer(this.app, { doc: this.doc, win: this.win, timers: this.timers }).init(); }
+    try { this.productivity = new ProductivityLayer(this.app, { doc: this.doc, win: this.win, timers: this.timers, signal: this.ac.signal }).init(); }
     catch (error) { this.app.notify?.("Продуктивность чтения: " + error.message); }
     return this;
+  }
+  destroy() {
+    this.ac?.abort(); this.ro?.disconnect?.(); this.mo?.disconnect?.(); this.rmo?.disconnect?.(); this.navAc?.abort();
+    this.timers.clearInterval(this.refreshTimer); this.timers.clearTimeout(this.idleTimer); this.productivity?.catchup?.hide?.();
+  }
+  /* «Читать»: кнопка «К текущему месту» не появляется ни при каком скролле (JS-страж поверх CSS). */
+  guardReturnButton() {
+    const btn = this.$("return-current"); if (!btn || !this.win.MutationObserver) return;
+    const enforce = () => { if (this.mode === "read" && !btn.hidden) btn.hidden = true; };
+    this.rmo = new this.win.MutationObserver(enforce); this.rmo.observe(btn, { attributes: true, attributeFilter: ["hidden"] });
+    enforce();
   }
   /* v1.4Б: карточка «На чём остановились»; { force: true } показывает её без проверки 4 часов. */
   showCatchupCard(options = {}) { return this.productivity?.catchup?.show(options) || null; }
@@ -469,6 +489,7 @@ export class ReadingController {
     for (const b of this.strip.querySelectorAll(".mode-chip")) { const on = b.dataset.mode === mode; b.setAttribute("aria-checked", String(on)); b.classList.toggle("is-active", on); }
     this.listen.hidden = mode !== "listen"; this.readBar.hidden = mode !== "read";
     if (mode === "read" && this.app.audio.playing && !initial) { this.app.audio.pause(); this.app.notify("Аудио приостановлено: режим «Только читать»."); }
+    if (mode === "read") { const rb = this.$("return-current"); if (rb) rb.hidden = true; }
     if (mode === "read" && !initial) this.app.reader?.returnToCurrent?.();
     this.measure(); this.updateAll(true);
   }
@@ -579,8 +600,9 @@ export class ReadingController {
   }
   addChapterNav(chapter) {
     const holder = this.$("reader-content"); if (!holder) return; holder.querySelector(".chapter-end-nav")?.remove();
+    this.navAc?.abort(); this.navAc = new AbortController(); const navSignal = this.navAc.signal;
     const total = this.app.meta?.chapters.length || 0, i = chapter.chapter_index, nav = this.el("nav", "chapter-end-nav"); nav.setAttribute("aria-label", "Переход между главами");
-    const prev = this.button("‹ Предыдущая глава", "chapter-end-button", () => this.app.goChapter(i - 1).catch(e => this.app.notify(e.message))), next = this.button("Следующая глава ›", "chapter-end-button", () => this.app.goChapter(i + 1).catch(e => this.app.notify(e.message)));
+    const prev = this.button("‹ Предыдущая глава", "chapter-end-button", () => this.app.goChapter(i - 1).catch(e => this.app.notify(e.message)), undefined, navSignal), next = this.button("Следующая глава ›", "chapter-end-button", () => this.app.goChapter(i + 1).catch(e => this.app.notify(e.message)), undefined, navSignal);
     prev.disabled = i <= 0; next.disabled = i >= total - 1; nav.append(prev, next); holder.append(nav);
   }
   readingFraction() {
@@ -616,5 +638,6 @@ export function installReading(app) {
 function boot(app) { try { installReading(app); } catch (error) { app.notify?.("Режимы чтения: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 

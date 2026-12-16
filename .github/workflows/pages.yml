@@ -30,8 +30,78 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      - name: Sanity Check (App Shell, Fonts & JS syntax)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re, sys, pathlib
+          pub = pathlib.Path("public")
+          errors = []
+
+          def shell_info(path):
+              text = (pub / path).read_text(encoding="utf-8")
+              cache = re.search(r'SHELL_CACHE\s*=\s*"([^"]+)"', text)
+              block = re.search(r'SHELL_PATHS\s*=\s*\[(.*?)\]\s*;', text, re.S)
+              if not cache or not block:
+                  errors.append(f"{path}: не найден SHELL_CACHE или SHELL_PATHS")
+                  return None, []
+              return cache.group(1), re.findall(r'"([^"]+)"', block.group(1))
+
+          sw_cache, sw_paths = shell_info("sw.js")
+          of_cache, of_paths = shell_info("js/offline.js")
+
+          # 1) sw.js и offline.js совпадают на 100%
+          if sw_cache != of_cache:
+              errors.append(f"SHELL_CACHE различается: sw.js={sw_cache} offline.js={of_cache}")
+          if sw_paths != of_paths:
+              diff = sorted(set(sw_paths) ^ set(of_paths))
+              errors.append(f"SHELL_PATHS различаются (разница: {diff[:10]}) или отличается порядок")
+          if sw_paths and sw_paths[-1] != "./data/library.json":
+              errors.append("./data/library.json должен быть последним в SHELL_PATHS")
+
+          # 2) каждый путь существует и не пустой
+          for p in sw_paths:
+              rel = "index.html" if p == "./" else p[2:] if p.startswith("./") else p
+              f = pub / rel
+              if not f.is_file():
+                  errors.append(f"SHELL_PATHS: нет файла public/{rel}")
+              elif f.stat().st_size <= 0:
+                  errors.append(f"SHELL_PATHS: пустой файл public/{rel}")
+
+          # 3) url(...) из fonts.css существуют и есть в SHELL_PATHS
+          css = (pub / "css/fonts.css").read_text(encoding="utf-8")
+          shell_set = set(sw_paths)
+          for raw in re.findall(r'url\(\s*[\'"]?([^\'")\s]+)[\'"]?\s*\)', css):
+              if raw.startswith("data:"):
+                  continue
+              target = (pub / "css" / raw).resolve()
+              try:
+                  rel = target.relative_to(pub.resolve()).as_posix()
+              except ValueError:
+                  errors.append(f"fonts.css: путь вне public/: {raw}")
+                  continue
+              if not target.is_file() or target.stat().st_size <= 0:
+                  errors.append(f"fonts.css: нет файла или он пустой: public/{rel}")
+              if "./" + rel not in shell_set:
+                  errors.append(f"fonts.css: ./{rel} отсутствует в SHELL_PATHS")
+
+          if errors:
+              print("Sanity Check FAILED:")
+              for e in errors:
+                  print(" -", e)
+              sys.exit(1)
+          print(f"App Shell OK: {len(sw_paths)} путей, кэш {sw_cache}")
+          PY
+          # 4) синтаксис JS (ES-модули через stdin; sw.js — классический скрипт)
+          for f in public/js/*.js; do
+            node --input-type=module --check < "$f" || { echo "Синтаксическая ошибка: $f"; exit 1; }
+          done
+          node --check public/sw.js
+          echo "JS syntax OK"
+
       - name: Upload public
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: ./public
 

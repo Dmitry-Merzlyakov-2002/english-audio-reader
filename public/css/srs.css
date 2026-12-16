@@ -212,7 +212,7 @@
 .srs-root button.srs-cta { width: 100%; min-height: 56px; padding: 12px 18px; border: 0; border-radius: var(--radius-pill); background: var(--cta-bg); color: var(--cta-text); font: 700 16px var(--font-ui); box-shadow: 0 0 22px var(--glow); }
 .srs-root button.srs-cta-done { background: transparent; color: var(--accent); border: 1px solid var(--accent); box-shadow: none; }
 .srs-pills { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.srs-root button.srs-pill { min-height: 36px; padding: 4px 14px; border-radius: var(--radius-pill); font-size: 13px; background: var(--surface-raised); }
+.srs-root button.srs-pill { min-height: 40px; padding: 4px 14px; border-radius: var(--radius-pill); font-size: 13px; background: var(--surface-raised); }
 .srs-segment { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; border: var(--card-border); border-radius: var(--radius-pill); background: var(--surface); }
 .srs-root button.srs-seg { min-height: 40px; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--muted); font-weight: 600; }
 .srs-root button.srs-seg.is-active { background: var(--cta-bg); color: var(--cta-text); }
@@ -244,3 +244,6 @@
 .srs-fold-body { display: grid; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); }
 .srs-fold .srs-calendar { margin-block: 4px; }
 @media (prefers-reduced-motion: reduce) { .srs-fold-summary::after { transition: none; } }
+
+/* ===== Release v1.9 ===== */
+.srs-root button.srs-pill { min-height: 40px; min-width: 40px; }

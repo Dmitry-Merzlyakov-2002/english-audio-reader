@@ -1,6 +1,6 @@
 "use strict";
 
-const SHELL_CACHE = "ear-shell-v18-1";
+const SHELL_CACHE = "ear-shell-v19-1";
 const DATA_CACHE = "ear-data-v7b-1";
 const EXT_CACHE = "ear-dict-ext-v7b-1";
 const SHELL_PATHS = [
@@ -46,6 +46,8 @@ const SHELL_PATHS = [
   "./fonts/f16.woff2",
   "./fonts/f17.woff2",
   "./fonts/f18.woff2",
+  "./fonts/f19.woff2",
+  "./fonts/f20.woff2",
   "./js/storage.js",
   "./js/zip.js",
   "./js/audio.js",
@@ -84,13 +86,17 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
+    /* v1.9: удаляем любые кэши приложения прошлых версий; текущие SHELL/DATA/EXT остаются. */
+    const keep = new Set([SHELL_CACHE, DATA_CACHE, EXT_CACHE]);
+    const owned = ["ear-shell-", "ear-data-", "ear-dict-ext-"];
     const names = await caches.keys();
-    await Promise.all(names.filter(name => name.startsWith("ear-shell-") && name !== SHELL_CACHE).map(name => caches.delete(name)));
-    try { await caches.delete("ear-data-v5-1"); } catch { /* Optional v1 cleanup. */ }
+    await Promise.all(names.filter(name => owned.some(prefix => name.startsWith(prefix)) && !keep.has(name)).map(name => caches.delete(name)));
     await self.clients.claim();
   })());
 });
 
+/* Обновление: install НЕ вызывает skipWaiting(). Новая версия ждёт, пока пользователь нажмёт «Обновить»
+   (offline.js шлёт SKIP_WAITING, затем перезагружает страницу), поэтому старые и новые модули не смешиваются посреди чтения. */
 self.addEventListener("message", event => {
   if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());
 });
@@ -147,6 +153,7 @@ self.addEventListener("fetch", event => {
   }
   if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
 });
+
 
 
 

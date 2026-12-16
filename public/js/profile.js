@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS } from "./art.js";
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "1.7";
+export const APP_VERSION = "1.9";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -708,7 +708,7 @@ Object.assign(ProfileController.prototype, {
         const secRow = h("div", "shelf-row secret-row"); secRow.append(...secrets.map(cellFor)); inner.push(secRow);
       } else if (secrets.length) {
         const secOpen = secrets.filter(r => p.unlockedRelics[r.id]).length, secRow = h("div", "shelf-row secret-row"); secRow.append(...secrets.map(cellFor));
-        inner.push(this.fold(`secret-${branch}`, `Секретные реликвии ${secOpen}/${secrets.length}`, [secRow], { cls: "secret-fold", fallback: secOpen > 0 }));
+        inner.push(this.fold(`secret-${branch}`, `Секретные реликвии ${secOpen}/${secrets.length}`, [secRow], { cls: "secret-fold", fallback: false }));
       }
       if (branch === 4) { const tv = btn("Старый телевизор", "tv-hidden-button", () => this.openTV()); tv.id = "profile-tv-open"; inner.push(tv); }
       shelf.append(this.fold(`branch-${branch}`, "", inner, { cls: "branch-fold" }));
@@ -763,8 +763,8 @@ Object.assign(ProfileController.prototype, {
 
 /* ---------- Block 10 UI ---------- */
 Object.assign(ProfileController.prototype, {
-  isFoldOpen(key, fallback = true) { return this.folds.has(key) ? this.folds.get(key) : fallback; },
-  fold(key, title, children, { cls = "", fallback = true, tag = "details", eyebrow = false } = {}) {
+  isFoldOpen(key, fallback = false) { return this.folds.has(key) ? this.folds.get(key) : fallback; },
+  fold(key, title, children, { cls = "", fallback = false, tag = "details", eyebrow = false } = {}) {
     const d = h(tag, `cab-fold ${cls}`.trim()); d.dataset.fold = key; d.open = this.isFoldOpen(key, fallback);
     const sum = h("summary", "cab-fold-summary"); sum.append(eyebrow ? h("span", "cabinet-eyebrow", title) : h("span", "cab-fold-title", title));
     const body = h("div", "cab-fold-body"); body.append(...children); d.append(sum, body);
@@ -954,6 +954,7 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

@@ -134,3 +134,23 @@
 /* ===== Release v1.8: шапка Чтения — 5 элементов; режимы и контент считают высоту через --topbar-h ===== */
 .listen-chapter-title, .chapter-end-button, .mode-chip { min-width: 0; overflow-wrap: anywhere; }
 #app[data-screen="reader"] .topbar { flex-wrap: nowrap; }
+
+/* ===== Release v1.9: Читать — подложка прогресса, чистый режим, зоны нажатия ===== */
+#app[data-reading-mode="read"] #reader-scroll { padding-bottom: max(32vh, calc(var(--nav-h, 84px) + var(--player-h, 0px) + 96px + env(safe-area-inset-bottom, 0px))); }
+.read-progress { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--bg); }
+.read-progress::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 28px; pointer-events: none; background: linear-gradient(to bottom, transparent, var(--bg)); }
+.read-progress::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: var(--space-2, 8px); pointer-events: none; background: var(--bg); }
+#app.immersive-hidden[data-screen="reader"] .read-progress { bottom: 0; }
+#app.immersive-hidden[data-screen="reader"] .read-progress::after { display: none; }
+/* Нитка дневной цели не висит над текстом при скрытой шапке */
+#ear-daily-thread { transition: transform 900ms ease, opacity 600ms ease, top 220ms ease; }
+#app.immersive-hidden[data-screen="reader"] #ear-daily-thread { top: 0; opacity: 0; }
+/* «Читать»: ни подсветки аудио, ни ▶, ни «К текущему месту» */
+#app[data-reading-mode="read"] #return-current, #app[data-reading-mode="read"] .return-current { display: none !important; visibility: hidden !important; }
+#app[data-reading-mode="read"] #reader-content .chunk-play { display: none !important; }
+#app[data-reading-mode="read"] #reader-content .chunk-active, #app[data-reading-mode="read"] #reader-content .chunk-selected { background: transparent !important; box-shadow: none !important; outline: 0 !important; }
+#app[data-reading-mode="read"] #reader-content .word-active { background: transparent !important; box-shadow: none !important; color: inherit !important; }
+/* Зоны нажатия ≥ 40 px */
+.mode-chip { min-height: 40px; }
+.ear-catchup-close { min-width: 40px; min-height: 40px; }
+.ear-catchup-ai { min-height: 40px; }

@@ -3,7 +3,7 @@ import { ZipArchive, safeZipPath } from "./zip.js";
 const STORES = ["settings", "progress", "bookmarks", "srs_cards"];
 export const THEME_IDS = Object.freeze(["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light"]);
 export const FONT_STYLE_IDS = Object.freeze(["serif", "sans"]);
-export const FONT_FAMILY_IDS = Object.freeze(["literata", "lora", "merriweather", "inter", "jetbrains"]);
+export const FONT_FAMILY_IDS = Object.freeze(["literata", "lora", "merriweather", "inter", "jetbrains", "eb-garamond", "pt-serif", "source-serif", "fira-code"]);
 export const TEXT_ALIGN_IDS = Object.freeze(["justify", "left", "center", "right"]);
 export const TEXT_MARGIN_IDS = Object.freeze(["narrow", "medium", "wide"]);
 export const PARAGRAPH_STYLE_IDS = Object.freeze(["spacing", "indent"]);
@@ -751,3 +751,4 @@ class Storage {
 }
 
 export const storage = new Storage();
+

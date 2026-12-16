@@ -254,19 +254,27 @@ export class Library {
       this.busy.add(book.book_id); lock(true); bar.hidden = false;
       try {
         const meta = await this.meta(book);
+        /* v1.9: сначала проверяем новый файл во временном Object URL (checkDuration освобождает его в finally), старое аудио не трогаем. */
+        statusText.textContent = "Проверка файла…";
+        let check;
+        try { check = await storage.checkDuration(file, meta.expected_duration_ms); }
+        catch (error) {
+          this.notify("Замена отменена: " + error.message + " Текущее аудио не изменено.");
+          return;
+        }
+        if (check.warning) {
+          const diff = (Math.abs(check.differenceMs) / 1000).toFixed(1);
+          if (!window.confirm(`Длительность нового файла отличается от книги на ${diff} сек. Возможно, это другая запись. Всё равно заменить аудио?`)) {
+            this.notify("Замена отменена. Текущее аудио не изменено.");
+            return;
+          }
+        }
         await this.onBeforeAudioChange(book.book_id);
         const result = await storage.attachAudio(book.book_id, file, percentValue => {
           bar.value = percentValue; statusText.textContent = `Копирование: ${percentValue}%`;
         });
+        this.durationChecks.set(book.book_id, check);
         this.notify(result.message);
-        try {
-          const check = await storage.checkDuration(result.file, meta.expected_duration_ms);
-          this.durationChecks.set(book.book_id, check);
-          if (check.warning) this.notify("Возможно, выбран другой файл: длительность отличается на " + `${(Math.abs(check.differenceMs) / 1000).toFixed(1)} сек.`);
-        } catch (error) {
-          this.durationChecks.set(book.book_id, { error: error.message });
-          this.notify(error.message);
-        }
         await this.onAudioChanged(book.book_id, result);
       } catch (error) {
         this.notify(error.message);
@@ -339,3 +347,4 @@ export class Library {
     document.body.append(dialog); dialog.showModal();
   }
 }
+

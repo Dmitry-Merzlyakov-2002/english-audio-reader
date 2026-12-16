@@ -42,7 +42,6 @@ export class AudioEngine extends EventTarget {
     this.el.addEventListener("timeupdate", () => {
       this.checkSleep();
       this.emitTick();
-      this.positionState();
     });
 
     this.el.addEventListener("play", () => {
@@ -81,6 +80,7 @@ export class AudioEngine extends EventTarget {
     });
 
     this.el.addEventListener("ratechange", () => this.positionState());
+    this.el.addEventListener("loadedmetadata", () => this.playbackState());
     this.el.addEventListener("error", () => {
       if (this.el.getAttribute("src")) {
         this.emit("error", new Error(
@@ -269,8 +269,11 @@ export class AudioEngine extends EventTarget {
       this.setChunkLoop({ enabled: false });
       this.learningChunks = []; this.shadowCurrent = null; this.shadowLastId = null;
     }
+    const changed = this.chapterStamp !== (chapter?.chapter_id ?? chapter?.start_ms);
+    this.chapterStamp = chapter?.chapter_id ?? chapter?.start_ms;
     this.chapter = chapter;
     this.updateMetadata();
+    if (changed && this.el.readyState >= 1) this.playbackState();
   }
 
   setChunk(chunk) {
@@ -534,3 +537,4 @@ export class AudioEngine extends EventTarget {
     }
   }
 }
+

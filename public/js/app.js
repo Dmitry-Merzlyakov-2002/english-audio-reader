@@ -16,7 +16,8 @@ const EXT_FONT_LS = "ear_font_ext_v1";
 const EXT_FONT_IDS = new Set(["eb-garamond", "pt-serif", "source-serif", "fira-code"]);
 const FONT_GRID_COLUMNS = "repeat(3, minmax(0, 1fr))";
 const readExtFont = () => { try { const v = localStorage.getItem(EXT_FONT_LS); return EXT_FONT_IDS.has(v) ? v : null; } catch { return null; } };
-const writeExtFont = id => { try { if (EXT_FONT_IDS.has(id)) localStorage.setItem(EXT_FONT_LS, id); else localStorage.removeItem(EXT_FONT_LS); } catch { /* хранилище недоступно */ } };
+/* v1.9: шрифт хранится в settings/app (storage.js знает все 9 id); старый ключ только читается один раз и удаляется. */
+const writeExtFont = () => { try { localStorage.removeItem(EXT_FONT_LS); } catch { /* хранилище недоступно */ } };
 const fontGrid = (picker) => { picker.style.gridTemplateColumns = FONT_GRID_COLUMNS; return picker; };
 
 
@@ -156,7 +157,22 @@ function bindToastGestures(el, ctl) {
 }
 /* TOAST-END */
 let toastController = null;
+/* v1.9: <dialog> в top-layer перекрывает #toast — при открытой шторке показываем баннер внутри неё. */
+function dialogBanner(message, options = {}) {
+  const open = [...document.querySelectorAll("dialog[open]")].pop();
+  if (!open) return false;
+  let banner = open.querySelector(":scope > .sheet-banner");
+  if (!banner) {
+    banner = document.createElement("div"); banner.className = "sheet-banner"; banner.setAttribute("role", "status");
+    banner.addEventListener("click", () => { banner.hidden = true; });
+    open.prepend(banner);
+  }
+  banner.textContent = String(message ?? ""); banner.hidden = false;
+  clearTimeout(banner._ear); banner._ear = setTimeout(() => { banner.hidden = true; }, toastDuration(message, options));
+  return true;
+}
 function notify(message, options = {}) {
+  if (dialogBanner(message, options)) return;
   const el = $("toast");
   if (!toastController) { toastController = createToastController(el); bindToastGestures(el, toastController); }
   toastController.show(message, options);
@@ -329,6 +345,7 @@ async function start() {
     const visible = miniPlayerVisible({ playing: audio.playing, view });
     $("mini-player").hidden = !visible;
     $("mini-player").dataset.playing = String(Boolean(audio.playing));
+    $("app").classList.toggle("has-mini-player", visible);
     if (!visible) return;
     const title = currentMeta?.chapters[indexAt(activeTime())]?.m4b_title || currentBook?.title || "Аудио";
     if ($("mini-title").textContent !== title) $("mini-title").textContent = title;
@@ -589,9 +606,11 @@ async function start() {
   document.addEventListener("ear:srsready", () => updateBadge());
   document.addEventListener("ear:srschange", () => updateBadge());
   function applySettings() {
-    const wantedFont = EXT_FONT_IDS.has(settings.fontFamily) ? settings.fontFamily : readExtFont();
+    const legacyFont = readExtFont();
+    const wantedFont = EXT_FONT_IDS.has(settings.fontFamily) ? settings.fontFamily : legacyFont;
     settings = normalizeSettings(settings);
     if (wantedFont) settings.fontFamily = wantedFont;
+    if (legacyFont) { writeExtFont(); if (settings.fontFamily === legacyFont) Promise.resolve().then(() => persistSettings()); }
     const root = document.documentElement;
     root.dataset.theme = settings.theme;
     root.dataset.font = settings.fontFamily;
@@ -921,7 +940,7 @@ async function start() {
       if (target === "reader" && view === "reader") {
         /* Repeated tap on «Книга»: scroll back to the current place, otherwise highlight the reading modes. */
         const back = $("return-current");
-        if (back && !back.hidden) back.click(); else api.reading?.pulseModes?.();
+        if (back && !back.hidden && settings.readingMode !== "read") back.click(); else api.reading?.pulseModes?.();
         return;
       }
       navigate(target);
@@ -1372,7 +1391,7 @@ async function start() {
   }
 
   const api = {
-    version: "3.0", appVersion: "1.8",
+    version: "3.0", appVersion: "1.9",
     storage,
     audio,
     reader,
@@ -1471,6 +1490,7 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+
 
 
 

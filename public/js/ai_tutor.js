@@ -80,7 +80,10 @@ export const CONTEXT_CHUNKS = 4;
 export const CONTEXT_AFTER_CHUNKS = 2;
 export const REQUEST_TIMEOUT_MS = 28000;
 /* v1.8: reasoning-модели Gemini получают больше времени в фоне; ping диагностики — короткий и отдельный. */
+export const HOLD_MAX_MS = 90000;
 export const PING_TIMEOUT_MS = 30000;
+export const PING_TIMEOUT_GEMINI_MS = 48000;
+export const PING_MAX_OUTPUT_TOKENS = 256;
 export const MAIN_ANALYSIS_TIMEOUT_MS = 70000;
 export const GEMINI_THINKING_MODES = Object.freeze(["fast", "balanced", "auto"]);
 export const THINKING_BUDGETS = Object.freeze({ fast: 0, balanced: 512 });
@@ -206,6 +209,21 @@ export function blockContextAfter(chunks, block, n = CONTEXT_AFTER_CHUNKS) {
     if (chunks[i] && chunks[i].type !== "chapter_header") out.push({ ci: i, id: chunks[i].id, chunk: chunks[i] });
   }
   return out;
+}
+/* v1.9: отпечаток текста главы (число чанков + хеш id/текста) — защита кэша при замене текста книги с тем же book_id. */
+export function chapterRevision(chapter) {
+  const chunks = Array.isArray(chapter?.chunks) ? chapter.chunks : [];
+  let h = 2166136261 >>> 0;
+  for (const c of chunks) {
+    const s = String(c?.id ?? "") + "|" + String(c?.text ?? "") + "|" + String(c?.type ?? "");
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+  }
+  return `${chunks.length}:${h.toString(36)}`;
+}
+export function isFreshBlock(rec, revision, chunkIds) {
+  if (!rec) return false;
+  if (rec.revision) return rec.revision === revision;
+  return Array.isArray(rec.notes) && rec.notes.every(n => chunkIds?.has?.(n.chunk_id));
 }
 export const blockKey = (bookId, chapterId, blockIndex, level) => `${bookId}:${chapterId}:b${blockIndex}:${level}`;
 export const phraseKey = (bookId, chapterId, chunkId, level, lang) => `${bookId}:${chapterId}:${chunkId}:${level}:${lang}`;
@@ -388,6 +406,23 @@ export function buildLinks(keys, models) {
   return links;
 }
 
+/* v1.9: краткая сырая причина ошибки API: «HTTP 401 · API_KEY_INVALID» / «HTTP 400 · thinkingBudget not supported». Ключи вырезаются. */
+export function rawApiError(status, bodyText) {
+  let reason = "";
+  const text = String(bodyText || "");
+  try {
+    const parsed = JSON.parse(text);
+    const err = parsed?.error ?? parsed;
+    const details = Array.isArray(err?.details) ? err.details : [];
+    const info = details.find(d => d?.reason) || null;
+    const msg = typeof err?.message === "string" ? err.message : (typeof err === "string" ? err : "");
+    reason = info?.reason || "";
+    if (!reason) reason = [err?.status, msg].filter(Boolean).join(": ");
+  } catch { reason = text.replace(/\s+/g, " ").trim(); }
+  reason = String(reason).replace(/(key=|AIza)[\w-]+/g, "$1***").replace(/\s+/g, " ").trim().slice(0, 140);
+  return `HTTP ${status || 0}` + (reason ? " · " + reason : "");
+}
+
 /* v1.8: thinkingConfig. override: "min" (бюджет 128) или "none" (без поля) — запоминается на сессию после HTTP 400 про thinking. */
 export function resolveThinkingConfig(mode = "balanced", override = null) {
   if (override === "none") return null;
@@ -403,6 +438,7 @@ export function buildRequest(link, system, user, opts = {}) {
     const generationConfig = { responseMimeType: "application/json", temperature: 0.3 };
     const thinking = resolveThinkingConfig(opts.thinking, opts.thinkingOverride);
     if (thinking) generationConfig.thinkingConfig = thinking;
+    if (Number.isFinite(opts.maxOutputTokens) && opts.maxOutputTokens > 0) generationConfig.maxOutputTokens = Math.floor(opts.maxOutputTokens);
     return {
       url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(link.model)}:generateContent?key=${encodeURIComponent(link.key)}`,
       init: { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
@@ -462,20 +498,21 @@ export class ProviderChain {
     try {
       let override = link.provider === "gemini" ? (this.thinkingOverride.get(link.model) || null) : null;
       for (let attempt = 0; ; attempt++) {
-        const { url, init } = buildRequest(link, system, user, { thinking: mode, thinkingOverride: override });
+        const { url, init } = buildRequest(link, system, user, { thinking: mode, thinkingOverride: override, maxOutputTokens: opts.maxOutputTokens });
         const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
         if (response.ok) return extractText(link, await response.json());
+        let detail = ""; try { detail = await response.text(); } catch { /* тело недоступно */ }
+        const raw = rawApiError(response.status, detail);
         if (response.status === 400 && link.provider === "gemini" && attempt < 2) {
-          let detail = ""; try { detail = await response.text(); } catch { /* тело недоступно */ }
           const had = resolveThinkingConfig(mode, override);
           if (had && isThinkingError(detail)) {
             override = had.thinkingBudget === THINKING_FALLBACK_BUDGET ? "none" : "min";
             this.thinkingOverride.set(link.model, override);
             continue;
           }
-          throw Object.assign(new AiError("HTTP 400", 400, link.id), { detail: String(detail).slice(0, 300) });
         }
-        throw new AiError("HTTP " + response.status, response.status, link.id);
+        /* v1.9: статус не маскируется — 400/403/404 остаются собой, сырая причина уходит в диагностику. */
+        throw Object.assign(new AiError("HTTP " + response.status, response.status, link.id), { detail: String(detail).slice(0, 300), raw });
       }
     } catch (error) {
       if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -509,7 +546,7 @@ export class ProviderChain {
         } catch (error) {
           this.current = null;
           if (error?.name === "AbortError") throw error;
-          this.lastError = { provider: link.provider, model: link.model, link: link.id, status: error?.status || 0, message: String(error?.message || error).slice(0, 160), timeoutMs: error?.timeoutMs || 0, at: this.now() };
+          this.lastError = { provider: link.provider, model: link.model, link: link.id, status: error?.status || 0, message: String(error?.message || error).slice(0, 160), raw: error?.raw || "", timeoutMs: error?.timeoutMs || 0, at: this.now() };
           if (error?.status === 429) this.cooldown.set(link.cooldownKey, this.now() + this.cooldownMs);
           else if (error?.status === 401 || error?.status === 403) this.cooldown.set(link.cooldownKey, this.now() + this.authCooldownMs);
           last = error;
@@ -596,7 +633,7 @@ export function describeLastRun(chain, now = Date.now()) {
   const ok = chain?.lastOk, err = chain?.lastError;
   return {
     ok: ok ? `${ok.provider} · ${ok.model} (${ago(ok.at)})` : "ещё не было успешных запросов",
-    error: err ? `${err.provider} · ${err.model}: ${describeAiError(err.status, err.message, err.timeoutMs || chain.timeoutMs).short} (${ago(err.at)})` : "ошибок нет"
+    error: err ? `${err.provider} · ${err.model}: ${describeAiError(err.status, err.message, err.timeoutMs || chain.timeoutMs).short}${err.raw ? " [" + err.raw + "]" : ""} (${ago(err.at)})` : "ошибок нет"
   };
 }
 export const DIAG_SAMPLE_CHUNK = Object.freeze({ id: "diag_1", speaker: "NARRATOR", type: "narration", text: "She had a lot on her plate, so she decided to call it a day." });
@@ -609,6 +646,7 @@ export function buildDiagnosticReport(items, { timeoutMs = REQUEST_TIMEOUT_MS, w
   const lines = [`Ear PWA · отчёт диагностики ИИ · ${when.toISOString()}`, `Таймаут запроса: ${Math.round(timeoutMs / 1000)} с`];
   for (const it of items) {
     lines.push(`- ${it.label}${it.model ? " · " + it.model : ""}: ${it.ok ? "OK" : "ОШИБКА"} — ${it.text}`);
+    if (it.raw) lines.push(`  Ответ API: ${it.raw}`);
     if (it.hint) lines.push(`  Подсказка: ${it.hint}`);
     if (it.suggestions?.length) lines.push(`  Доступные модели: ${it.suggestions.join(", ")}`);
   }
@@ -616,16 +654,19 @@ export function buildDiagnosticReport(items, { timeoutMs = REQUEST_TIMEOUT_MS, w
   return lines.join("\n");
 }
 
+export const pingTimeoutFor = link => (link?.provider === "gemini" ? PING_TIMEOUT_GEMINI_MS : PING_TIMEOUT_MS);
 export async function checkLink(link, chain, fetchImpl, now = () => Date.now()) {
   if (!link.key) return { id: link.id, ok: false, label: "Нет ключа", hint: "" };
   const t0 = now();
   try {
-    await chain.callLink(link, "Reply with the JSON object {\"ok\":true}.", "ping JSON", null, { timeoutMs: PING_TIMEOUT_MS, thinking: "fast" });
+    await chain.callLink(link, "Reply with the JSON object {\"ok\":true}.", "ping JSON", null, { timeoutMs: pingTimeoutFor(link), thinking: "fast", maxOutputTokens: PING_MAX_OUTPUT_TOKENS });
     return { id: link.id, ok: true, label: `OK · ${((now() - t0) / 1000).toFixed(1)} с`, hint: "" };
   } catch (error) {
     const s = error?.status;
-    const info = describeAiError(s === 400 && link.provider === "gemini" ? 401 : s, error?.message, error?.timeoutMs || PING_TIMEOUT_MS);
-    const out = { id: link.id, ok: false, status: s || 0, label: info.short, hint: info.hint };
+    const info = describeAiError(s, error?.message, error?.timeoutMs || pingTimeoutFor(link));
+    const raw = error?.raw || (s ? `HTTP ${s}` : String(error?.message || "").slice(0, 140));
+    const out = { id: link.id, ok: false, status: s || 0, label: info.short, hint: info.hint, raw };
+    if (s === 400 && /API_KEY_INVALID|API key not valid/i.test(raw)) out.hint = "Ключ Gemini отклонён API: проверьте, что он скопирован целиком и проект Google AI Studio активен.";
     if (s === 404 && link.provider === "gemini") {
       try {
         const r = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(link.key)}`);
@@ -973,8 +1014,8 @@ export function buildSceneUserPrompt(chunks, chunkIndex) {
 export class AiCache {
   constructor(backend) { this.backend = backend; }
   getBlock(key) { return this.backend.get("blocks", key); }
-  async putBlock({ bookId, chapterId, blockIndex, level, notes, provider, model }) {
-    const rec = { key: blockKey(bookId, chapterId, blockIndex, level), book_id: bookId, chapter_id: chapterId, block_index: blockIndex, level, notes, provider, model, created_at: Date.now() };
+  async putBlock({ bookId, chapterId, blockIndex, level, notes, provider, model, revision = "" }) {
+    const rec = { key: blockKey(bookId, chapterId, blockIndex, level), book_id: bookId, chapter_id: chapterId, block_index: blockIndex, level, notes, provider, model, revision, created_at: Date.now() };
     await this.backend.put("blocks", rec); return rec;
   }
   getPhrase(key) { return this.backend.get("phrases", key); }
@@ -1049,7 +1090,26 @@ export class PrefetchQueue {
     this.isAsleep = isAsleep; this.gapMs = gapMs; this.sleep = sleep; this.onChange = onChange;
     this.jobs = []; this.keys = new Set(); this.running = false; this.controller = new AbortController();
     this.current = null; this.idle = Promise.resolve();
+    this.holds = 0; this.waiters = new Set();
   }
+  /* v1.9: ручной запрос пользователя ставит фон на паузу (текущая задача дорабатывает, новые не стартуют). Возвращает release(). */
+  hold() {
+    this.holds++; let done = false;
+    return () => {
+      if (done) return; done = true; this.holds = Math.max(0, this.holds - 1);
+      if (!this.holds) for (const w of [...this.waiters]) w();
+    };
+  }
+  waitHolds(signal, maxMs = HOLD_MAX_MS) {
+    if (!this.holds) return Promise.resolve();
+    return new Promise(resolve => {
+      let timer = 0;
+      const finish = () => { clearTimeout(timer); this.waiters.delete(finish); signal?.removeEventListener?.("abort", finish); resolve(); };
+      timer = setTimeout(() => { this.holds = 0; finish(); }, maxMs);
+      this.waiters.add(finish); signal?.addEventListener?.("abort", finish, { once: true });
+    });
+  }
+  get held() { return this.holds > 0; }
   emit() { try { this.onChange?.(); } catch { /* UI не ломает очередь */ } }
   enqueue(key, run, meta = null) {
     if (this.isAsleep() || this.keys.has(key)) return false;
@@ -1074,6 +1134,7 @@ export class PrefetchQueue {
     try {
       while (this.jobs.length) {
         if (this.isAsleep()) { this.jobs = []; this.keys.clear(); break; }
+        if (this.holds) { await this.waitHolds(signal); if (signal.aborted) break; if (!this.jobs.length) break; }
         const job = this.jobs.shift();
         this.current = job; this.emit();
         let network = false;
@@ -1225,6 +1286,8 @@ export function installAiTutor(app) {
   const sleepInput = () => ({ readingMode: mode(), enabled: store.options.enabled, nightHide: store.options.nightHide, view: app.view, hasKeys: hasAnyKey(keys), online: online(), nightPeek: nightPeek(), paused: state.userPaused });
   const isAsleep = () => shouldSleep(sleepInput());
   const queue = new PrefetchQueue({ isAsleep, onChange: () => paintStatus() });
+  /* v1.9: ручные запросы (фраза, Connected Speech, микро-пересказ, тест разбора, сцена) имеют приоритет над фоном. */
+  const manualRun = async options => { const release = queue.hold(); try { return await chain.run(options); } finally { release(); } };
 
   /* ---- точки ---- */
   function visibleByChunk() {
@@ -1330,11 +1393,12 @@ export function installAiTutor(app) {
     if (!chapter || !book) return;
     state.notes = new Map(); state.chapter = chapter; state.bookId = book.book_id; state.cachedIdx = new Set();
     state.blocks = buildChapterBlocks(chapter.chunks);
-    const gen = ++state.generation;
+    state.revision = chapterRevision(chapter); state.chunkIds = new Set(chapter.chunks.map(c => c.id));
+    const gen = ++state.generation, revision = state.revision, chunkIds = state.chunkIds;
     try {
       const rows = await cache.chapterBlocks(state.bookId, chapter.chapter_id, store.options.level);
       if (gen !== state.generation) return;
-      for (const r of rows) { if (Number.isInteger(r.block_index)) state.cachedIdx.add(r.block_index); for (const n of r.notes) { const a = state.notes.get(n.chunk_id) || []; a.push(n); state.notes.set(n.chunk_id, a); } }
+      for (const r of rows) { if (!isFreshBlock(r, revision, chunkIds)) continue; if (Number.isInteger(r.block_index)) state.cachedIdx.add(r.block_index); for (const n of r.notes) { const a = state.notes.get(n.chunk_id) || []; a.push(n); state.notes.set(n.chunk_id, a); } }
     } catch { /* кэш недоступен */ }
     renderDots(); refreshSettings(); ensureRecap(); paintStatus(); schedule(400);
   }
@@ -1343,17 +1407,21 @@ export function installAiTutor(app) {
   }
   async function analyseBlock(block, gen, signal) {
     const chapter = state.chapter, bookId = state.bookId, level = store.options.level, lang = store.options.explainLang;
-    const key = blockKey(bookId, chapter.chapter_id, block.index, level);
-    if (await cache.getBlock(key)) { state.cachedIdx.add(block.index); return { network: false }; }
-    if (gen !== state.generation || isAsleep()) return { network: false };
+    const revision = state.revision, chunkIds = state.chunkIds, chapterId = chapter.chapter_id;
+    /* v1.9: токен сессии — поздний ответ после смены книги/главы/текста, выключения ИИ или режима ничего не рисует. */
+    const alive = () => gen === state.generation && state.bookId === bookId && state.chapter?.chapter_id === chapterId && state.revision === revision && !isAsleep();
+    const key = blockKey(bookId, chapterId, block.index, level);
+    if (isFreshBlock(await cache.getBlock(key), revision, chunkIds)) { if (alive()) state.cachedIdx.add(block.index); return { network: false }; }
+    if (!alive()) return { network: false };
     const allowed = new Set(block.items.map(i => i.id));
     const out = await chain.run({
       system: buildSystemPrompt({ level, explainLang: lang, ignored: store.options.ignoredPatterns }),
       user: buildBlockUserPrompt(chapter.chunks, block), signal,
       validate: text => parseAiJson(text, { allowedIds: allowed })
     });
-    if (gen !== state.generation) return { network: true };
-    await cache.putBlock({ bookId, chapterId: chapter.chapter_id, blockIndex: block.index, level, notes: out.result, provider: out.provider, model: out.model });
+    if (!alive()) return { network: true };
+    await cache.putBlock({ bookId, chapterId, blockIndex: block.index, level, notes: out.result, provider: out.provider, model: out.model, revision });
+    if (!alive()) return { network: true };
     state.cachedIdx.add(block.index); state.lastBlockDone = block.index;
     addNotes(out.result); renderDots(); refreshSettings(); paintStatus();
     return { network: true };
@@ -1381,7 +1449,7 @@ export function installAiTutor(app) {
       const key = blockKey(state.bookId, state.chapter.chapter_id, idx, store.options.level);
       keep.add(key);
       if (state.cachedIdx.has(idx)) continue;
-      if (await cache.getBlock(key).catch(() => null)) { state.cachedIdx.add(idx); continue; }
+      if (isFreshBlock(await cache.getBlock(key).catch(() => null), state.revision, state.chunkIds)) { state.cachedIdx.add(idx); continue; }
       wanted.push({ idx, block, key });
     }
     queue.retain(keep);
@@ -1392,7 +1460,7 @@ export function installAiTutor(app) {
   function schedule(ms = SCROLL_DEBOUNCE_MS) { clearTimeout(timer); timer = setTimeout(() => { pump().catch(() => {}); }, ms); }
   scroll.addEventListener("scroll", () => schedule(), { passive: true });
   setInterval(() => { if (!isAsleep() && mode() === "sync" && app.audio?.playing) schedule(300); }, 5000);
-  const resetQueue = () => { queue.abort(); state.generation++; };
+  const resetQueue = () => { queue.abort(); state.generation++; state.revision = ""; };
   document.addEventListener("ear:chapterchange", () => { resetQueue(); loadChapterCache(); });
   document.addEventListener("ear:bookchange", () => { resetQueue(); state.chapter = null; state.notes = new Map(); state.cachedIdx = new Set(); state.blocks = []; clearDots(); paintStatus(); });
   document.addEventListener("ear:navigate", event => {
@@ -1657,14 +1725,15 @@ export function installAiTutor(app) {
       for (const link of plan) {
         const r = await checkLink(link, chain, (...a) => fetch(...a));
         const li = $el("li", r.ok ? "ok" : "bad", `${link.label} · ${link.model}: ${r.label}`);
+        if (r.raw) li.append($el("div", "ai-diag-raw", "Ответ API: " + r.raw));
         if (r.hint) li.append($el("div", "muted small", r.hint));
         if (r.suggestions?.length) li.append($el("div", "muted small", "Доступные flash-модели: " + r.suggestions.join(", ")));
-        report.push({ label: link.label, model: link.model, ok: r.ok, text: r.label, hint: r.hint, suggestions: r.suggestions });
+        report.push({ label: link.label, model: link.model, ok: r.ok, text: r.label, raw: r.raw, hint: r.hint, suggestions: r.suggestions });
         items.push(li); result.replaceChildren(...items);
       }
       try { modelStatus.textContent = await refreshModels(); } catch { /* список моделей необязателен */ }
       result.replaceChildren(...items);
-      if (report.length) { lastReport = buildDiagnosticReport(report, { timeoutMs: PING_TIMEOUT_MS }); copyBtn.hidden = false; }
+      if (report.length) { lastReport = buildDiagnosticReport(report, { timeoutMs: PING_TIMEOUT_GEMINI_MS }); copyBtn.hidden = false; }
       test.disabled = false;
     });
     diag.append(test, result, copyBtn); body.append(diag);
@@ -1689,7 +1758,7 @@ export function installAiTutor(app) {
       try {
         if (!hasAnyKey(keys)) throw new AiError("Нет API-ключей", 0);
         if (!online()) throw new AiError("Нет сети", 0);
-        const res = await chain.run({ system: buildSystemPrompt({ level: o().level, explainLang: o().explainLang, ignored: [] }), user: buildBlockUserPrompt([chunk], block), validate: text => parseAiJson(text, { allowedIds: new Set([chunk.id]) }) });
+        const res = await manualRun({ system: buildSystemPrompt({ level: o().level, explainLang: o().explainLang, ignored: [] }), user: buildBlockUserPrompt([chunk], block), validate: text => parseAiJson(text, { allowedIds: new Set([chunk.id]) }) });
         const sec = ((Date.now() - t0) / 1000).toFixed(1), first = res.result[0];
         const items = [$el("p", "ok", `OK · ${sec} с · ${res.provider} · ${res.model} · заметок: ${res.result.length}`)];
         if (first) { const q = $el("p", "muted small", `«${first.quote}» — ${first.hook}`); q.lang = "ru"; items.push(q); }
@@ -1857,7 +1926,7 @@ export function installAiTutor(app) {
         busy = true; check.disabled = retry.disabled = true; retry.hidden = true; status.textContent = "Проверяю…";
         try {
           const p = buildRecapReviewPrompts({ level: level(), explainLang: lang(), digest: buildChapterDigest(chapter.chunks), question: rec.task.question, targets: rec.task.target_words, answer });
-          const res = await chain.run({ system: p.system, user: p.user, validate: parseRecapReview });
+          const res = await manualRun({ system: p.system, user: p.user, validate: parseRecapReview });
           rec = await cache.putRecap({ ...rec, answer, review: res.result, explain_lang: lang() });
           if (alive()) { status.textContent = ""; renderReview(result, rec.review); }
         } catch (e) { if (alive()) { status.textContent = "Не удалось проверить: " + (e.message || e); retry.hidden = false; } }
@@ -1884,7 +1953,7 @@ export function installAiTutor(app) {
           const notes = [...state.notes.values()].flat();
           const targets = pickRecapTargets({ cards, notes, bookId, chapterId: chapter.chapter_id });
           const p = buildRecapTaskPrompts({ level: level(), digest: buildChapterDigest(chapter.chunks), targets });
-          const res = await chain.run({ system: p.system, user: p.user, validate: parseRecapTask });
+          const res = await manualRun({ system: p.system, user: p.user, validate: parseRecapTask });
           rec = await cache.putRecap({ key: key(), book_id: bookId, chapter_id: chapter.chapter_id, level: level(), task: res.result, answer: "", explain_lang: lang(), created_at: Date.now() });
         } catch (e) {
           if (alive()) { const retry = $el("button", undefined, "Получить задание"); retry.type = "button"; retry.addEventListener("click", () => { opened = false; begin(); });
@@ -1912,7 +1981,7 @@ export function installAiTutor(app) {
       let rec = await cache.getPhrase(key), note = rec?.note;
       if (!note) {
         if (!online()) throw new Error("Нет сети, а в кэше разбора ещё нет.");
-        const res = await chain.run({
+        const res = await manualRun({
           system: buildSystemPrompt({ level: o.level, explainLang: o.explainLang, ignored: [], mode: "phrase" }),
           user: buildPhraseUserPrompt(chapter.chunks, ci, payload.wordText || ""),
           validate: text => { const n = parseAiJson(text, { allowedIds: new Set([chunk.id]), max: 1 }); if (!n.length) throw new AiParseError("Пустой разбор"); return n[0]; }
@@ -1967,7 +2036,7 @@ export function installAiTutor(app) {
       let cs = rec?.cs;
       if (!cs) {
         if (!online()) throw new Error("Нет сети, а в кэше разбора ещё нет.");
-        const res = await chain.run({ system: buildConnectedSystemPrompt({ explainLang: lang }), user: buildConnectedUserPrompt(chunk), validate: parseConnectedJson });
+        const res = await manualRun({ system: buildConnectedSystemPrompt({ explainLang: lang }), user: buildConnectedUserPrompt(chunk), validate: parseConnectedJson });
         cs = res.result;
         await cache.putCs({ bookId, chapterId: chapter.chapter_id, chunkId: chunk.id, explainLang: lang, cs });
       }
@@ -2016,7 +2085,7 @@ export function installAiTutor(app) {
       if (!store.options.enabled) throw new Error("ИИ-репетитор выключен.");
       if (!hasAnyKey(keys)) throw new Error("Добавьте API-ключ в настройках ИИ.");
       if (!online()) throw new Error("Нет сети: напоминание ещё не сохранено в кэше.");
-      const res = await chain.run({ system: buildSceneSystemPrompt({ explainLang: lang }), user: buildSceneUserPrompt(chunks, chunkIndex), validate: parseSceneJson });
+      const res = await manualRun({ system: buildSceneSystemPrompt({ explainLang: lang }), user: buildSceneUserPrompt(chunks, chunkIndex), validate: parseSceneJson });
       await cache.putScene({ bookId, chapterId: chapter.chapter_id, chunkId: chunk.id, explainLang: lang, scene: res.result });
       return { summary: res.result.summary, fromCache: false };
     }
@@ -2033,6 +2102,7 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 
 
