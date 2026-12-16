@@ -12,6 +12,11 @@
   --oled-dim-opacity: 0;
   --oled-brightness: 1;
 }
+:root[data-font="literata"] { --font-book: "Literata", Georgia, "Times New Roman", serif; --font-heading: var(--font-book); }
+:root[data-font="lora"] { --font-book: "Lora", Georgia, "Times New Roman", serif; --font-heading: var(--font-book); }
+:root[data-font="merriweather"] { --font-book: "Merriweather", Georgia, "Times New Roman", serif; --font-heading: var(--font-book); }
+:root[data-font="inter"] { --font-book: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; --font-heading: var(--font-book); }
+:root[data-font="jetbrains"] { --font-book: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace; --font-heading: var(--font-book); }
 :root[data-font="sans"] { --font-book: var(--font-ui); --font-heading: var(--font-ui); }
 :root, :root[data-theme="rammstein"] { color-scheme: dark; }
 :root[data-theme="rammstein"] {
@@ -197,3 +202,54 @@
   transition: opacity 400ms ease;
 }
 @media (prefers-reduced-motion: reduce) { :root[data-theme="midnight-glow"] #app::before { transition: none; } }
+
+
+/* ===== Release v1.4А: unified design tokens + individual character of each theme ===== */
+:root {
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px;
+  --fs-screen: clamp(28px, 8vw, 38px); --fs-section: 19px; --fs-card: 16px; --fs-meta: 12px;
+  --fw-screen: 700; --ls-screen: 0;
+  --dock-h: 62px; --dock-gap: 10px;
+  --nav-h: calc(var(--dock-h) + var(--dock-gap) * 2 + env(safe-area-inset-bottom, 0px));
+  --card-pad: var(--space-4); --card-radius: 8px; --card-bg: var(--surface); --card-border: 1px solid var(--border);
+  --dock-bg: color-mix(in srgb, var(--surface-raised) 80%, transparent); --dock-border: 1px solid var(--border);
+  --dock-radius: 14px; --dock-shadow: 0 10px 30px rgb(0 0 0 / 35%); --dock-blur: 16px;
+  --dock-active-bg: color-mix(in srgb, var(--accent) 18%, transparent); --dock-active-fg: var(--accent);
+  --chapter-divider-color: var(--accent); --chapter-divider-w: 120px;
+  --radius-card: var(--card-radius);
+}
+:root[data-theme="rammstein"] {
+  --card-radius: 8px; --card-bg: linear-gradient(180deg, #11141a, #0b0d11); --card-border: 1px solid #2a2e36;
+  --dock-radius: 14px; --dock-bg: rgb(10 12 15 / 84%); --dock-border: 1px solid #2f343d;
+  --dock-shadow: 0 12px 34px rgb(0 0 0 / 70%), inset 0 1px 0 rgb(255 255 255 / 5%);
+  --dock-active-bg: rgb(255 90 31 / 16%); --dock-active-fg: #ff7a3d; --chapter-divider-color: #ff5a1f;
+  --fw-screen: 800; --ls-screen: .01em;
+}
+:root[data-theme="rusty-parchment"] {
+  --card-radius: 12px; --card-bg: #f8f1e2; --card-border: 1px solid #bfae8c;
+  --card-shadow: inset 0 0 0 3px #f8f1e2, inset 0 0 0 4px #bfae8c;
+  --dock-radius: 18px; --dock-bg: rgb(240 228 203 / 90%); --dock-border: 1px solid #a8956f;
+  --dock-shadow: 0 8px 24px rgb(60 40 20 / 28%), inset 0 0 0 2px rgb(248 241 226 / 90%), inset 0 0 0 3px #bfae8c;
+  --dock-active-bg: #7c2d2d; --dock-active-fg: #f8f1e2; --chapter-divider-color: #8a6a2a;
+  --fw-screen: 600;
+}
+:root[data-theme="rusty-lake"] {
+  --card-radius: 12px; --card-bg: color-mix(in srgb, #16221f 92%, transparent); --card-border: 1px solid #2f403a;
+  --dock-radius: 22px; --dock-bg: rgb(18 28 25 / 70%); --dock-border: 1px solid rgb(200 157 84 / 55%);
+  --dock-shadow: 0 12px 34px rgb(0 0 0 / 55%), inset 0 0 0 1px rgb(200 157 84 / 12%); --dock-blur: 18px;
+  --dock-active-bg: rgb(200 157 84 / 18%); --dock-active-fg: #e0b86a; --chapter-divider-color: #c89d54;
+}
+:root[data-theme="midnight-glow"] {
+  --card-radius: 20px; --card-bg: color-mix(in srgb, #14161d 88%, transparent); --card-border: 1px solid #2a2e3b;
+  --dock-radius: 999px; --dock-bg: rgb(28 31 41 / 58%); --dock-border: 1px solid rgb(255 255 255 / 12%); --dock-blur: 20px;
+  --dock-shadow: 0 10px 34px rgb(0 0 0 / 45%), 0 0 34px color-mix(in srgb, var(--ambient-1) 40%, transparent);
+  --dock-active-bg: color-mix(in srgb, var(--accent) 24%, transparent); --dock-active-fg: #eafffb; --chapter-divider-color: var(--accent);
+  --fw-screen: 700;
+}
+:root[data-theme="editorial-light"] {
+  --card-radius: 20px; --card-bg: #ffffff; --card-border: 1px solid #e4e4e8;
+  --dock-radius: 999px; --dock-bg: rgb(255 255 255 / 92%); --dock-border: 1px solid #e7e7ea;
+  --dock-shadow: 0 10px 30px rgb(17 17 17 / 14%); --dock-blur: 14px;
+  --dock-active-bg: #d4ff00; --dock-active-fg: #111111; --chapter-divider-color: #111111;
+  --fw-screen: 800; --ls-screen: -0.03em;
+}

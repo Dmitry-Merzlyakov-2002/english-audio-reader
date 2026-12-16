@@ -34,10 +34,11 @@ export function normalizeSRSSettings(v={}){
   const steps=v.learningStepsMinutes??[1,10];
   if(!Array.isArray(steps)||!steps.length||steps.length>10||steps.some((x,i)=>!Number.isFinite(x)||x<=0||x>1440||(i&&x<=steps[i-1])))throw Error("Шаги заучивания: возрастающие минуты (1–10 шагов).");
   const pause=v.handsFreePauseSeconds??3;if(![2,3,4,5].includes(pause))throw Error("Пауза: 2, 3, 4 или 5 секунд.");
+  const gradeMode=v.gradeMode??"swipe";if(!["swipe","classic"].includes(gradeMode))throw Error("Режим оценки: swipe или classic.");
   return {intervalsHours:validateIntervals(v.intervalsHours??[...DEFAULT_INTERVALS]),dailyLimit:bounded("dailyLimit",20,0,10000,true),
     history:datedMap(v.history),newHistory:datedMap(v.newHistory,true),newCardsPerDay:bounded("newCardsPerDay",10,5,30,true),
     desiredRetention:bounded("desiredRetention",.9,.8,.95),learningStepsMinutes:[...steps],autoDifficulty:v.autoDifficulty!==false,
-    showTabBadge:v.showTabBadge===true,leechThreshold:bounded("leechThreshold",4,2,20,true),handsFreePauseSeconds:pause,
+    showTabBadge:v.showTabBadge===true,leechThreshold:bounded("leechThreshold",4,2,20,true),handsFreePauseSeconds:pause,gradeMode,
     handsFreeExample:v.handsFreeExample===true,responseTimes:(Array.isArray(v.responseTimes)?v.responseTimes:[]).filter(x=>Number.isFinite(x)&&x>=300&&x<=120000).slice(-31),
     bonusNew:plain(v.bonusNew)&&typeof v.bonusNew.date==="string"?{date:v.bonusNew.date,count:clamp(int(v.bonusNew.count),0,1000)}:{date:"",count:0}};
 }
@@ -309,6 +310,141 @@ export class HandsFreePlayer {
   destroy(){this.stop();this.excerpt.destroy();this.app.audio.el.removeEventListener("play",this.onMainPlay);this.listeners.clear();}
 }
 
+// ===== Release v1.1B: EWA games, swipes, phrase breakdown (pure helpers) =====
+export const SWIPE = Object.freeze({intent:14,ratio:1.35,stamp:28,commit:85,fastV:.55,fastMin:40});
+export const swipeIntent = (dx,dy) => Math.abs(dx)>SWIPE.intent && Math.abs(dx)>Math.abs(dy)*SWIPE.ratio;
+export const swipeStamp = dx => dx>SWIPE.stamp?"good":dx<-SWIPE.stamp?"again":"";
+export const swipeOutcome = (dx,vx=0) => Math.abs(dx)>=SWIPE.commit||(Math.abs(dx)>=SWIPE.fastMin&&Math.abs(vx)>=SWIPE.fastV)?(dx>0?"good":"again"):null;
+export const swipeTransform = dx => `translateX(${dx}px) rotate(${dx*0.04}deg)`;
+const rotateTo = (list,n) => list.length?[...list.slice(n%list.length),...list.slice(0,n%list.length)]:[];
+export function shuffle(list,rng=Math.random){const a=[...list];for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+const shortText=(t,max)=>{t=String(t||"").replace(/\s+/g," ").trim();if(t.length<=max)return t;const cut=t.slice(0,max),sp=cut.lastIndexOf(" ");return (sp>max*.6?cut.slice(0,sp):cut).replace(/[,;:\s]+$/,"")+"…";};
+export const PHRASE_STOPWORDS = new Set("a an the to of in on at for with by and or my your his her its our their one's ones someone somebody something".split(" "));
+const PARTICLES = new Set("up out off on in down over away back around through along apart about across after ahead aside forward into under together by with at for".split(" "));
+const tokenize = text => String(text||"").normalize("NFKC").replace(/[’‘ʼ]/g,"'").split(/[^\p{L}\p{N}'-]+/u).map(w=>w.replace(/^[-']+|[-']+$/g,"")).filter(Boolean);
+export function phraseParts(card){
+  const tokens=tokenize(card?.lemma||card?.surface||"");const lower=tokens.map(t=>t.toLocaleLowerCase("en"));
+  const pairs=[];for(let i=0;i<tokens.length-1;i++)if(!PHRASE_STOPWORDS.has(lower[i])&&PARTICLES.has(lower[i+1]))pairs.push({text:lower[i]+" "+lower[i+1],at:i});
+  const words=[];lower.forEach((w,i)=>{if(!PHRASE_STOPWORDS.has(w)&&w.length>1)words.push({text:w,at:i});});
+  return {tokens:lower,pairs,words};
+}
+const PHRASE_CACHE = new Map();
+export function clearPhraseCache(){PHRASE_CACHE.clear();}
+async function lookupPart(dictionary,text,cache,wantPhrase){
+  const key=(wantPhrase?"p:":"w:")+text;
+  if(!cache.has(key))cache.set(key,(async()=>{try{
+    const info=await dictionary.lookupWord(text,{includeRu:false,includeExt:false});
+    const def=typeof info?.enDef==="string"?shortText(info.enDef,180):"";
+    if(!def)return "";
+    if(wantPhrase&&typeof info.lemma==="string"&&info.lemma.trim()&&!/\s/.test(info.lemma.trim()))return "";
+    return def;
+  }catch{return "";}})());
+  const p=cache.get(key);const def=await p;if(!def)cache.delete(key);return def;
+}
+export async function buildPhraseBreakdown(card,dictionary,{cache=PHRASE_CACHE,isCurrent=()=>true,max=4}={}){
+  try{
+    if(!card||!dictionary?.lookupWord)return [];
+    const {pairs,words}=phraseParts(card);if(!pairs.length&&!words.length)return [];
+    const pairDefs=await Promise.all(pairs.slice(0,2).map(p=>lookupPart(dictionary,p.text,cache,true)));if(!isCurrent())return [];
+    const out=[],covered=new Set();
+    pairs.slice(0,2).forEach((p,i)=>{if(pairDefs[i]&&out.length<max){out.push({part:p.text,def:pairDefs[i],kind:"phrase"});covered.add(p.at);covered.add(p.at+1);}});
+    const rest=words.filter(w=>!covered.has(w.at)&&!out.some(o=>o.part===w.text)).slice(0,Math.max(0,max-out.length+2));
+    const wordDefs=await Promise.all(rest.map(w=>lookupPart(dictionary,w.text,cache,false)));if(!isCurrent())return [];
+    rest.forEach((w,i)=>{if(wordDefs[i]&&out.length<max)out.push({part:w.text,def:wordDefs[i],kind:"word"});});
+    return out;
+  }catch{return [];}
+}
+const FB=(s)=>s.split("|");
+export const FALLBACK_EN = Object.freeze({
+  n:FB("a place where people live or work|a tool used for a particular task|a feeling of strong interest or excitement|a person who helps others learn|a large area covered with trees|a piece of land surrounded by water|a written record of events|a small part of something larger|a journey made for pleasure|a sudden loud noise|a group of people working together|a rule made by an authority|a type of food made from grain|a long narrow road in a town|a plan for future action|a feeling of worry about the future|a way of doing something|a break from work or study|a container for carrying things|a person who lives next to you|a change from one state to another|a mistake that causes a problem|a reason for doing something|the money someone earns from work"),
+  v:FB("to move quickly on foot|to make something clean|to ask for information|to join two things together|to give someone a gift|to look at something carefully|to stop something from happening|to say something in a loud voice|to put things in order|to get better at something by practice|to move from one place to another|to keep something for later|to take part in a game|to cut something into small pieces|to find the answer to a problem|to make something larger|to follow someone closely|to hold something and lift it up|to change into something else|to be present at an event|to give a reason for something|to make a sound with your voice|to wait for something to happen|to remove something from a place"),
+  adj:FB("very large in size|not safe or secure|easy to understand|full of energy and activity|having a pleasant taste|not often found|happening very quickly|showing no fear|wet or covered with water|far away in space or time|ready to help others|having little weight|very cold in temperature|pleasing to look at|not clear or easy to see|likely to change suddenly|feeling tired and sleepy|needing a lot of effort|known by many people|not costing much money|firm and hard to bend|polite and considerate|happening again and again|complete and without gaps"),
+  phr:FB("to begin doing something new|to stop trying and accept defeat|to wait patiently for a short time|to reach a place after a trip|to think about something carefully|to be responsible for something|to look for something you need|to become more familiar with|to continue without stopping|to deal with a difficult situation|to make a decision at last|to spend time with someone|to give up an old habit|to arrive without being expected|to be very pleased about something|to help someone in trouble|to make something ready in advance|to find out by chance|to pay attention to something|to cause something to happen|to change your mind about it|to fall behind in progress|to speak before thinking|to lose your way in a place")
+});
+export const FALLBACK_RU = Object.freeze({
+  n:FB("река|окно|друг|город|книга|ошибка|привычка|причина|подарок|сосед|страх|правило|план|поездка|шум|лес|остров|отпуск|сумка|ужин|опыт|граница|доказательство|зарплата"),
+  v:FB("бежать|мыть|спрашивать|соединять|дарить|рассматривать|предотвращать|кричать|упорядочивать|тренироваться|перемещаться|хранить|участвовать|нарезать|решать|увеличивать|преследовать|поднимать|превращаться|присутствовать|объяснять|петь|ждать|убирать"),
+  adj:FB("огромный|опасный|понятный|энергичный|сладкий|редкий|быстрый|смелый|мокрый|далёкий|отзывчивый|лёгкий|холодный|красивый|неясный|переменчивый|сонный|трудный|известный|дешёвый|твёрдый|вежливый|повторяющийся|полный"),
+  phr:FB("начать новое дело|сдаться|немного подождать|добраться до места|хорошенько обдумать|нести ответственность|искать нужное|привыкнуть к|продолжать без остановки|справиться с трудностью|наконец решиться|проводить время вместе|бросить привычку|нагрянуть без предупреждения|очень радоваться|выручить в беде|подготовить заранее|узнать случайно|обращать внимание|вызвать последствия|передумать|отставать|сболтнуть лишнее|заблудиться")
+});
+export function posClass(card){
+  const p=keyText(card?.pos);if(/^adj/.test(p)||p==="a")return "adj";if(/^v/.test(p))return "v";if(/^n/.test(p))return "n";
+  if(/^(phr|idiom|collocation)/.test(p))return "phr";return /\s/.test(String(card?.lemma||"").trim())?"phr":"";
+}
+export function meaningIn(card,lang){
+  if(lang==="ru")return shortText(String(card?.translation||"").split(/\n/)[0],60);
+  return shortText(card?.en_def,110);
+}
+const otherLang = l => l==="ru"?"en":"ru";
+const fallbackPool = (pos,lang) => {const src=lang==="ru"?FALLBACK_RU:FALLBACK_EN;return pos&&src[pos]?src[pos]:Object.values(src).flat();};
+export function buildQuizOptions(card,cards,lang="en",rng=Math.random){
+  const eff=meaningIn(card,lang)?lang:meaningIn(card,otherLang(lang))?otherLang(lang):lang;
+  const correct=meaningIn(card,eff)||shortText(card?.context,110)||String(card?.lemma||"—");
+  const used=new Set([keyText(correct)]),out=[],pos=posClass(card);
+  const others=(cards||[]).filter(c=>c.key!==card.key&&c.status!=="known");
+  const take=text=>{const k=keyText(text);if(!text||used.has(k)||out.length>=3)return;used.add(k);out.push(text);};
+  for(const c of [...shuffle(others.filter(c=>posClass(c)===pos),rng),...shuffle(others.filter(c=>posClass(c)!==pos),rng)]){if(out.length>=3)break;take(meaningIn(c,eff));}
+  for(const t of shuffle(fallbackPool(pos,eff),rng))take(t);
+  for(const t of shuffle(Object.values(eff==="ru"?FALLBACK_RU:FALLBACK_EN).flat(),rng))take(t);
+  const options=shuffle([correct,...out],rng);
+  return {options,correct,correctIndex:options.indexOf(correct),lang:eff};
+}
+export function buildPairsRound(cards,lang="en",rng=Math.random,size=5){
+  const pairs=[],seenEn=new Set(),seenRu=new Set(),seenKey=new Set();
+  for(const c of cards||[]){
+    if(pairs.length>=size)break;if(!c||c.status==="known"||seenKey.has(c.key))continue;
+    const en=meaningIn(c,"en")||meaningIn(c,"ru"),ru=meaningIn(c,"ru")||meaningIn(c,"en");
+    if(!en||!ru||!c.lemma||seenEn.has(keyText(en))||seenRu.has(keyText(ru)))continue;
+    seenKey.add(c.key);seenEn.add(keyText(en));seenRu.add(keyText(ru));pairs.push({key:c.key,word:String(c.lemma),en,ru});
+  }
+  const idx=pairs.map((_,i)=>i);let right=shuffle(idx,rng);
+  for(let t=0;t<6&&pairs.length>1&&right.every((v,i)=>v===i);t++)right=shuffle(idx,rng);
+  return {pairs,right,lang};
+}
+const isLetterChar = ch => /[\p{L}\p{N}]/u.test(ch);
+export const wordcraftLetters = text => Array.from(String(text||"").trim()).filter(isLetterChar).length;
+export function createWordcraft(target,rng=Math.random){
+  const chars=Array.from(String(target||"").trim().replace(/\s+/g," "));
+  const slots=chars.map(ch=>({ch,auto:!isLetterChar(ch),tile:-1}));
+  const letters=chars.filter(isLetterChar).map(c=>c.toLocaleLowerCase("en"));
+  const tiles=letters.map((ch,id)=>({id,ch,slot:-1,decoy:false}));
+  if(letters.length&&letters.length<=7){const pool=shuffle("abcdefghijklmnopqrstuvwxyz".split("").filter(l=>!letters.includes(l)),rng);for(const ch of pool.slice(0,2))tiles.push({id:tiles.length,ch,slot:-1,decoy:true});}
+  let order=shuffle(tiles.map(t=>t.id),rng);
+  for(let t=0;t<6&&order.length>2&&!tiles.some(x=>x.decoy)&&order.every((v,i)=>v===i);t++)order=shuffle(order,rng);
+  const want=s=>s.ch.toLocaleLowerCase("en");
+  const api={slots,tiles,order,hintsUsed:0,
+    get filled(){return slots.every(s=>s.auto||s.tile>=0);},
+    get text(){return slots.map(s=>s.auto?s.ch:tiles[s.tile]?.ch??"").join("");},
+    get solved(){return api.filled&&letters.length>0&&api.text.toLocaleLowerCase("en")===chars.join("").toLocaleLowerCase("en");},
+    place(id){const t=tiles[id],i=slots.findIndex(s=>!s.auto&&s.tile<0);if(!t||t.slot>=0||i<0)return false;slots[i].tile=id;t.slot=i;return true;},
+    remove(i){const s=slots[i];if(!s||s.auto||s.tile<0)return false;tiles[s.tile].slot=-1;s.tile=-1;return true;},
+    hint(){
+      for(let i=0;i<slots.length;i++){const s=slots[i];if(s.auto)continue;const w=want(s);
+        if(s.tile>=0&&tiles[s.tile].ch===w)continue;
+        if(s.tile>=0){tiles[s.tile].slot=-1;s.tile=-1;}
+        let t=tiles.find(x=>!x.decoy&&x.ch===w&&x.slot<0);
+        if(!t){t=tiles.find(x=>!x.decoy&&x.ch===w&&x.slot>=0&&want(slots[x.slot])!==w)||tiles.find(x=>!x.decoy&&x.ch===w);if(t&&t.slot>=0){slots[t.slot].tile=-1;t.slot=-1;}}
+        if(!t)return false;s.tile=t.id;t.slot=i;api.hintsUsed++;return true;
+      }return false;
+    },
+    reveal(){for(const t of tiles)t.slot=-1;for(const s of slots)s.tile=-1;for(const s of slots){if(s.auto)continue;const t=tiles.find(x=>!x.decoy&&x.slot<0&&x.ch===want(s));if(t){s.tile=t.id;t.slot=slots.indexOf(s);}}}
+  };
+  return api;
+}
+
+
+/* ---------------- v1.4Б: чистый хаб «Слова» ---------------- */
+export const RING_R = 42;
+export const DECK_SEGMENTS = Object.freeze([["Все слова","Все"],["Книга","Книга"],["IELTS","IELTS"]]);
+export const dayPartName = hour => hour >= 5 && hour < 12 ? "Утро" : hour >= 12 && hour < 19 ? "День" : "Вечер";
+export function ringOffset(done, target, circumference) {
+  const ratio = target > 0 ? Math.min(1, Math.max(0, done / target)) : 0;
+  return circumference * (1 - ratio);
+}
+export function hubPlan({ queueLength = 0, overdue = 0, warmN = 0 } = {}) {
+  return { state: queueLength > 0 ? "ready" : "done", showPortion: overdue > 30, showWarmup: warmN > 0 };
+}
+
 export function createSRSService(app){
   let cards=[],options=normalizeSRSSettings(),writes=Promise.resolve(),revision=0,lastUndo=null,enrichTask=null;
   const listeners=new Set();const publish=()=>{for(const cb of listeners)try{cb();}catch(e){report(e);}};
@@ -322,6 +458,7 @@ export function createSRSService(app){
     getDueCount(deck="Все",now=Date.now()){return buildQueue(cards,options,deck,now).length;},
     getDeckStats(now=Date.now()){return deckStatistics(cards,options,now);},
     async setOptions(patch){await ready;const requested=clone(patch);await serialize(async()=>{const next=normalizeSRSSettings({...options,...requested});await app.storage.put("settings",{key:"srs",value:next});options=next;lastUndo=null;});publish();return api.options;},
+    async setGradeMode(gradeMode){await ready;await serialize(async()=>{const next=normalizeSRSSettings({...options,gradeMode});await app.storage.put("settings",{key:"srs",value:next});options=next;if(lastUndo)lastUndo.options={...lastUndo.options,gradeMode:next.gradeMode};});publish();return api.options;},
     async rate(key,rating,{responseMs=null,mode="auto"}={}){
       await ready;let saved;
       await serialize(async()=>{
@@ -397,8 +534,8 @@ async function jumpToCard(app,c){
 export function mountSRS(container,app,service){
   container.classList.remove("empty-state");container.classList.add("srs-root");
   const root=node("div",undefined,"srs-app"),home=node("section"),page=node("section");page.hidden=true;
-  const study=node("dialog",undefined,"srs-fullscreen"),hfDialog=node("dialog",undefined,"srs-fullscreen");study.id="srs-study-v8";hfDialog.id="srs-handsfree-v8";
-  study.setAttribute("aria-label","Учебная сессия");hfDialog.setAttribute("aria-label","Аудиоповтор");root.append(home,page,study,hfDialog);container.replaceChildren(root);
+  const study=node("dialog",undefined,"srs-fullscreen srs-study-dialog"),hfDialog=node("dialog",undefined,"srs-fullscreen"),ewaDialog=node("dialog",undefined,"srs-fullscreen srs-ewa-dialog");study.id="srs-study-v8";hfDialog.id="srs-handsfree-v8";ewaDialog.id="srs-ewa-v11b";ewaDialog.setAttribute("aria-label","Тренировка как в EWA");
+  study.setAttribute("aria-label","Учебная сессия");hfDialog.setAttribute("aria-label","Аудиоповтор");root.append(home,page,study,hfDialog,ewaDialog);container.replaceChildren(root);
   const excerpt=new ExcerptPlayer(app);let alive=true,activeView="home",session=null,audioToken=0,mode="auto",formToken=0,formTimer=null,hfUnsubscribe=null,localUndo=null,ratingBusy=false,selectedDeck="Все слова";
   let tickTimer,refreshTimer,formBusy=false,viewRequest=0;const noteTimers=new Set(),noteFlushers=new Set();
   const flushNotes=()=>Promise.all([...noteFlushers].map(fn=>Promise.resolve().then(fn)));
@@ -412,32 +549,67 @@ export function mountSRS(container,app,service){
   function goHome(){formToken++;clearTimeout(formTimer);stopAll();activeView="home";page.hidden=true;home.hidden=false;renderHome();}
   function showPage(title){formToken++;clearTimeout(formTimer);stopAll();activeView=title;home.hidden=true;page.hidden=false;page.replaceChildren(button("← Колоды",goHome),node("h2",title));}
   function updateBadge(){const b=document.querySelector('[data-view="srs"]');if(!b)return;if(service.options.showTabBadge)b.setAttribute("data-srs-count",String(service.getDueCount()));else b.removeAttribute("data-srs-count");}
+  const svgEl=(name,attrs={})=>{const e=document.createElementNS("http://www.w3.org/2000/svg",name);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,String(v));return e;};
+  function ringSvg(done,target){
+    const svg=svgEl("svg",{viewBox:"0 0 100 100",width:96,height:96,class:"srs-ring-svg","aria-hidden":"true",focusable:"false"});
+    const circ=2*Math.PI*RING_R,track=svgEl("circle",{cx:50,cy:50,r:RING_R,class:"srs-ring-track",fill:"none","stroke-width":8});
+    const bar=svgEl("circle",{cx:50,cy:50,r:RING_R,class:"srs-ring-bar",fill:"none","stroke-width":8,"stroke-linecap":"round",transform:"rotate(-90 50 50)"});
+    bar.style.strokeDasharray=circ.toFixed(2);bar.style.strokeDashoffset=circ.toFixed(2);
+    svg.append(track,bar);
+    (globalThis.requestAnimationFrame||(f=>setTimeout(f,16)))(()=>{bar.style.strokeDashoffset=ringOffset(done,target,circ).toFixed(2);});
+    return svg;
+  }
   function renderHome(){
-    if(!alive)return;updateBadge();if(activeView!=="home"||study.open||hfDialog.open)return;
-    const o=service.options,now=Date.now(),date=dayKey(),done=o.history[date]||0,all=service.getDeckStats(now),today=all[0],total=today.new+today.learning+today.review;
-    const header=node("header",undefined,"srs-home-head"),title=node("div");title.append(node("h2","Мои слова"),node("p","🔥 "+activityStreak(o.history)+" дн.","srs-muted"));
-    const menu=node("details",undefined,"srs-menu"),summary=node("summary","⋮");summary.setAttribute("aria-label","Меню тренажёра");menu.append(summary);
-    menu.append(button("Список всех слов и поиск",()=>showList()),button("Бэкап JSON / CSV Anki",showBackup),button("Обновить старые слова из словаря v2",showEnrichment),button("Настройки тренажёра",showSettings));
-    header.append(title,button("+ Добавить слово",()=>showForm()),menu);
-    const progress=node("progress");progress.max=Math.max(1,done+total);progress.value=done;progress.setAttribute("aria-label","Дневной прогресс");
-    const stats=node("p",`Сегодня: ${total} карточек · ${minutesLabel(estimateMinutes(total,o))}. Пройдено: ${done}.`,"srs-muted");
-    const calendar=node("details",undefined,"srs-calendar"),grid=node("div",undefined,"srs-heatmap");calendar.append(node("summary","Активность за 30 дней"));
-    for(let i=29;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const date=dayKey(d),n=o.history[date]||0,sq=node("span",n?String(n):"·","srs-day");sq.dataset.level=String(n?Math.min(4,Math.ceil(n/5)):0);sq.title=`${date}: ${n}`;sq.setAttribute("aria-label",sq.title);grid.append(sq);}calendar.append(grid);
-    const plan=node("section",undefined,"srs-day-plan");
-    for(const [key,name]of [["morning","🌅 Утро"],["day","☀️ День"],["evening","🌙 Вечер"]]){const n=buildQueue(service.cards,o,selectedDeck,now,key).length,b=button(name+" · "+minutesLabel(estimateMinutes(n,o)),()=>startStudy(selectedDeck,key));b.setAttribute("aria-pressed",String(sessionForHour(new Date().getHours())===key));plan.append(b);}
-    plan.append(node("p","Сон помогает закреплению новых слов. Можно пройти весь план за один раз.","srs-muted srs-plan-note"));
+    if(!alive)return;updateBadge();if(activeView!=="home"||study.open||hfDialog.open||ewaDialog.open)return;
+    const o=service.options,now=Date.now(),date=dayKey(),done=o.history[date]||0,all=service.getDeckStats(now),todayAll=all[0];
+    const cur=all.find(d=>d.name===selectedDeck)||todayAll,hour=new Date().getHours(),sess=sessionForHour(hour);
+    const dueToday=todayAll.new+todayAll.learning+todayAll.review,target=Math.max(1,done+dueToday);
+    const queue=buildQueue(service.cards,o,selectedDeck,now,sess),warmN=buildQueue(service.cards,o,selectedDeck,now,"warmup").length;
     const overdue=service.cards.filter(c=>c.status!=="known"&&["review","mastered"].includes(c.fsrs_state)&&c.due_at<now).length;
-    const recovery=node("div");if(overdue>30){recovery.className="srs-panel";recovery.append(node("p",`Накопилось ${overdue} повторов — разберём порциями по 15`),button("Разобрать завал спокойно",()=>startStudy(selectedDeck,"return")));}
-    const decks=node("section",undefined,"srs-decks");
-    for(const d of all){const row=button("",()=>{selectedDeck=d.name;startStudy(d.name);},"srs-deck");
-      const head=node("span",d.name,"srs-deck-name"),counts=node("span",undefined,"srs-counts");
-      counts.append(node("span",d.new+" Новые","srs-count-new"),node("span",d.learning+" Доучить","srs-count-learn"),node("span",d.review+" Повтор","srs-count-review"));
-      row.append(head,node("span",`Освоено: ${d.mastered} · ${minutesLabel(d.minutes)}`,"srs-muted"),counts);decks.append(row);}
-    const hfDeck=node("select");hfDeck.setAttribute("aria-label","Колода аудиоповтора");for(const name of ["Все слова","Книга","IELTS"]){const op=node("option",name);op.value=name;hfDeck.append(op);}hfDeck.value=selectedDeck;hfDeck.addEventListener("change",()=>{selectedDeck=hfDeck.value;renderHome();});
-    const actions=node("div",undefined,"srs-home-actions"),warmN=buildQueue(service.cards,o,selectedDeck,now,"warmup").length;
-    actions.append(button(`⚡ Быстрая разминка (${warmN} карточек · ${minutesLabel(estimateMinutes(warmN,o))})`,()=>startStudy(selectedDeck,"warmup")),hfDeck,button("🎧 Повторять на слух без экрана",()=>startHF({deck:selectedDeck})));
-    const hint=node("div");if(service.cards.some(c=>c.zipf==null||!c.en_def))hint.append(button("Есть старые слова — дополнить их из словаря v2",showEnrichment,"srs-subtle"));
-    home.replaceChildren(header,progress,stats,calendar,plan,recovery,decks,actions,hint);
+    const plan=hubPlan({queueLength:queue.length,overdue,warmN});
+    const hero=node("section",undefined,"srs-hero");
+    const ring=node("div",undefined,"srs-ring");ring.setAttribute("role","img");ring.setAttribute("aria-label",`Сегодня оценок: ${done} из ${target}`);
+    const center=node("div",undefined,"srs-ring-center");center.append(node("strong",String(done)),node("small","из "+target));
+    ring.append(ringSvg(done,target),center);
+    const info=node("div",undefined,"srs-hero-info");
+    info.append(node("h2",dayPartName(hour),"srs-hero-title"),node("p","🔥 "+activityStreak(o.history)+" дн.","srs-muted srs-streak"),
+      node("p",dueToday?`Сегодня: ${dueToday} карточек · ${minutesLabel(estimateMinutes(dueToday,o))}`:"Очередь на сегодня пуста","srs-muted"));
+    const top=node("div",undefined,"srs-hero-top");top.append(ring,info);
+    const cta=plan.state==="done"
+      ?button("На сегодня всё · Ещё +5 новых",async()=>{const count=(o.bonusNew.date===date?o.bonusNew.count:0)+5;await service.setOptions({bonusNew:{date,count}});await startStudy(selectedDeck,"day");},"srs-cta srs-cta-done")
+      :button(`Начать тренировку (${minutesLabel(estimateMinutes(queue.length,o))})`,()=>startStudy(selectedDeck,sess),"srs-cta");
+    cta.dataset.state=plan.state;
+    const pills=node("div",undefined,"srs-pills");
+    if(plan.showPortion)pills.append(button("Порция 15",()=>startStudy(selectedDeck,"return"),"srs-pill"));
+    if(plan.showWarmup)pills.append(button(`⚡ Быстрая разминка · ${Math.min(10,warmN)}`,()=>startStudy(selectedDeck,"warmup"),"srs-pill"));
+    hero.append(top,cta);if(pills.children.length)hero.append(pills);
+    const seg=node("div",undefined,"srs-segment");seg.setAttribute("role","radiogroup");seg.setAttribute("aria-label","Колода");
+    for(const [name,label]of DECK_SEGMENTS){const b=button(label,()=>{selectedDeck=name;renderHome();},"srs-seg");b.setAttribute("role","radio");b.setAttribute("aria-checked",String(selectedDeck===name));if(selectedDeck===name)b.classList.add("is-active");seg.append(b);}
+    const counts=node("p",`Новых: ${cur.new} · Повтор: ${cur.learning+cur.review} · Освоено: ${cur.mastered}`,"srs-muted srs-deck-counts");
+    const modes=node("section",undefined,"srs-modes"),carousel=node("div",undefined,"srs-carousel");carousel.setAttribute("aria-label","Режимы тренировки");
+    const swipeSub=o.gradeMode==="classic"?"Классика":"Тиндер";
+    const MODES=[["👆","Свайпы",swipeSub,()=>startStudy(selectedDeck,sess)],["🎯","1 из 4","Quiz EWA",()=>startEwa("quiz")],["🧩","Пары","Memento EWA",()=>startEwa("pairs")],
+      ["🔤","Собери слово","Wordcraft EWA",()=>startEwa("word")],["👂","На слух","Audio-First",()=>startAudioFirst()],["🎧","Hands-free","Аудиоповтор",()=>startHF({deck:selectedDeck})]];
+    for(const [icon,name,sub,fn]of MODES){const b=button("",fn,"srs-mode-tile");b.append(node("span",icon,"srs-mode-icon"),node("strong",name),node("small",sub));carousel.append(b);}
+    modes.append(carousel);
+    const bar=node("div",undefined,"srs-hub-actions");
+    bar.append(button("+ Добавить слово",()=>showForm(),"srs-hub-add"),button("Управление ⋯",showManage,"srs-hub-manage"));
+    home.replaceChildren(hero,seg,counts,modes,bar);
+  }
+  function startAudioFirst(){
+    return startStudy(selectedDeck,"day").then(()=>{
+      if(!session||!session.queue.length)return;mode="audio";renderStudy();
+      const c=service.cards.find(x=>x.key===session.queue[0]);if(c&&isSrsVisible())void audioCard(c);
+    });
+  }
+  function showManage(){
+    showPage("Управление");
+    const o=service.options,list=node("div",undefined,"srs-manage");
+    list.append(button("Полный список слов и поиск",()=>showList(),"srs-manage-item"),button("Обогатить слова из словаря v2",showEnrichment,"srs-manage-item"),
+      button("Настройки тренажёра (FSRS)",showSettings,"srs-manage-item"),button("Полный JSON-бэкап / импорт и CSV для Anki",showBackup,"srs-manage-item"));
+    const calendar=node("details",undefined,"srs-calendar"),grid=node("div",undefined,"srs-heatmap");calendar.open=true;calendar.append(node("summary","Активность за 30 дней"));
+    for(let i=29;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const key=dayKey(d),n=o.history[key]||0,sq=node("span",n?String(n):"·","srs-day");sq.dataset.level=String(n?Math.min(4,Math.ceil(n/5)):0);sq.title=`${key}: ${n}`;sq.setAttribute("aria-label",sq.title);grid.append(sq);}
+    calendar.append(grid);page.append(list,calendar);
   }
   async function audioCard(card,{onlyWord=false,rate=null}={}){
     const token=++audioToken;return playAudioFirst(card,{excerpt,dictionary:app.dictionary,storage:app.storage,mainAudio:app.audio,onlyWord,rate,isCurrent:()=>alive&&token===audioToken&&!!session&&study.open&&isSrsVisible()});
@@ -447,60 +619,133 @@ export function mountSRS(container,app,service){
     session={deck,kind,queue:buildQueue(service.cards,service.options,deck,Date.now(),kind).map(c=>c.key),completed:0,repeat:false,startedAt:Date.now()};localUndo=null;
     app.audio.cancelShadowing?.("srs-study");app.audio.pause();renderStudy();openDialog(study);if(session.queue.length&&studyStage(service.cards.find(c=>c.key===session.queue[0]),mode)==="audio"&&isSrsVisible())void audioCard(service.cards.find(c=>c.key===session.queue[0]));
   }
+  const fxSound=type=>{try{app.sound?.playUi?.(type);}catch{}};
+  const fxVibe=(kind="pocket")=>{try{app.sound?.vibrate?.(kind);}catch{}};
+  const reduceMotion=()=>!!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  const iconButton=(text,title,fn,className="")=>{const b=button(text,fn,("srs-icon-btn "+className).trim());b.title=title;b.setAttribute("aria-label",title);return b;};
+  const svgNS="http://www.w3.org/2000/svg";
+  function completeIcon(){
+    const svg=document.createElementNS(svgNS,"svg");svg.setAttribute("viewBox","0 0 48 48");svg.setAttribute("class","srs-complete-icon");svg.setAttribute("aria-hidden","true");
+    for(const [tag,attrs]of [["circle",{cx:24,cy:24,r:20}],["circle",{cx:24,cy:24,r:15}],["path",{d:"M15 25l6 6 12-14"}],["path",{d:"M24 2v5M24 41v5M2 24h5M41 24h5"}]]){const e=document.createElementNS(svgNS,tag);for(const [k,v]of Object.entries(attrs))e.setAttribute(k,String(v));svg.append(e);}
+    return svg;
+  }
   function renderStudy(){
     stopStudyAudio();if(!session||!alive)return;
     const byKey=new Map(service.cards.map(c=>[c.key,c]));
     session.queue=session.queue.filter(key=>byKey.has(key)&&byKey.get(key).status!=="known");
-    const current=byKey.get(session.queue[0]),o=service.options;
+    const current=byKey.get(session.queue[0]),o=service.options,swipeMode=o.gradeMode!=="classic";
+    const makeTop=(label,withKnown)=>{
+      const top=node("header",undefined,"srs-study-top");
+      top.append(iconButton("×","Закрыть",()=>study.close()),node("span",label,"srs-study-stats"));
+      const undo=iconButton("↩","Отменить последнюю оценку",undoStudy,"srs-undo");undo.disabled=!localUndo;
+      const toggle=iconButton(swipeMode?"👆":"▦",swipeMode?"Режим оценки: свайпы (Тиндер). Нажмите — 4 кнопки Anki":"Режим оценки: 4 кнопки (Anki). Нажмите — свайпы",async()=>{if(ratingBusy)return;await service.setGradeMode(swipeMode?"classic":"swipe");renderStudy();},"srs-mode-toggle");
+      top.append(undo,toggle);if(withKnown)top.append(button("✓ Уже знаю",()=>grade("known"),"srs-known"));return top;
+    };
+    let grade=()=>{};
     if(!current){
-      const end=node("section",undefined,"srs-complete");end.append(node("h2","Сессия завершена"),node("p",`Пройдено: ${session.completed} · 🔥 ${activityStreak(o.history)} дн.`));
-      if(service.cards.some(c=>c.status!=="known"&&c.fsrs_state==="new"&&deckMatches(c,session.deck)))end.append(button("Ещё +5 новых",async()=>{const date=dayKey(),count=(o.bonusNew.date===date?o.bonusNew.count:0)+5;await service.setOptions({bonusNew:{date,count}});await startStudy(session.deck,"day");}));
-      if(localUndo)end.append(button("↩️ Отменить последнюю оценку",undoStudy));end.append(button("К колодам",()=>study.close()));study.replaceChildren(end);return;
+      const mastered=service.getDeckStats().find(d=>d.name===session.deck)?.mastered??0;
+      const end=node("section",undefined,"srs-complete"),stack=node("div",undefined,"srs-complete-actions");
+      end.append(completeIcon(),node("h2","Сессия завершена"),node("p",`Пройдено: ${session.completed} · 🔥 ${activityStreak(o.history)} дн. · Освоено: ${mastered}`,"srs-complete-sum"));
+      stack.append(button("К колодам",()=>study.close(),"srs-primary"));
+      if(service.cards.some(c=>c.status!=="known"&&c.fsrs_state==="new"&&deckMatches(c,session.deck)))stack.append(button("Ещё +5 новых",async()=>{const date=dayKey(),count=(o.bonusNew.date===date?o.bonusNew.count:0)+5;await service.setOptions({bonusNew:{date,count}});await startStudy(session.deck,"day");},"srs-secondary"));
+      end.append(stack);study.replaceChildren(makeTop(""),end);return;
     }
     const c=migrateCard(current),stage=studyStage(c,mode),cardKey=c.key;
     session.startedAt=Date.now();let revealed=false,answerMs=null,typed="";
     const counts={new:0,learning:0,review:0};for(const key of session.queue){const q=byKey.get(key);counts[q.fsrs_state==="new"?"new":["learning","relearning"].includes(q.fsrs_state)?"learning":"review"]++;}
-    const top=node("header",undefined,"srs-study-top");
-    top.append(button("×",()=>study.close()),node("span",`🔵 ${counts.new} · 🔴 ${counts.learning} · 🟢 ${counts.review} · ${minutesLabel(estimateMinutes(session.queue.length,o))}`));
-    const undo=button("↩️ Отменить",undoStudy);undo.disabled=!localUndo;top.append(undo,button("✓ Уже знаю",()=>grade("known")));
+    const top=makeTop(`🔵 ${counts.new} · 🔴 ${counts.learning} · 🟢 ${counts.review} · ${minutesLabel(estimateMinutes(session.queue.length,o))}`,true);
     const modeSelect=node("select");modeSelect.setAttribute("aria-label","Режим этой сессии");for(const [v,t]of [["auto","Авто-усложнение"],["passive","Пассив"],["active","Актив"],["audio","На слух"]]){const x=node("option",t);x.value=v;modeSelect.append(x);}modeSelect.value=mode;
     modeSelect.addEventListener("change",()=>{mode=modeSelect.value;renderStudy();if(mode==="audio")void audioCard(c);});
-    const body=node("section",undefined,"srs-study-card");body.append(zipfNode(c.zipf),node("span",stage==="passive"?"Пассив":stage==="active"?"Актив":"На слух","srs-stage"));
+    const wrap=node("div",undefined,"srs-card-wrap"),body=node("section",undefined,"srs-study-card");
+    const stampGood=node("span","ПОМНЮ","srs-stamp srs-stamp-good"),stampAgain=node("span","СНОВА","srs-stamp srs-stamp-again");
+    body.append(node("div",undefined,"srs-card-meta"));body.firstChild.append(zipfNode(c.zipf),node("span",stage==="passive"?"Пассив":stage==="active"?"Актив":"На слух","srs-stage"));
     if(session.repeat)body.append(node("p","Закрепляем ещё раз","srs-muted"));
-    const front=node("div",undefined,"srs-front"),back=node("section",undefined,"srs-answer"),grades=node("footer",undefined,"srs-grades");back.hidden=true;grades.hidden=true;
+    const front=node("div",undefined,"srs-front"),back=node("section",undefined,"srs-answer"),grades=node("footer",undefined,"srs-grades");back.hidden=true;
     const sound=node("div",undefined,"srs-actions");sound.append(button("🔊 Только слово",()=>audioCard(c,{onlyWord:true})));
-    if(c.book_id&&c.audio_end_ms>c.audio_start_ms){const bookButton=button("🎧 Из книги",()=>audioCard(c));bookButton.hidden=true;sound.append(bookButton);const token=audioToken;app.storage.getAudio(c.book_id).then(a=>{if(alive&&study.open&&session?.queue[0]===cardKey&&a?.file)bookButton.hidden=false;}).catch(()=>{});}
-    if(stage==="passive")front.append(node("h2",c.lemma,"srs-word"),node("p",c.ipa||"","srs-ipa"),node("p",c.context||c.en_example||"","srs-context"),sound);
+    if(c.book_id&&c.audio_end_ms>c.audio_start_ms){const bookButton=button("🎧 Из книги",()=>audioCard(c));bookButton.hidden=true;sound.append(bookButton);app.storage.getAudio(c.book_id).then(a=>{if(alive&&study.open&&session?.queue[0]===cardKey&&a?.file)bookButton.hidden=false;}).catch(()=>{});}
+    const wordEl=node("h2",c.lemma,"srs-word"),ipaEl=node("p",[c.ipa,c.ipa_us?"US "+c.ipa_us:""].filter(Boolean).join(" · "),"srs-ipa"),ctxText=c.context||c.en_example||"",ctxEl=node("p",ctxText,"srs-context");
+    ipaEl.hidden=!ipaEl.textContent;ctxEl.hidden=!ctxText;let clozeEl=null,promptKind="";
+    if(stage==="passive")front.append(wordEl,ipaEl,ctxEl,sound);
     else if(stage==="active"){
-      const prompt=activePrompt(c);front.append(node("p",prompt.kind==="cloze"?"Восстановите пропуск":prompt.kind==="definition"?"Which word fits this meaning?":"Вспомните английское слово","srs-muted"),node("p",prompt.text,"srs-cloze"));
+      const prompt=activePrompt(c);promptKind=prompt.kind;wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;clozeEl=node("p",prompt.text,"srs-cloze");
+      front.append(wordEl,ipaEl,node("p",prompt.kind==="cloze"?"Восстановите пропуск":prompt.kind==="definition"?"Which word fits this meaning?":"Вспомните английское слово","srs-muted"),clozeEl,ctxEl);
       const hint=node("p",`${Array.from(prompt.answer)[0]||""}… · ${Array.from(prompt.answer).length} символов`,"srs-muted");hint.hidden=true;front.append(button("Подсказка: первая буква и длина",()=>{hint.hidden=false;}),hint);
     }else{
-      front.append(node("h2","Узнайте на слух","srs-audio-prompt"),button("🎧 Послушать снова",()=>audioCard(c),"srs-audio-big"),button("0.75× Медленнее",()=>audioCard(c,{rate:.75})),sound);
-      const hint=node("p",c.lemma,"srs-word");hint.hidden=true;front.append(button("Подсказка (показать написание)",()=>{hint.hidden=false;}),hint,button("Стоп",stopStudyAudio));
+      wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;
+      front.append(node("h2","Узнайте на слух","srs-audio-prompt"),button("🎧 Послушать снова",()=>audioCard(c),"srs-audio-big"),button("0.75× Медленнее",()=>audioCard(c,{rate:.75})),sound,button("Подсказка (показать написание)",()=>{wordEl.hidden=false;}),wordEl,ipaEl,ctxEl,button("Стоп",stopStudyAudio));
     }
     const spelling=input();spelling.placeholder="Можно ввести слово — необязательно";spelling.maxLength=180;spelling.autocomplete="off";spelling.spellcheck=false;spelling.setAttribute("autocapitalize","none");
     spelling.addEventListener("input",()=>typed=spelling.value);if(stage!=="passive")front.append(field("Проверка орфографии",spelling));
-    const show=button("Показать ответ",()=>{
-      if(revealed)return;revealed=true;answerMs=Date.now()-session.startedAt;back.hidden=false;grades.hidden=false;show.hidden=true;
-      if(typed){const diff=node("p",undefined,"srs-spelling-diff");for(const part of spellingDiff(typed,stage==="active"?activePrompt(c).answer:c.lemma)){const x=node("span",part.text,part.ok?"srs-letter-ok":"srs-letter-error");if(!part.ok)x.title="Ожидалось: "+(part.expected||"без символа");diff.append(x);}back.prepend(diff);}
-    },"srs-primary");
-    back.append(node("h2",c.lemma,"srs-word"),node("p",[c.ipa,c.ipa_us?"US "+c.ipa_us:""].filter(Boolean).join(" · "),"srs-ipa"));
-    if(c.en_def)back.append(node("p",c.en_def,"srs-en-definition"));
-    if(c.context||c.en_example)back.append(node("p",c.context||c.en_example,"srs-context"));
-    if(c.confusable_with)back.append(node("p","Не путать с: "+c.confusable_with,"srs-confusable"));
-    if(c.note)back.append(node("p",c.note,"srs-note"));
+    const showBtn=button("Показать ответ",()=>reveal(),"srs-primary srs-show");
     const ru=node("div",undefined,"srs-russian");ru.hidden=true;
     ru.append(node("p",c.translation||"Перевод не заполнен.","srs-translation"));if(c.context_ru)ru.append(node("p",c.context_ru,"srs-context-ru"));
-    const ruToggle=button("Показать перевод (RU)",()=>{ru.hidden=!ru.hidden;ruToggle.textContent=ru.hidden?"Показать перевод (RU)":"Скрыть перевод (RU)";ruToggle.setAttribute("aria-expanded",String(!ru.hidden));});ruToggle.setAttribute("aria-expanded","false");back.append(ruToggle,ru);
+    const ruToggle=button("Показать перевод (RU)",()=>setRu(ru.hidden),"srs-ru-toggle");ruToggle.setAttribute("aria-expanded","false");
+    const setRu=on=>{ru.hidden=!on;ruToggle.textContent=on?"Скрыть перевод (RU)":"Показать перевод (RU)";ruToggle.setAttribute("aria-expanded",String(on));};
+    const breakdown=node("div",undefined,"srs-breakdown");breakdown.hidden=true;
+    if(c.en_def)back.append(node("p",c.en_def,"srs-en-definition"));
+    back.append(breakdown);
+    if(c.confusable_with)back.append(node("p","Не путать с: "+c.confusable_with,"srs-confusable"));
+    if(c.note)back.append(node("p",c.note,"srs-note"));
+    back.append(ruToggle,ru);
     if(int(c.lapses)>=o.leechThreshold){
       back.append(node("p",`Трудное слово (${c.lapses} ошибок)`,"srs-leech"));
       for(const [key,label]of [["note","Личная ассоциация"],["confusable_with","Не путать с…"]]){const x=input(c[key]||"","textarea");let timer=null;
         const save=()=>{noteFlushers.delete(save);if(timer){clearTimeout(timer);noteTimers.delete(timer);timer=null;}return service.updateNotes(c.key,{[key]:x.value});};
         x.addEventListener("input",()=>{noteFlushers.add(save);if(timer){clearTimeout(timer);noteTimers.delete(timer);}timer=setTimeout(()=>{noteTimers.delete(timer);timer=null;void save().catch(report);},350);noteTimers.add(timer);});x.addEventListener("change",()=>void save().catch(report));back.append(field(label,x));}
     }
-    for(const [r,t]of [["again","Снова"],["hard","Трудно"],["good","Хорошо"],["easy","Легко"]]){const next=scheduleCard(c,r,o,Date.now(),mode),b=button("",()=>grade(r),"srs-grade srs-grade-"+r);b.append(node("span",t),node("small",timeLabel(next.due_at-Date.now())));grades.append(b);}
-    body.append(front,show,back);study.replaceChildren(top,modeSelect,body,grades);
-    async function grade(rating){
+    function fillBreakdown(){
+      if(c.en_def)return;const isCurrent=()=>alive&&study.open&&session?.queue[0]===cardKey;
+      breakdown.hidden=false;breakdown.replaceChildren(node("h4","Разбор частей (EN)"),node("p","…","srs-muted"));
+      buildPhraseBreakdown(c,app.dictionary,{isCurrent}).then(parts=>{
+        if(!isCurrent())return;
+        if(!parts.length){breakdown.hidden=true;breakdown.replaceChildren();setRu(true);return;}
+        const list=node("ul",undefined,"srs-breakdown-list");
+        for(const p of parts){const li=node("li");li.append(node("strong",p.part,"srs-part-term"),node("span"," — "),node("em",p.def,"srs-part-def"));list.append(li);}
+        breakdown.replaceChildren(node("h4","Разбор частей (EN)"),list);
+      }).catch(()=>{if(isCurrent()){breakdown.hidden=true;setRu(true);}});
+    }
+    function reveal(){
+      if(revealed||session?.queue[0]!==cardKey)return;revealed=true;answerMs=Date.now()-session.startedAt;
+      wordEl.hidden=false;if(ipaEl.textContent)ipaEl.hidden=false;if(ctxText){ctxEl.hidden=false;if(clozeEl&&promptKind==="cloze")clozeEl.hidden=true;}
+      back.hidden=false;back.classList.add("srs-answer-in");showBtn.hidden=true;if(!swipeMode)classicRow.hidden=false;fxSound("flip");
+      if(typed){const diff=node("p",undefined,"srs-spelling-diff");for(const part of spellingDiff(typed,stage==="active"?activePrompt(c).answer:c.lemma)){const x=node("span",part.text,part.ok?"srs-letter-ok":"srs-letter-error");if(!part.ok)x.title="Ожидалось: "+(part.expected||"без символа");diff.append(x);}back.prepend(diff);}
+      fillBreakdown();
+    }
+    const classicRow=node("div",undefined,"srs-grade-row srs-grade-row-4");classicRow.hidden=true;
+    const label=r=>timeLabel(scheduleCard(c,r,o,Date.now(),mode).due_at-Date.now());
+    grades.append(showBtn);
+    if(swipeMode){
+      const row=node("div",undefined,"srs-grade-row srs-grade-row-2");
+      for(const [r,t,cls]of [["again","✕ Забыл","srs-grade-again"],["good","✓ Помню","srs-grade-good"]]){const b=button("",()=>commit(r),"srs-grade srs-grade-big "+cls);b.append(node("span",t),node("small",label(r)));row.append(b);}
+      grades.append(row);
+    }else{
+      for(const [r,t]of [["again","Снова"],["hard","Трудно"],["good","Хорошо"],["easy","Легко"]]){const b=button("",()=>grade(r),"srs-grade srs-grade-"+r);b.append(node("span",t),node("small",label(r)));classicRow.append(b);}
+      grades.append(classicRow);
+    }
+    body.append(front,back);wrap.append(body,stampGood,stampAgain);study.replaceChildren(top,modeSelect,wrap,grades);
+    function commit(rating){
+      if(ratingBusy||session?.queue[0]!==cardKey)return;ratingBusy=true;const sign=rating==="good"?1:-1;
+      fxSound("flip");fxVibe("pocket");body.classList.add("srs-flying");body.style.transform=swipeTransform(sign*(window.innerWidth+240));body.style.opacity="0";
+      setTimeout(()=>{ratingBusy=false;void grade(rating).catch(report);},reduceMotion()?0:210);
+    }
+    if(swipeMode){
+      let st=null;
+      const reset=(animate=true)=>{body.classList.remove("srs-dragging");body.classList.toggle("srs-spring",animate);body.style.transform="";body.removeAttribute("data-swipe");stampGood.style.opacity="0";stampAgain.style.opacity="0";};
+      body.addEventListener("pointerdown",e=>{if(ratingBusy||(e.pointerType==="mouse"&&e.button!==0))return;st={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now(),active:false,dx:0,dy:0,tap:!e.target.closest?.("button,input,textarea,select,a,summary,label")};body.classList.remove("srs-spring");});
+      body.addEventListener("pointermove",e=>{
+        if(!st||e.pointerId!==st.id)return;const dx=e.clientX-st.x,dy=e.clientY-st.y;st.dx=dx;st.dy=dy;
+        if(!st.active){if(Math.abs(dy)>10&&!swipeIntent(dx,dy)){st.tap=false;}if(!swipeIntent(dx,dy))return;st.active=true;st.tap=false;try{body.setPointerCapture(e.pointerId);}catch{}body.classList.add("srs-dragging");}
+        body.style.transform=swipeTransform(dx);const s=swipeStamp(dx);if(s)body.dataset.swipe=s;else body.removeAttribute("data-swipe");
+        const k=Math.min(1,Math.max(0,(Math.abs(dx)-SWIPE.stamp)/60));stampGood.style.opacity=dx>0?String(k):"0";stampAgain.style.opacity=dx<0?String(k):"0";
+      });
+      body.addEventListener("pointerup",e=>{
+        if(!st||e.pointerId!==st.id)return;const s=st;st=null;try{body.releasePointerCapture(e.pointerId);}catch{}
+        if(s.active){const out=swipeOutcome(s.dx,s.dx/Math.max(1,performance.now()-s.t));if(out){stampGood.style.opacity="0";stampAgain.style.opacity="0";body.classList.remove("srs-dragging");commit(out);}else reset(true);}
+        else if(s.tap&&Math.abs(s.dx)<10&&Math.abs(s.dy)<10&&!revealed)reveal();
+      });
+      body.addEventListener("pointercancel",e=>{if(!st||e.pointerId!==st.id)return;const was=st.active;st=null;if(was)reset(true);});
+    }else body.addEventListener("click",e=>{if(!revealed&&!e.target.closest?.("button,input,textarea,select,a,summary,label"))reveal();});
+    grade=async function(rating){
       if(ratingBusy||session?.queue[0]!==cardKey)return;ratingBusy=true;stopStudyAudio();
       const before=clone(session);try{
         await flushNotes();const next=await service.rate(cardKey,rating,{responseMs:answerMs??Date.now()-session.startedAt,mode});
@@ -510,14 +755,145 @@ export function mountSRS(container,app,service){
         session.repeat=session.queue.length===1&&session.queue[0]===next.key;renderStudy();
         const nc=service.cards.find(c=>c.key===session?.queue[0]);if(nc&&studyStage(nc,mode)==="audio"&&isSrsVisible())void audioCard(nc);
       }finally{ratingBusy=false;}
-    }
+    };
   }
   async function undoStudy(){if(!localUndo||ratingBusy)return;ratingBusy=true;stopStudyAudio();try{await service.undoLast();session=clone(localUndo);localUndo=null;renderStudy();}finally{ratingBusy=false;}}
   async function startHF(opts={}){
-    const request=++viewRequest;stopStudyAudio();if(study.open)study.close();hfUnsubscribe?.();await service.startHandsFree(opts);if(!alive||request!==viewRequest)return;
+    const request=++viewRequest;stopStudyAudio();if(study.open)study.close();if(ewaDialog.open)ewaDialog.close();hfUnsubscribe?.();await service.startHandsFree(opts);if(!alive||request!==viewRequest)return;
     const draw=s=>{const box=node("section",undefined,"srs-hf");box.append(button("× Стоп",()=>hfDialog.close()),node("h2","Аудиоповтор"),node("p",`${Math.min(s.index+1,s.total)} / ${s.total}`,"srs-muted"),node("h3",s.card?.lemma||""),node("p",s.phase),node("p",s.remaining?String(s.remaining):"","srs-timer"));
       const controls=node("div",undefined,"srs-actions");controls.append(button(s.paused?"Продолжить":"Пауза",()=>s.paused?service.handsFree.resume():service.handsFree.pause()),button("Повторить",()=>service.handsFree.repeat()),button("Пропустить",()=>service.handsFree.skip()),button("Отметить трудным",()=>service.handsFree.markHard()));box.append(controls,node("p","Оценки автоматически не ставятся. Android может приостановить воспроизведение при блокировке экрана.","srs-muted"));hfDialog.replaceChildren(box);};
     hfUnsubscribe=service.handsFree.subscribe(draw);draw(service.handsFree.snapshot());openDialog(hfDialog);
+  }
+
+
+  // ===== Release v1.1B: EWA-style games (offline, on top of FSRS) =====
+  let ewa=null,ewaGen=0;const ewaTimers=new Set();
+  const ewaLater=(fn,ms)=>{const t=setTimeout(()=>{ewaTimers.delete(t);try{fn();}catch(e){report(e);}},ms);ewaTimers.add(t);};
+  const clearEwa=()=>{for(const t of ewaTimers)clearTimeout(t);ewaTimers.clear();};
+  ewaDialog.addEventListener("close",()=>{clearEwa();ewa=null;ewaGen++;stopStudyAudio();renderHome();});
+  const ewaRate=async(key,rating)=>{try{await service.rate(key,rating,{mode:"auto"});}catch(e){report(e);}};
+  function ewaOrdered(){
+    const now=Date.now(),o=service.options,due=buildQueue(service.cards,o,ewa.deck,now,"day"),have=new Set(due.map(c=>c.key));
+    const rest=service.cards.filter(c=>c.status!=="known"&&deckMatches(c,ewa.deck)&&!have.has(c.key)).sort((a,b)=>a.due_at-b.due_at);
+    return {due,rest,all:[...due,...rest]};
+  }
+  function ewaCards(limit){const {due,rest}=ewaOrdered();return due.length?due.slice(0,limit):rest.slice(0,Math.min(limit,10));}
+  function ewaFrame(title,{lang=false,progress=""}={}){
+    const top=node("header",undefined,"srs-study-top");
+    top.append(iconButton("×","Закрыть",()=>ewaDialog.close()),node("span",title+(progress?" · "+progress:""),"srs-study-stats"));
+    ewa.langBtn=null;
+    if(lang){const b=button(ewa.lang==="en"?"EN":"RU",()=>{ewa.lang=ewa.lang==="en"?"ru":"en";b.textContent=ewa.lang.toUpperCase();ewa.onLang?.();},"srs-lang-btn");b.title="Язык вариантов: EN-определения / RU-переводы";b.setAttribute("aria-label",b.title);ewa.langBtn=b;top.append(b);}
+    const body=node("section",undefined,"srs-ewa-body");ewaDialog.replaceChildren(top,body);return body;
+  }
+  function ewaMessage(title,text){const body=ewaFrame(title),box=node("section",undefined,"srs-complete");box.append(completeIcon(),node("h2",text),node("div",undefined,"srs-complete-actions"));box.lastChild.append(button("К колодам",()=>ewaDialog.close(),"srs-primary"));body.append(box);}
+  function ewaDone(title,summary,againLabel,again){
+    const body=ewaFrame(title),box=node("section",undefined,"srs-complete"),stack=node("div",undefined,"srs-complete-actions");
+    stack.append(button("К колодам",()=>ewaDialog.close(),"srs-primary"));if(again)stack.append(button(againLabel,again,"srs-secondary"));
+    box.append(completeIcon(),node("h2","Раунд завершён"),node("p",summary,"srs-complete-sum"),stack);body.append(box);
+  }
+  async function startEwa(kind){
+    const request=++viewRequest;stopAll();if(study.open)study.close();await service.refresh();if(!alive||request!==viewRequest||document.hidden)return;
+    clearEwa();ewa={kind,deck:selectedDeck,lang:"en",gen:++ewaGen,onLang:null,langBtn:null,round:0};
+    app.audio.cancelShadowing?.("srs-ewa");app.audio.pause();
+    openDialog(ewaDialog);
+    if(kind==="quiz")runQuiz();else if(kind==="pairs")runPairs();else runWord();
+  }
+  const ewaAlive=gen=>alive&&ewa&&ewa.gen===gen&&ewaDialog.open;
+  function speakWord(card){app.audio.pause();return app.dictionary.speak(card.lemma);}
+  function runQuiz(){
+    const gen=ewa.gen,list=ewaCards(15);if(!list.length)return ewaMessage("🎯 Выбор","В этой колоде пока нет слов");
+    const st={keys:list.map(c=>c.key),i:0,right:0,answered:false};
+    const draw=()=>{
+      if(!ewaAlive(gen))return;st.answered=false;
+      if(st.i>=st.keys.length)return ewaDone("🎯 Выбор",`Верно: ${st.right} из ${st.keys.length}`,"Ещё раунд",()=>startEwa("quiz"));
+      const card=service.cards.find(c=>c.key===st.keys[st.i]);if(!card||card.status==="known"){st.i++;return draw();}
+      const q=buildQuizOptions(card,service.cards,ewa.lang),body=ewaFrame("🎯 Выбор",{lang:true,progress:`${st.i+1}/${st.keys.length}`});
+      const head=node("div",undefined,"srs-quiz-head");head.append(node("h2",card.lemma,"srs-word"),node("p",[card.ipa,card.ipa_us?"US "+card.ipa_us:""].filter(Boolean).join(" · "),"srs-ipa"),button("🔊",()=>speakWord(card),"srs-quiz-sound"));
+      if(card.context)head.append(node("p",card.context,"srs-context"));
+      const opts=node("div",undefined,"srs-options"),next=button("Дальше",()=>{st.i++;draw();},"srs-primary");next.hidden=true;const btns=[];
+      q.options.forEach((text,idx)=>{const b=button(text,()=>choose(idx),"srs-option");btns.push(b);opts.append(b);});
+      body.append(head,opts,next);
+      async function choose(idx){
+        if(st.answered||!ewaAlive(gen))return;st.answered=true;if(ewa.langBtn)ewa.langBtn.disabled=true;const ok=idx===q.correctIndex;
+        btns.forEach((b,i)=>{b.disabled=true;if(i===q.correctIndex)b.classList.add("srs-opt-ok");else if(i===idx)b.classList.add("srs-opt-bad");});
+        fxSound(ok?"good":"again");if(ok){fxVibe("pocket");st.right++;}
+        await ewaRate(card.key,ok?"good":"again");if(!ewaAlive(gen))return;
+        if(ok)ewaLater(()=>{st.i++;draw();},650);else next.hidden=false;
+      }
+    };
+    ewa.onLang=()=>{if(!st.answered)draw();};draw();
+  }
+  function runPairs(){
+    const gen=ewa.gen,{all}=ewaOrdered();
+    if(all.length<3)return ewaMessage("🧩 Пары","Добавьте хотя бы 3 слова для игры в пары");
+    const round=buildPairsRound(rotateTo(all,ewa.round*5),ewa.lang);
+    if(round.pairs.length<3)return ewaMessage("🧩 Пары","Для пар нужны хотя бы 3 слова с разными значениями");
+    const body=ewaFrame("🧩 Пары",{lang:true,progress:`раунд ${ewa.round+1}`}),grid=node("div",undefined,"srs-pairs"),colL=node("div",undefined,"srs-pairs-col"),colR=node("div",undefined,"srs-pairs-col");
+    const matched=new Set(),errors=new Set();let sel=null,finishing=false;const L=[],R=[];
+    const meaning=i=>round.pairs[i][ewa.lang];
+    round.pairs.forEach((p,i)=>{const b=button(p.word,()=>tap("L",i),"srs-pair");L[i]=b;colL.append(b);});
+    round.right.forEach(i=>{const b=button(meaning(i),()=>tap("R",i),"srs-pair srs-pair-right");R[i]=b;colR.append(b);});
+    grid.append(colL,colR);body.append(grid);
+    ewa.onLang=()=>round.pairs.forEach((_,i)=>{R[i].textContent=meaning(i);});
+    const mark=()=>{L.forEach((b,i)=>b.setAttribute("aria-pressed",String(sel?.side==="L"&&sel.i===i)));R.forEach((b,i)=>b.setAttribute("aria-pressed",String(sel?.side==="R"&&sel.i===i)));};
+    function tap(side,i){
+      if(!ewaAlive(gen)||finishing||matched.has(i))return;
+      if(!sel||sel.side===side){sel={side,i};mark();return;}
+      const li=side==="L"?i:sel.i,ri=side==="R"?i:sel.i;sel=null;mark();
+      if(li===ri){matched.add(li);for(const b of [L[li],R[ri]]){b.classList.add("srs-matched");b.disabled=true;}fxSound("good");fxVibe("pocket");if(matched.size===round.pairs.length)finish();}
+      else{errors.add(round.pairs[li].key);fxSound("again");for(const b of [L[li],R[ri]]){b.classList.add("srs-shake");ewaLater(()=>b.classList.remove("srs-shake"),420);}}
+    }
+    async function finish(){
+      finishing=true;for(const p of round.pairs){await ewaRate(p.key,errors.has(p.key)?"again":"good");if(!ewaAlive(gen))return;}
+      const clean=round.pairs.filter(p=>!errors.has(p.key)).length;
+      ewaDone("🧩 Пары",`Без ошибок: ${clean} из ${round.pairs.length}`,"Ещё 5 пар",()=>{ewa.round++;ewa.gen=++ewaGen;runPairs();});
+    }
+  }
+  function runWord(){
+    const gen=ewa.gen,list=ewaCards(40).filter(c=>{const n=wordcraftLetters(c.lemma);return n>=1&&n<=20;}).slice(0,15);
+    if(!list.length)return ewaMessage("🔤 Собери слово","Нет слов до 20 букв для этой игры");
+    const st={i:0,solved:0};
+    const draw=()=>{
+      if(!ewaAlive(gen))return;
+      if(st.i>=list.length)return ewaDone("🔤 Собери слово",`Собрано без пропуска: ${st.solved} из ${list.length}`,"Ещё раунд",()=>startEwa("word"));
+      const card=service.cards.find(c=>c.key===list[st.i].key);if(!card||card.status==="known"){st.i++;return draw();}
+      const wc=createWordcraft(card.lemma),body=ewaFrame("🔤 Собери слово",{progress:`${st.i+1}/${list.length}`});let locked=false;
+      const cl=makeCloze(card);let text,label,isTranslation=false;
+      if(cl.matched){text=cl.text;label="Вставьте пропущенное слово";}
+      else if(card.en_def){text=makeCloze({...card,context:card.en_def}).text;label="Какое слово подходит к определению?";}
+      else{text=card.translation||"Соберите слово, которое услышите";label="Соберите слово";isTranslation=!!card.translation;}
+      const task=node("div",undefined,"srs-wc-task");task.append(node("p",label,"srs-muted"),node("p",text,"srs-cloze"));
+      const tools=node("div",undefined,"srs-actions");tools.append(button("🔊 Послушать",()=>speakWord(card)));
+      if(!isTranslation&&card.translation){const ruBox=node("p",card.translation,"srs-translation");ruBox.hidden=true;const t=button("Показать перевод RU",()=>{ruBox.hidden=!ruBox.hidden;});tools.append(t);task.append(tools,ruBox);}else task.append(tools);
+      const slotsBox=node("div",undefined,"srs-slots"),tilesBox=node("div",undefined,"srs-tiles"),controls=node("div",undefined,"srs-actions"),next=button("Дальше",()=>{st.i++;draw();},"srs-primary");next.hidden=true;
+      const hintBtn=button("💡 Подсказка",()=>{if(locked)return;if(wc.hint())paint();checkDone();}),skipBtn=button("Показать слово",()=>skip());controls.append(hintBtn,skipBtn);
+      body.append(task,slotsBox,tilesBox,controls,next);
+      function paint(){
+        const groups=[];let g=node("div",undefined,"srs-slot-word");groups.push(g);
+        wc.slots.forEach((s,i)=>{
+          if(s.ch===" "){g=node("div",undefined,"srs-slot-word");groups.push(g);return;}
+          if(s.auto){g.append(node("span",s.ch,"srs-slot srs-slot-auto"));return;}
+          const b=button(s.tile>=0?wc.tiles[s.tile].ch:"",()=>{if(locked)return;if(wc.remove(i))paint();},"srs-slot");b.setAttribute("aria-label","Буква "+(i+1));if(s.tile>=0)b.classList.add("srs-slot-filled");slotsBox.dataset.n=String(wc.slots.length);g.append(b);
+        });
+        slotsBox.replaceChildren(...groups.filter(x=>x.childNodes.length));
+        tilesBox.replaceChildren(...wc.order.map(id=>{const t=wc.tiles[id],b=button(t.ch,()=>{if(locked)return;if(wc.place(id)){paint();checkDone();}},"srs-tile");b.disabled=t.slot>=0||locked;return b;}));
+      }
+      function checkDone(){
+        if(locked||!wc.filled)return;
+        if(wc.solved)return win();
+        slotsBox.classList.add("srs-shake");ewaLater(()=>slotsBox.classList.remove("srs-shake"),420);
+      }
+      async function win(){
+        locked=true;slotsBox.classList.add("srs-slots-ok");fxSound("good");fxVibe("pocket");void speakWord(card);hintBtn.disabled=true;skipBtn.disabled=true;paint();
+        if(!wc.hintsUsed)st.solved++;await ewaRate(card.key,wc.hintsUsed?"hard":"good");if(!ewaAlive(gen))return;ewaLater(()=>{st.i++;draw();},1100);
+      }
+      async function skip(){
+        if(locked)return;locked=true;wc.reveal();slotsBox.classList.add("srs-slots-bad");fxSound("again");hintBtn.disabled=true;skipBtn.disabled=true;paint();
+        await ewaRate(card.key,"again");if(!ewaAlive(gen))return;next.hidden=false;
+      }
+      paint();
+    };
+    ewa.onLang=null;draw();
   }
 
   function showForm(payload=null,editing=null){
@@ -597,22 +973,23 @@ export function mountSRS(container,app,service){
     for(const [key,label,min,max,step]of [["newCardsPerDay","Новых в день",5,30,1],["desiredRetention","Целевая запоминаемость",.8,.95,.01],["leechThreshold","Пиявка после ошибок",2,20,1]]){const x=input(o[key]);x.type="number";x.min=min;x.max=max;x.step=step;values[key]=x;form.append(field(label,x));}
     const steps=input(o.learningStepsMinutes.join(", "));form.append(field("Шаги заучивания, минуты через запятую",steps));
     const pause=node("select");for(const n of [2,3,4,5]){const x=node("option",n+" сек");x.value=String(n);pause.append(x);}pause.value=String(o.handsFreePauseSeconds);form.append(field("Пауза аудиоповтора",pause));
+    const gm=node("select");for(const [v,t]of [["swipe","Свайпы (Тиндер)"],["classic","4 кнопки (Anki)"]]){const x=node("option",t);x.value=v;gm.append(x);}gm.value=o.gradeMode;form.append(field("Режим оценки",gm));
     const checks={};for(const [key,label]of [["autoDifficulty","Авто-усложнение"],["showTabBadge","Показывать число повторов на вкладке «Слова»"],["handsFreeExample","Озвучивать пример после EN-определения"]]){const x=input();x.type="checkbox";x.checked=o[key];checks[key]=x;form.append(field(label,x));}
     form.append(node("p","Модель DSR облегчённая: интервалы — ориентир, не гарантия запоминания. Изменения настроек не переносят назначенные due_at.","srs-muted"));
-    const save=async()=>{const patch={learningStepsMinutes:steps.value.split(",").map(x=>Number(x.trim())),handsFreePauseSeconds:Number(pause.value)};for(const [k,e]of Object.entries(values))patch[k]=Number(e.value);for(const [k,e]of Object.entries(checks))patch[k]=e.checked;await service.setOptions(patch);goHome();};form.append(button("Сохранить",save,"srs-primary"));form.addEventListener("submit",e=>{e.preventDefault();void save().catch(report);});page.append(form);
+    const save=async()=>{const patch={learningStepsMinutes:steps.value.split(",").map(x=>Number(x.trim())),handsFreePauseSeconds:Number(pause.value),gradeMode:gm.value};for(const [k,e]of Object.entries(values))patch[k]=Number(e.value);for(const [k,e]of Object.entries(checks))patch[k]=e.checked;await service.setOptions(patch);goHome();};form.append(button("Сохранить",save,"srs-primary"));form.addEventListener("submit",e=>{e.preventDefault();void save().catch(report);});page.append(form);
   }
-  const openAdd=async payload=>{stopAll();app.audio.cancelShadowing?.("srs-add");app.audio.pause();if(study.open)study.close();if(hfDialog.open)hfDialog.close();app.navigate("srs");showForm(payload);};service.openAddWithContext=openAdd;
+  const openAdd=async payload=>{stopAll();app.audio.cancelShadowing?.("srs-add");app.audio.pause();if(study.open)study.close();if(hfDialog.open)hfDialog.close();if(ewaDialog.open)ewaDialog.close();app.navigate("srs");showForm(payload);};service.openAddWithContext=openAdd;
   // Public API starts audio independently; UI button supplies its own dialog.
   const unsubscribe=service.subscribe(()=>{if(alive)renderHome();});
-  const onNavigate=e=>{if(e.detail?.view!=="srs"){viewRequest++;stopAll();if(study.open)study.close();if(hfDialog.open)hfDialog.close();formToken++;clearTimeout(formTimer);activeView="home";page.hidden=true;home.hidden=false;}else if(alive)renderHome();};
-  const onPagehide=()=>{viewRequest++;void flushNotes().catch(report);stopAll();if(study.open)study.close();if(hfDialog.open)hfDialog.close();};
+  const onNavigate=e=>{if(e.detail?.view!=="srs"){viewRequest++;stopAll();if(study.open)study.close();if(hfDialog.open)hfDialog.close();if(ewaDialog.open)ewaDialog.close();formToken++;clearTimeout(formTimer);activeView="home";page.hidden=true;home.hidden=false;}else if(alive)renderHome();};
+  const onPagehide=()=>{viewRequest++;void flushNotes().catch(report);stopAll();if(study.open)study.close();if(hfDialog.open)hfDialog.close();if(ewaDialog.open)ewaDialog.close();};
   const onVisibility=()=>{if(document.hidden&&!service.handsFree?.running)stopStudyAudio();void service.handsFree?.wake();};
   const onChange=()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(alive)service.refresh().catch(report);},50);};
   document.addEventListener("ear:navigate",onNavigate);document.addEventListener("ear:srschange",onChange);document.addEventListener("visibilitychange",onVisibility);window.addEventListener("pagehide",onPagehide);
   tickTimer=setInterval(()=>{if(alive&&!document.hidden)renderHome();},30000);renderHome();
   return ()=>{
     alive=false;viewRequest++;formToken++;void flushNotes().catch(report);clearTimeout(formTimer);clearTimeout(refreshTimer);clearInterval(tickTimer);for(const t of noteTimers)clearTimeout(t);noteTimers.clear();
-    stopAll();hfUnsubscribe?.();excerpt.destroy();unsubscribe();if(study.open)study.close();if(hfDialog.open)hfDialog.close();
+    stopAll();hfUnsubscribe?.();excerpt.destroy();unsubscribe();if(study.open)study.close();if(hfDialog.open)hfDialog.close();if(ewaDialog.open)ewaDialog.close();clearEwa();
     app.audio.el.removeEventListener("play",onMainPlay);document.removeEventListener("ear:navigate",onNavigate);document.removeEventListener("ear:srschange",onChange);document.removeEventListener("visibilitychange",onVisibility);window.removeEventListener("pagehide",onPagehide);
     if(service.openAddWithContext===openAdd)delete service.openAddWithContext;if(service.stopStudyAudio===stopStudyAudio)delete service.stopStudyAudio;
     document.querySelector('[data-view="srs"]')?.removeAttribute("data-srs-count");root.remove();

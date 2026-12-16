@@ -3,10 +3,31 @@ import { ZipArchive, safeZipPath } from "./zip.js";
 const STORES = ["settings", "progress", "bookmarks", "srs_cards"];
 export const THEME_IDS = Object.freeze(["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light"]);
 export const FONT_STYLE_IDS = Object.freeze(["serif", "sans"]);
+export const FONT_FAMILY_IDS = Object.freeze(["literata", "lora", "merriweather", "inter", "jetbrains"]);
+export const TEXT_ALIGN_IDS = Object.freeze(["justify", "left", "center", "right"]);
+export const TEXT_MARGIN_IDS = Object.freeze(["narrow", "medium", "wide"]);
+export const PARAGRAPH_STYLE_IDS = Object.freeze(["spacing", "indent"]);
+export const FONT_WEIGHTS = Object.freeze([400, 500, 600]);
+export const READING_MODE_IDS = Object.freeze(["sync", "listen", "read"]);
+export const PROGRESS_SCOPE_IDS = Object.freeze(["chapter", "book"]);
+export const PROGRESS_UNIT_IDS = Object.freeze(["percent", "pages"]);
+export const APP_ICON_IDS = Object.freeze(["default", "raven", "cube", "monolith", "wave", "editorial"]);
+const SANS_FAMILIES = Object.freeze(["inter", "jetbrains"]);
 const LEGACY_THEMES = Object.freeze({ oled: "rammstein", sepia: "rusty-parchment", light: "editorial-light" });
 const DEFAULTS = Object.freeze({
   theme: "rammstein",
   fontStyle: "serif",
+  fontFamily: "literata",
+  textAlign: "justify",
+  textMargins: "medium",
+  paragraphStyle: "spacing",
+  fontWeight: 400,
+  hyphenation: true,
+  readingMode: "sync",
+  progressScope: "chapter",
+  progressUnit: "percent",
+  appBadgeEnabled: true,
+  appIcon: "default",
   fontSize: 20,
   lineHeight: 1.8,
   karaoke: false,
@@ -26,15 +47,33 @@ export function migrateTheme(value) {
   return LEGACY_THEMES[value] || DEFAULTS.theme;
 }
 
+export function migrateFontFamily(value) {
+  if (FONT_FAMILY_IDS.includes(value?.fontFamily)) return value.fontFamily;
+  if (value?.fontStyle === "sans") return "inter";
+  return DEFAULTS.fontFamily;
+}
+
 export function normalizeSettings(value = {}) {
   value = value && typeof value === "object" ? value : {};
+  const fontFamily = migrateFontFamily(value);
   const number = (v, fallback, min, max) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
   };
   return {
     theme: migrateTheme(value.theme),
-    fontStyle: FONT_STYLE_IDS.includes(value.fontStyle) ? value.fontStyle : DEFAULTS.fontStyle,
+    fontFamily,
+    fontStyle: SANS_FAMILIES.includes(fontFamily) ? "sans" : "serif",
+    textAlign: TEXT_ALIGN_IDS.includes(value.textAlign) ? value.textAlign : DEFAULTS.textAlign,
+    textMargins: TEXT_MARGIN_IDS.includes(value.textMargins) ? value.textMargins : DEFAULTS.textMargins,
+    paragraphStyle: PARAGRAPH_STYLE_IDS.includes(value.paragraphStyle) ? value.paragraphStyle : DEFAULTS.paragraphStyle,
+    fontWeight: FONT_WEIGHTS.includes(Number(value.fontWeight)) ? Number(value.fontWeight) : DEFAULTS.fontWeight,
+    hyphenation: typeof value.hyphenation === "boolean" ? value.hyphenation : DEFAULTS.hyphenation,
+    readingMode: READING_MODE_IDS.includes(value.readingMode) ? value.readingMode : DEFAULTS.readingMode,
+    progressScope: PROGRESS_SCOPE_IDS.includes(value.progressScope) ? value.progressScope : DEFAULTS.progressScope,
+    progressUnit: PROGRESS_UNIT_IDS.includes(value.progressUnit) ? value.progressUnit : DEFAULTS.progressUnit,
+    appBadgeEnabled: typeof value.appBadgeEnabled === "boolean" ? value.appBadgeEnabled : DEFAULTS.appBadgeEnabled,
+    appIcon: APP_ICON_IDS.includes(value.appIcon) ? value.appIcon : DEFAULTS.appIcon,
     fontSize: number(value.fontSize, 20, 16, 26),
     lineHeight: number(value.lineHeight, 1.8, 1.4, 2.2),
     karaoke: typeof value.karaoke === "boolean" ? value.karaoke : false,

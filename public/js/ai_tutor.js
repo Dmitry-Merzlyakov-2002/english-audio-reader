@@ -1,0 +1,1592 @@
+/* Release v1.3 (расширение v1.2) — выход в актив, Connected Speech 0.80×, культурные сноски, Colab-импорт.
+   Release v1.2 — «ИИ-репетитор на полях». Изолированный ES-модуль: BYOK, фиксированные блоки, кэш ear_ai_cache_db.
+   Работает только через публичный window.earApp. Весь текст ИИ вставляется через createElement/textContent. */
+
+export const AI_KEYS_LS = "ear_ai_keys_v1";
+export const AI_DB_NAME = "ear_ai_cache_db";
+export const AI_DB_VERSION = 2;
+export const AI_STORES = Object.freeze(["blocks", "phrases", "recaps"]);
+export const CS_TYPES = Object.freeze(["linking", "elision", "assimilation", "weak_form"]);
+export const SLOW_RATE = 0.8;
+export const SLOW_TAIL_MS = 80;
+export const LEVELS = Object.freeze(["B1", "B2", "C1", "C2"]);
+export const NOTE_TYPES = Object.freeze(["grammar", "idiom", "tone", "culture", "false_friend"]);
+export const DEFAULT_MODELS = Object.freeze({
+  geminiMain: "gemini-2.5-flash", groqMain: "llama-3.3-70b-versatile",
+  openrouterMain: "openrouter/free", geminiLite: "gemini-2.5-flash-lite"
+});
+export const DEFAULT_AI = Object.freeze({
+  enabled: true, level: "B2", minPriority: 7, nightHide: false, explainLang: "ru",
+  models: DEFAULT_MODELS, ignoredPatterns: []
+});
+export const BLOCK_MAX_CHUNKS = 12;
+export const BLOCK_MAX_WORDS = 420;
+export const CONTEXT_CHUNKS = 3;
+export const REQUEST_TIMEOUT_MS = 18000;
+export const COOLDOWN_MS = 60000;
+export const COOLDOWN_AUTH_MS = 300000;
+export const MAX_KEYS_PER_PROVIDER = 20;
+export const QUEUE_GAP_MS = 3500;
+export const SCROLL_DEBOUNCE_MS = 2000;
+export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
+export const MAX_IGNORED = 300;
+export const PROMPT_IGNORED = 45;
+export const MAX_NOTES_PER_BLOCK = 4;
+export const GEMINI_SAFETY = Object.freeze([
+  "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
+  "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"
+].map(category => Object.freeze({ category, threshold: "BLOCK_NONE" })));
+
+const str = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+const isObj = v => v && typeof v === "object" && !Array.isArray(v);
+
+/* ---------------- нормализация ---------------- */
+export function normalizeTag(tag) {
+  return String(tag ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+}
+
+export function normalizeAiSettings(value = {}) {
+  const v = isObj(value) ? value : {};
+  const models = {};
+  for (const k of Object.keys(DEFAULT_MODELS)) models[k] = str(v.models?.[k], 120) || DEFAULT_MODELS[k];
+  const seen = new Set(), ignored = [];
+  for (const raw of Array.isArray(v.ignoredPatterns) ? v.ignoredPatterns : []) {
+    const tag = normalizeTag(raw);
+    if (tag && !seen.has(tag)) { seen.add(tag); ignored.push(tag); }
+  }
+  const mp = Math.round(Number(v.minPriority));
+  return {
+    enabled: typeof v.enabled === "boolean" ? v.enabled : DEFAULT_AI.enabled,
+    level: LEVELS.includes(v.level) ? v.level : DEFAULT_AI.level,
+    minPriority: Number.isFinite(mp) ? Math.min(10, Math.max(1, mp)) : DEFAULT_AI.minPriority,
+    nightHide: v.nightHide === true,
+    explainLang: v.explainLang === "en" ? "en" : "ru",
+    models,
+    ignoredPatterns: ignored.slice(-MAX_IGNORED)
+  };
+}
+
+/* v1.5: пул ключей. Строка поля может содержать несколько ключей через \n , ; (хранится как есть, по одному на строку). */
+export function parseKeyList(raw, limit = MAX_KEYS_PER_PROVIDER) {
+  const parts = Array.isArray(raw) ? raw : String(raw ?? "").split(/[\n\r,;]+/);
+  const out = [], seen = new Set();
+  for (const part of parts) {
+    const key = String(part ?? "").trim().slice(0, 300);
+    if (!key || seen.has(key)) continue;
+    seen.add(key); out.push(key);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+export function keyHash(key) {
+  let h = 2166136261;
+  for (const ch of String(key)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  return h.toString(36);
+}
+export function normalizeKeys(value = {}) {
+  const v = isObj(value) ? value : {};
+  return { geminiKey: parseKeyList(v.geminiKey).join("\n"), groqKey: parseKeyList(v.groqKey).join("\n"), openrouterKey: parseKeyList(v.openrouterKey).join("\n") };
+}
+export function expandKeys(keys) {
+  const k = normalizeKeys(keys);
+  return { gemini: parseKeyList(k.geminiKey), groq: parseKeyList(k.groqKey), openrouter: parseKeyList(k.openrouterKey) };
+}
+export function keysView(keys) {
+  const k = normalizeKeys(keys), e = expandKeys(k);
+  return { ...k, geminiKeys: e.gemini, groqKeys: e.groq, openrouterKeys: e.openrouter, totalCount: e.gemini.length + e.groq.length + e.openrouter.length };
+}
+export function loadKeys(ls = globalThis.localStorage) {
+  try { return normalizeKeys(JSON.parse(ls?.getItem(AI_KEYS_LS) || "{}")); } catch { return normalizeKeys(); }
+}
+export function saveKeys(keys, ls = globalThis.localStorage) {
+  const clean = normalizeKeys(keys);
+  ls.setItem(AI_KEYS_LS, JSON.stringify(clean));
+  return clean;
+}
+export const hasAnyKey = keys => keysView(keys).totalCount > 0;
+
+/* ---------------- блоки главы ---------------- */
+const wordCount = text => (String(text || "").match(/\S+/g) || []).length;
+
+/* Детерминированные блоки: зависят только от структуры главы (chapter_header пропускается). */
+export function buildChapterBlocks(chunks, { maxChunks = BLOCK_MAX_CHUNKS, maxWords = BLOCK_MAX_WORDS } = {}) {
+  const blocks = [];
+  let current = null;
+  (Array.isArray(chunks) ? chunks : []).forEach((chunk, ci) => {
+    if (!chunk || chunk.type === "chapter_header") return;
+    const w = wordCount(chunk.text);
+    if (current && (current.items.length >= maxChunks || (current.words + w > maxWords && current.items.length))) {
+      blocks.push(current); current = null;
+    }
+    if (!current) current = { index: blocks.length, items: [], words: 0 };
+    current.items.push({ ci, id: chunk.id, chunk });
+    current.words += w;
+  });
+  if (current) blocks.push(current);
+  return blocks.map((b, i) => ({ ...b, index: i }));
+}
+
+export function blockContext(chunks, block, n = CONTEXT_CHUNKS) {
+  if (!block?.items?.length) return [];
+  const first = block.items[0].ci, out = [];
+  for (let i = first - 1; i >= 0 && out.length < n; i--) {
+    if (chunks[i] && chunks[i].type !== "chapter_header") out.unshift({ ci: i, id: chunks[i].id, chunk: chunks[i] });
+  }
+  return out;
+}
+export const blockKey = (bookId, chapterId, blockIndex, level) => `${bookId}:${chapterId}:b${blockIndex}:${level}`;
+export const phraseKey = (bookId, chapterId, chunkId, level, lang) => `${bookId}:${chapterId}:${chunkId}:${level}:${lang}`;
+
+export function blockIndexForChunk(blocks, ci) {
+  for (const b of blocks) if (b.items.some(it => it.ci === ci)) return b.index;
+  let best = -1;
+  for (const b of blocks) if (b.items[0].ci <= ci) best = b.index;
+  return Math.max(0, best);
+}
+
+/* ---------------- промпт ---------------- */
+export const LEVEL_PROFILES = Object.freeze({
+  B1: "CATCH: tense choice (Present Perfect vs Past Simple, past continuous vs simple), modal verbs in the past (should have, must have, could have), frequent phrasal verbs, ellipsis. IGNORE: basic vocabulary, simple tenses, obvious word order.",
+  B2: "CATCH: shades of modality and politeness, stable collocations and sentence frames, figurative meanings, inversion, complex participle clauses. IGNORE: everything a B1 learner already knows, literal vocabulary, plain phrasal verbs.",
+  C1: "CATCH: pragmatics and implicature, British sarcasm and understatement, register shifts, rare idioms, cultural references and realia. IGNORE: standard B2 grammar, common idioms and collocations.",
+  C2: "CATCH: wordplay and puns, archaisms, authorial syntax, the finest synonym distinctions and connotations. IGNORE: anything a fluent C1 reader would understand without effort."
+});
+
+export const CATEGORY_RULES = [
+  "TWO SPECIAL CATEGORIES — hunt for them actively at every level:",
+  "type=\"culture\" (editor's cultural footnote): British everyday, education, legal and cultural realia, puns and hidden references (A-levels, car-boot sale, pub quiz, Guy Fawkes, parish council…) when the context does not explain them. Explain in 2–3 lively sentences, no encyclopedic filler.",
+  "type=\"false_friend\" (figurative meaning / false friends): familiar-looking words used in a rare, idiomatic or deceptive sense (settle, charge, eventually, sympathetic, accurate, fabric, trivial…) where a literal translation would distort the scene. Say what the word means HERE and what it does NOT mean."
+].join("\n");
+
+export function buildSystemPrompt({ level = "B2", explainLang = "ru", ignored = [], mode = "block" } = {}) {
+  const ru = explainLang !== "en";
+  const tags = ignored.slice(-PROMPT_IGNORED);
+  return [
+    "You are an English tutor annotating an audiobook for a learner. Return ONLY one JSON object, no prose, no markdown.",
+    `Learner level: ${level}. ${LEVEL_PROFILES[level] || LEVEL_PROFILES.B2}`,
+    mode === "block"
+      ? `Find at most ${MAX_NOTES_PER_BLOCK} genuinely non-obvious items for this level in the TARGET chunks. If there is nothing non-obvious, return {"notes": []}. Never invent items to fill space. Chunks marked CONTEXT ONLY — DO NOT ANNOTATE are only context; every chunk_id in the output MUST be a TARGET chunk id.`
+      : "Analyse the single TARGET chunk in depth and return exactly one note in {\"notes\":[...]}. Always include contrast, xray when the sentence is longer than 18 words, simplify_en and pattern when a reusable frame exists.",
+    "Note schema: {chunk_id, quote (exact words from the chunk), type (grammar|idiom|tone|culture|false_friend), pattern_tag (snake_case id of the construction), priority (1..10, 10 = most valuable), tone_tag? (one or two words), hook (short catchy title), explanation, contrast? (how a different wording would change meaning/tone), simplify_en? (A2/B1 paraphrase), xray?: {core, modifiers: []} (only for sentences longer than 18 words), pattern?: {template, examples_en: [2 everyday examples]}}.",
+    ru
+      ? "LANGUAGE: simplify_en, pattern.template and pattern.examples_en MUST be in English. hook, explanation, contrast and tone_tag MUST be in Russian."
+      : "LANGUAGE: write every field in English (learner is C1–C2).",
+    CATEGORY_RULES,
+    tags.length ? `DO NOT explain these already mastered constructions (pattern_tag): ${tags.join(", ")}.` : ""
+  ].filter(Boolean).join("\n");
+}
+
+const fmtChunk = it => `[${it.id}] (${it.chunk.speaker || "NARRATOR"}): ${it.chunk.text}`;
+
+export function buildBlockUserPrompt(chunks, block) {
+  const ctx = blockContext(chunks, block);
+  const parts = [];
+  if (ctx.length) parts.push("CONTEXT ONLY — DO NOT ANNOTATE:", ...ctx.map(fmtChunk), "");
+  parts.push("TARGET CHUNKS (annotate only these):", ...block.items.map(fmtChunk), "", "Return JSON: {\"notes\": [...]}");
+  return parts.join("\n");
+}
+
+export function buildPhraseUserPrompt(chunks, ci, tappedWord = "") {
+  const lo = Math.max(0, ci - 2), hi = Math.min(chunks.length - 1, ci + 2);
+  const mk = i => ({ id: chunks[i].id, chunk: chunks[i] });
+  const parts = ["CONTEXT ONLY — DO NOT ANNOTATE:"];
+  for (let i = lo; i <= hi; i++) if (i !== ci && chunks[i].type !== "chapter_header") parts.push(fmtChunk(mk(i)));
+  parts.push("", "TARGET CHUNK:", fmtChunk(mk(ci)));
+  if (tappedWord) parts.push("", `The reader tapped the word: ${tappedWord}`);
+  parts.push("", "Return JSON: {\"notes\": [one note]}");
+  return parts.join("\n");
+}
+
+/* ---------------- парсер ---------------- */
+export class AiParseError extends Error {}
+
+function extractJsonText(text) {
+  const src = String(text ?? "").replace(/^\uFEFF/, "").trim();
+  try { JSON.parse(src); return src; } catch { /* дальше */ }
+  const fence = src.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence) { try { JSON.parse(fence[1].trim()); return fence[1].trim(); } catch { /* дальше */ } }
+  for (let start = src.search(/[\[{]/); start >= 0 && start < src.length;) {
+    const open = src[start], close = open === "{" ? "}" : "]";
+    let depth = 0, inStr = false, esc = false;
+    for (let i = start; i < src.length; i++) {
+      const c = src[i];
+      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === "\"") inStr = false; continue; }
+      if (c === "\"") inStr = true;
+      else if (c === open) depth++;
+      else if (c === close && --depth === 0) {
+        const cand = src.slice(start, i + 1);
+        try { JSON.parse(cand); return cand; } catch { break; }
+      }
+    }
+    const next = src.slice(start + 1).search(/[\[{]/);
+    if (next < 0) break;
+    start += 1 + next;
+  }
+  throw new AiParseError("В ответе нет валидного JSON.");
+}
+
+export function sanitizeNote(raw, allowedIds = null) {
+  if (!isObj(raw)) return null;
+  const chunk_id = str(raw.chunk_id, 80);
+  if (!chunk_id || (allowedIds && !allowedIds.has(chunk_id))) return null;
+  const type = str(raw.type, 20).toLowerCase();
+  const hook = str(raw.hook, 140), explanation = str(raw.explanation, 900);
+  const pattern_tag = normalizeTag(raw.pattern_tag);
+  const prio = Math.round(Number(raw.priority));
+  if (!NOTE_TYPES.includes(type) || !hook || !explanation || !pattern_tag || !Number.isFinite(prio)) return null;
+  const note = { chunk_id, quote: str(raw.quote, 240), type, pattern_tag, priority: Math.min(10, Math.max(1, prio)), hook, explanation };
+  const tone = str(raw.tone_tag, 60), contrast = str(raw.contrast, 500), simplify = str(raw.simplify_en, 300);
+  if (tone) note.tone_tag = tone;
+  if (contrast) note.contrast = contrast;
+  if (simplify) note.simplify_en = simplify;
+  if (isObj(raw.xray) && str(raw.xray.core, 240)) {
+    note.xray = { core: str(raw.xray.core, 240),
+      modifiers: (Array.isArray(raw.xray.modifiers) ? raw.xray.modifiers : []).map(m => str(m, 160)).filter(Boolean).slice(0, 6) };
+  }
+  if (isObj(raw.pattern) && str(raw.pattern.template, 140)) {
+    const examples = (Array.isArray(raw.pattern.examples_en) ? raw.pattern.examples_en : []).map(e => str(e, 200)).filter(Boolean).slice(0, 3);
+    note.pattern = { template: str(raw.pattern.template, 140), examples_en: examples };
+  }
+  return note;
+}
+
+export function parseAiJson(text, { allowedIds = null, max = MAX_NOTES_PER_BLOCK } = {}) {
+  const data = JSON.parse(extractJsonText(text));
+  let list;
+  if (Array.isArray(data)) list = data;
+  else if (isObj(data) && Array.isArray(data.notes)) list = data.notes;
+  else if (isObj(data) && isObj(data.note)) list = [data.note];
+  else throw new AiParseError("В JSON нет поля notes.");
+  const out = [];
+  for (const raw of list) { const n = sanitizeNote(raw, allowedIds); if (n) out.push(n); }
+  return out.sort((a, b) => b.priority - a.priority).slice(0, max);
+}
+
+/* ---------------- фильтрация (без сети) ---------------- */
+export function filterNotes(notes, minPriority, ignored) {
+  const skip = new Set(ignored || []);
+  return (notes || []).filter(n => n.priority >= minPriority && !skip.has(n.pattern_tag));
+}
+
+export function shouldSleep({ readingMode, enabled, nightHide, view, hasKeys, online, nightPeek = false }) {
+  return readingMode === "listen" || !enabled || nightHide || view !== "reader" || nightPeek || !hasKeys || !online;
+}
+export function markersVisible({ readingMode, enabled, nightHide, nightPeek = false }) {
+  return Boolean(enabled) && !nightHide && readingMode !== "listen" && !nightPeek;
+}
+
+/* ---------------- провайдеры ---------------- */
+export class AiError extends Error {
+  constructor(message, status = 0, link = "") { super(message); this.status = status; this.link = link; }
+}
+
+export const LINK_ORDER = Object.freeze(["gemini", "groq", "openrouter", "geminiLite"]);
+export function buildLinks(keys, models) {
+  const e = expandKeys(keys), links = [];
+  const add = (id, provider, model, list) => list.forEach((key, index) => {
+    const hash = keyHash(key);
+    links.push({ id, provider, model, key, index, keyHash: hash, cooldownKey: `${id === "geminiLite" ? "geminiLite" : provider}:${hash}` });
+  });
+  add("gemini", "gemini", models.geminiMain, e.gemini);
+  add("groq", "groq", models.groqMain, e.groq);
+  add("openrouter", "openrouter", models.openrouterMain, e.openrouter);
+  add("geminiLite", "gemini", models.geminiLite, e.gemini);
+  return links;
+}
+
+export function buildRequest(link, system, user) {
+  if (link.provider === "gemini") {
+    return {
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(link.model)}:generateContent?key=${encodeURIComponent(link.key)}`,
+      init: { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: "user", parts: [{ text: user }] }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0.3 },
+        safetySettings: GEMINI_SAFETY.map(s => ({ ...s }))
+      }) }
+    };
+  }
+  const body = { model: link.model, temperature: 0.3, messages: [{ role: "system", content: system }, { role: "user", content: user }] };
+  if (link.provider === "groq") body.response_format = { type: "json_object" };
+  return {
+    url: link.provider === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions",
+    init: { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${link.key}` }, body: JSON.stringify(body) }
+  };
+}
+
+export function extractText(link, data) {
+  if (link.provider === "gemini") {
+    const parts = data?.candidates?.[0]?.content?.parts;
+    const text = Array.isArray(parts) ? parts.map(p => p?.text || "").join("") : "";
+    if (!text) throw new AiError("Пустой ответ Gemini" + (data?.promptFeedback?.blockReason ? ": " + data.promptFeedback.blockReason : ""), 0, link.id);
+    return text;
+  }
+  const text = data?.choices?.[0]?.message?.content;
+  if (typeof text !== "string" || !text) throw new AiError("Пустой ответ модели", 0, link.id);
+  return text;
+}
+
+export class ProviderChain {
+  constructor({ getKeys, getModels, fetchImpl, now = () => Date.now(), timeoutMs = REQUEST_TIMEOUT_MS, cooldownMs = COOLDOWN_MS, authCooldownMs = COOLDOWN_AUTH_MS }) {
+    this.getKeys = getKeys; this.getModels = getModels; this.fetchImpl = fetchImpl || ((...a) => globalThis.fetch(...a));
+    this.now = now; this.timeoutMs = timeoutMs; this.cooldownMs = cooldownMs; this.authCooldownMs = authCooldownMs;
+    this.cooldown = new Map(); this.rr = new Map();
+  }
+  links() { return buildLinks(this.getKeys(), this.getModels()); }
+  isCoolingKey(cooldownKey) { return (this.cooldown.get(cooldownKey) || 0) > this.now(); }
+  /* Принимает cooldownKey (provider:hash) или id группы (тогда true, если ВСЕ ключи группы на паузе). */
+  isCooling(id) {
+    if (this.cooldown.has(id)) return this.isCoolingKey(id);
+    const group = this.links().filter(l => l.id === id);
+    return group.length > 0 && group.every(l => this.isCoolingKey(l.cooldownKey));
+  }
+
+  async callLink(link, system, user, signal) {
+    const { url, init } = buildRequest(link, system, user);
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, this.timeoutMs);
+    const onAbort = () => controller.abort();
+    if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener("abort", onAbort, { once: true }); }
+    try {
+      const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
+      if (!response.ok) throw new AiError("HTTP " + response.status, response.status, link.id);
+      return extractText(link, await response.json());
+    } catch (error) {
+      if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+      if (timedOut) throw new AiError("Таймаут", 0, link.id);
+      if (error instanceof AiError) throw error;
+      throw new AiError(String(error?.message || error), 0, link.id);
+    } finally { clearTimeout(timer); signal?.removeEventListener?.("abort", onAbort); }
+  }
+
+  /* Каскад: все ключи Gemini Main → Groq → OpenRouter → Gemini Lite. Cooldown привязан к конкретному ключу. */
+  async run({ system, user, validate, signal }) {
+    const links = this.links();
+    if (!links.length) throw new AiError("Нет API-ключей", 0);
+    let last = null;
+    for (const group of LINK_ORDER) {
+      const list = links.filter(l => l.id === group);
+      if (!list.length) continue;
+      const start = (this.rr.get(group) || 0) % list.length;
+      for (let n = 0; n < list.length; n++) {
+        const idx = (start + n) % list.length, link = list[idx];
+        if (this.isCoolingKey(link.cooldownKey)) { last = last || new AiError("429 cooldown", 429, link.id); continue; }
+        try {
+          const text = await this.callLink(link, system, user, signal);
+          const result = validate ? validate(text) : text;
+          this.rr.set(group, (idx + 1) % list.length);
+          return { result, provider: link.provider, model: link.model, link: link.id, keyIndex: link.index };
+        } catch (error) {
+          if (error?.name === "AbortError") throw error;
+          if (error?.status === 429) this.cooldown.set(link.cooldownKey, this.now() + this.cooldownMs);
+          else if (error?.status === 401 || error?.status === 403) this.cooldown.set(link.cooldownKey, this.now() + this.authCooldownMs);
+          last = error;
+        }
+      }
+    }
+    throw last || new AiError("Все провайдеры недоступны", 0);
+  }
+}
+
+export async function checkLink(link, chain, fetchImpl, now = () => Date.now()) {
+  if (!link.key) return { id: link.id, ok: false, label: "Нет ключа" };
+  const t0 = now();
+  try {
+    await chain.callLink(link, "Reply with the JSON object {\"ok\":true}.", "ping JSON", null);
+    return { id: link.id, ok: true, label: `OK · ${((now() - t0) / 1000).toFixed(1)} с` };
+  } catch (error) {
+    const s = error?.status;
+    const out = { id: link.id, ok: false, label: s === 429 ? "429 Лимит" : (s === 401 || s === 403 || (s === 400 && link.provider === "gemini")) ? "401 Неверный ключ" : s === 404 ? "404 Модель не найдена" : (error?.message || "Ошибка") };
+    if (s === 404 && link.provider === "gemini") {
+      try {
+        const r = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(link.key)}`);
+        if (r.ok) {
+          const data = await r.json();
+          out.suggestions = (data.models || []).filter(m => /flash/i.test(m.name) && (m.supportedGenerationMethods || []).includes("generateContent"))
+            .map(m => String(m.name).replace(/^models\//, "")).slice(0, 8);
+        }
+      } catch { /* подсказка необязательна */ }
+    }
+    return out;
+  }
+}
+
+/* ---------------- хранилище кэша ---------------- */
+export class MemoryBackend {
+  constructor() { this.stores = { blocks: new Map(), phrases: new Map(), recaps: new Map() }; }
+  async get(s, k) { return this.stores[s].get(k); }
+  async put(s, rec) { this.stores[s].set(rec.key, structuredClone(rec)); }
+  async range(s, prefix) { return [...this.stores[s].values()].filter(r => r.key.startsWith(prefix)); }
+  async all(s) { return [...this.stores[s].values()]; }
+  async count(s) { return this.stores[s].size; }
+  async clear() { for (const m of Object.values(this.stores)) m.clear(); }
+}
+
+/* v1 -> v2: существующие blocks/phrases НЕ трогаем, только создаём недостающие stores (recaps). */
+export function upgradeAiDb(db, oldVersion = 0) {
+  for (const name of AI_STORES) {
+    if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: "key" });
+  }
+  return { oldVersion, stores: [...AI_STORES] };
+}
+
+export class IdbBackend {
+  constructor(factory = globalThis.indexedDB) {
+    this.db = new Promise((resolve, reject) => {
+      const req = factory.open(AI_DB_NAME, AI_DB_VERSION);
+      req.onupgradeneeded = event => upgradeAiDb(req.result, event?.oldVersion ?? 0);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  async tx(store, mode, fn) {
+    const db = await this.db;
+    return new Promise((resolve, reject) => {
+      const t = db.transaction(store, mode), s = t.objectStore(store);
+      let result;
+      const req = fn(s);
+      if (req) req.onsuccess = () => { result = req.result; };
+      t.oncomplete = () => resolve(result);
+      t.onerror = t.onabort = () => reject(t.error);
+    });
+  }
+  get(s, k) { return this.tx(s, "readonly", st => st.get(k)); }
+  put(s, rec) { return this.tx(s, "readwrite", st => st.put(rec)); }
+  range(s, prefix) { return this.tx(s, "readonly", st => st.getAll(IDBKeyRange.bound(prefix, prefix + "\uffff"))); }
+  all(s) { return this.tx(s, "readonly", st => st.getAll()); }
+  count(s) { return this.tx(s, "readonly", st => st.count()); }
+  async clear() { for (const name of AI_STORES) await this.tx(name, "readwrite", s => s.clear()); }
+}
+
+export function sanitizeBlockRecord(r) {
+  if (!isObj(r) || typeof r.key !== "string" || r.key.length > 300) return null;
+  const m = r.key.match(/^(.+):([^:]+):b(\d+):(B1|B2|C1|C2)$/);
+  if (!m || !Array.isArray(r.notes)) return null;
+  const notes = r.notes.map(n => sanitizeNote(n)).filter(Boolean).slice(0, 12);
+  return { key: r.key, book_id: m[1], chapter_id: m[2], block_index: Number(m[3]), level: m[4], notes,
+    provider: str(r.provider, 40), model: str(r.model, 120), created_at: Number.isFinite(r.created_at) ? r.created_at : Date.now() };
+}
+export function sanitizePhraseRecord(r) {
+  if (!isObj(r) || typeof r.key !== "string" || r.key.length > 300) return null;
+  if (r.key.startsWith("scene:")) {
+    const m = r.key.match(/^scene:(.+):([^:]+):([^:]+):(ru|en)$/), scene = sanitizeScene(r.scene);
+    if (!m || !scene) return null;
+    return { key: r.key, book_id: m[1], chapter_id: m[2], chunk_id: m[3], explain_lang: m[4], scene, created_at: Number.isFinite(r.created_at) ? r.created_at : Date.now() };
+  }
+  if (r.key.startsWith("cs:")) {
+    const m = r.key.match(/^cs:(.+):([^:]+):([^:]+):(ru|en)$/), cs = sanitizeConnected(r.cs);
+    if (!m || !cs) return null;
+    return { key: r.key, book_id: m[1], chapter_id: m[2], chunk_id: m[3], explain_lang: m[4], cs, created_at: Number.isFinite(r.created_at) ? r.created_at : Date.now() };
+  }
+  const m = r.key.match(/^(.+):([^:]+):([^:]+):(B1|B2|C1|C2):(ru|en)$/);
+  const note = sanitizeNote(r.note);
+  if (!m || !note) return null;
+  return { key: r.key, book_id: m[1], chapter_id: m[2], chunk_id: m[3], level: m[4], note, created_at: Number.isFinite(r.created_at) ? r.created_at : Date.now() };
+}
+
+
+/* ---------------- Connected Speech ---------------- */
+export function sanitizeConnected(raw) {
+  if (!isObj(raw)) return null;
+  const connected_text = str(raw.connected_text, 500);
+  const items = [];
+  for (const it of Array.isArray(raw.items) ? raw.items : []) {
+    if (!isObj(it)) continue;
+    const type = str(it.type, 20).toLowerCase(), fragment = str(it.fragment, 120), note = str(it.note, 240);
+    if (!CS_TYPES.includes(type) || !fragment || !note) continue;
+    items.push({ type, fragment, ipa: str(it.ipa, 120), note });
+  }
+  if (!connected_text || !items.length) return null;
+  return { connected_text, items: items.slice(0, 5) };
+}
+export function parseConnectedJson(text) {
+  const data = JSON.parse(extractJsonText(text));
+  const cs = sanitizeConnected(isObj(data?.connected_speech) ? data.connected_speech : data);
+  if (!cs) throw new AiParseError("Нет данных о беглой речи.");
+  return cs;
+}
+export const csKey = (bookId, chapterId, chunkId, lang) => `cs:${bookId}:${chapterId}:${chunkId}:${lang}`;
+export function buildConnectedSystemPrompt({ explainLang = "ru" } = {}) {
+  return [
+    "You are a British English phonetics coach. Return ONLY one JSON object, no prose, no markdown.",
+    "Describe how the TARGET sentence is actually pronounced in natural connected British speech (RP / Modern RP), not citation forms.",
+    "Schema: {\"connected_text\": the sentence with visible markup (pick‿it‿up, nex(t) day, did‿you → /dɪdʒu/), \"items\": [2 to 5 objects {type: linking|elision|assimilation|weak_form, fragment, ipa: /.../, note: one short line}]}.",
+    "type meanings: linking = sounds joined across words; elision = a sound dropped; assimilation = a sound changes under a neighbour; weak_form = function word reduced (schwa etc).",
+    explainLang === "en" ? "Write note in English." : "Write note in Russian; connected_text, fragment and ipa stay in English/IPA."
+  ].join("\n");
+}
+export function buildConnectedUserPrompt(chunk) { return `TARGET sentence:\n${chunk.text}\n\nReturn JSON: {"connected_text": "...", "items": [...]}`; }
+
+/* Проигрывание фразы на 0.80× с гарантированным восстановлением скорости. */
+export function createSlowPlayback({ audio, dictionary, hasAudio, rate = SLOW_RATE, tailMs = SLOW_TAIL_MS, setIntervalFn = setInterval, clearIntervalFn = clearInterval }) {
+  let run = null;
+  const api = {
+    get active() { return Boolean(run); },
+    stop() {
+      const r = run; if (!r) return false;
+      run = null;
+      clearIntervalFn(r.timer);
+      r.el?.removeEventListener?.("timeupdate", r.tick);
+      for (const [ev, fn] of r.guards) r.el?.removeEventListener?.(ev, fn);
+      try { audio.pause(); } catch { /* уже на паузе */ }
+      try { audio.setRate(r.prevRate); } catch { /* ниже — прямой откат */ }
+      if (r.el && r.el.playbackRate !== r.prevRate) r.el.playbackRate = r.prevRate;
+      return true;
+    },
+    async start(chunk) {
+      api.stop(); dictionary?.cancelSpeech?.();
+      const ok = typeof hasAudio === "function" ? await hasAudio() : true;
+      if (!ok || !Number.isFinite(chunk?.start_ms) || !Number.isFinite(chunk?.end_ms)) {
+        await dictionary?.speak?.(chunk.text, { rate }); return "tts";
+      }
+      const el = audio.el, prevRate = el.playbackRate;
+      const r = { el, prevRate, timer: 0, guards: [], tick: null };
+      run = r;
+      const end = chunk.end_ms + tailMs;
+      r.tick = () => { if (run === r && audio.timeMs >= end) api.stop(); };
+      try {
+        audio.setRate(rate);
+        audio.seekMs(chunk.start_ms, { manual: false });
+        r.timer = setIntervalFn(r.tick, 25);
+        el.addEventListener?.("timeupdate", r.tick);
+        await audio.play();
+        /* внешняя пауза/перемотка — только откат скорости */
+        const external = () => { if (run === r) api.stop(); };
+        for (const ev of ["pause", "emptied"]) { el.addEventListener?.(ev, external); r.guards.push([ev, external]); }
+      } catch (error) { api.stop(); throw error; }
+      return "audio";
+    }
+  };
+  return api;
+}
+
+/* ---------------- Микро-пересказ ---------------- */
+export const recapKey = (bookId, chapterId, level) => `${bookId}:${chapterId}:${level}`;
+export function countWords(text) { return (String(text || "").match(/[\p{L}\p{N}'’-]+/gu) || []).length; }
+
+export function buildChapterDigest(chunks, maxWords = 380) {
+  const list = (Array.isArray(chunks) ? chunks : []).filter(c => c && c.type !== "chapter_header" && c.text);
+  const total = list.reduce((n, c) => n + countWords(c.text), 0);
+  let picked = list;
+  if (total > maxWords && list.length > 6) {
+    const step = Math.ceil(total / maxWords), tail = new Set(list.slice(-3));
+    picked = list.filter((c, i) => i % step === 0 || tail.has(c));
+  }
+  const out = []; let used = 0;
+  for (const c of picked) { const w = countWords(c.text); if (used + w > maxWords * 1.3) break; out.push(c.text); used += w; }
+  return out.join(" ");
+}
+
+export function pickRecapTargets({ cards = [], notes = [], bookId, chapterId, max = 3 }) {
+  const out = [], seen = new Set();
+  const add = w => { const v = str(w, 60), k = v.toLowerCase(); if (v && !seen.has(k) && out.length < max) { seen.add(k); out.push(v); } };
+  const mine = cards.filter(c => c && c.book_id === bookId && c.status !== "known" && !(c.tags || []).includes("IELTS-recap-skip"))
+    .sort((a, b) => (Number(b.chapter_id === chapterId) - Number(a.chapter_id === chapterId)) || ((b.updated_at || 0) - (a.updated_at || 0)));
+  for (const c of mine.slice(0, 2)) add(c.lemma || c.surface);
+  for (const n of [...notes].sort((a, b) => b.priority - a.priority)) { add(n.pattern?.template || n.quote); }
+  for (const c of mine.slice(2)) add(c.lemma || c.surface);
+  return out;
+}
+
+export function buildRecapTaskPrompts({ level, digest, targets }) {
+  return {
+    system: ["You are an English speaking coach. Return ONLY one JSON object, no markdown.",
+      `Learner level: ${level}. Ask ONE short, lively question about the plot of the chapter digest that can be answered in 2–3 English sentences. The question must be in English.`,
+      "Schema: {\"question\": string, \"target_words\": [2-3 words or sentence frames the learner should try to use]}.",
+      targets.length ? `Prefer these targets if they fit: ${targets.join(", ")}.` : "Choose 2–3 useful words/frames from the digest."].join("\n"),
+    user: `CHAPTER DIGEST:\n${digest}\n\nReturn JSON.`
+  };
+}
+export function buildRecapReviewPrompts({ level, explainLang, digest, question, targets, answer }) {
+  const ru = explainLang !== "en";
+  return {
+    system: ["You are a kind but precise English coach. Return ONLY one JSON object, no markdown.",
+      `Learner level: ${level}. Judge the answer for meaning against the chapter digest, and for language at that level.`,
+      "Schema: {\"praise\": [1-2 specific things done well], \"native_version\": how a native speaker would say it (natural, not formal), \"fixes\": [0-3 of {original, better, reason}], \"useful_pattern\"?: {template, examples_en: [2 items]}}.",
+      ru ? "LANGUAGE: praise and fixes[].reason in Russian; native_version, fixes[].original/better, useful_pattern in English."
+        : "LANGUAGE: everything in English.",
+      "Never invent errors; if the answer is fine, fixes may be empty."].join("\n"),
+    user: `CHAPTER DIGEST:\n${digest}\n\nQUESTION: ${question}\nTARGETS: ${targets.join(", ")}\nLEARNER ANSWER:\n${answer}\n\nReturn JSON.`
+  };
+}
+
+export function sanitizeRecapTask(raw) {
+  if (!isObj(raw)) return null;
+  const question = str(raw.question, 320);
+  const words = (Array.isArray(raw.target_words) ? raw.target_words : []).map(w => str(w, 60)).filter(Boolean).slice(0, 4);
+  return question && words.length ? { question, target_words: words } : null;
+}
+export function sanitizeRecapReview(raw) {
+  if (!isObj(raw)) return null;
+  const native_version = str(raw.native_version, 800);
+  if (!native_version) return null;
+  const praiseSrc = Array.isArray(raw.praise) ? raw.praise : (raw.praise ? [raw.praise] : []);
+  const fixes = [];
+  for (const f of Array.isArray(raw.fixes) ? raw.fixes : []) {
+    if (!isObj(f)) continue;
+    const original = str(f.original, 300), better = str(f.better, 300);
+    if (original && better) fixes.push({ original, better, reason: str(f.reason, 300) });
+  }
+  const review = { praise: praiseSrc.map(p => str(p, 320)).filter(Boolean).slice(0, 2), native_version, fixes: fixes.slice(0, 3) };
+  if (isObj(raw.useful_pattern) && str(raw.useful_pattern.template, 140)) {
+    review.useful_pattern = { template: str(raw.useful_pattern.template, 140),
+      examples_en: (Array.isArray(raw.useful_pattern.examples_en) ? raw.useful_pattern.examples_en : []).map(e => str(e, 200)).filter(Boolean).slice(0, 3) };
+  }
+  return review;
+}
+export function parseRecapTask(text) {
+  const v = sanitizeRecapTask(JSON.parse(extractJsonText(text)));
+  if (!v) throw new AiParseError("Нет вопроса в ответе."); return v;
+}
+export function parseRecapReview(text) {
+  const v = sanitizeRecapReview(JSON.parse(extractJsonText(text)));
+  if (!v) throw new AiParseError("Нет разбора ответа."); return v;
+}
+export function sanitizeRecapRecord(r) {
+  if (!isObj(r) || typeof r.key !== "string" || r.key.length > 300) return null;
+  const m = r.key.match(/^(.+):([^:]+):(B1|B2|C1|C2)$/);
+  const task = sanitizeRecapTask(r.task);
+  if (!m || !task) return null;
+  const rec = { key: r.key, book_id: m[1], chapter_id: m[2], level: m[3], task, answer: str(r.answer, 1200),
+    created_at: Number.isFinite(r.created_at) ? r.created_at : Date.now(), updated_at: Number.isFinite(r.updated_at) ? r.updated_at : Date.now() };
+  const review = sanitizeRecapReview(r.review); if (review) rec.review = review;
+  if (r.explain_lang === "en" || r.explain_lang === "ru") rec.explain_lang = r.explain_lang;
+  return rec;
+}
+export function buildRecapIeltsCard(pattern, { bookId, chapterId, lastChunk, nativeVersion }) {
+  return {
+    lemma: pattern.template, surface: pattern.template, en_def: nativeVersion || pattern.template,
+    en_example: pattern.examples_en?.[0] || "", context: lastChunk?.text || "", context_ru: lastChunk?.ru || "", translation: "",
+    book_id: bookId, chapter_id: chapterId, chunk_id: lastChunk?.id || "",
+    audio_start_ms: lastChunk?.start_ms || 0, audio_end_ms: lastChunk?.end_ms || 0, tags: ["IELTS"]
+  };
+}
+
+/* ---------------- Импорт: собственный формат + Colab ai_notes/ch_XXX.json ---------------- */
+export function normalizeNotesPackage(obj, defaultLevel = "B2") {
+  if (!isObj(obj)) return [];
+  const lvl = v => (LEVELS.includes(v) ? v : defaultLevel);
+  const out = [];
+  if (isObj(obj.chapters)) {
+    for (const [chapterId, body] of Object.entries(obj.chapters)) {
+      const notes = Array.isArray(body) ? body : body?.notes;
+      if (Array.isArray(notes)) out.push({ bookId: str(obj.book_id, 80), chapterId, level: lvl(body?.level ?? obj.level), notes });
+    }
+  } else if (Array.isArray(obj.notes) && obj.chapter_id) {
+    out.push({ bookId: str(obj.book_id, 80), chapterId: str(obj.chapter_id, 60), level: lvl(obj.level), notes: obj.notes });
+  }
+  return out.filter(p => p.bookId && /^[A-Za-z0-9_-]+$/.test(p.chapterId));
+}
+
+export async function importColabPackage(cache, obj, { resolveChunks, defaultLevel = "B2" } = {}) {
+  const pk = normalizeNotesPackage(obj, defaultLevel);
+  const res = { blocks: 0, phrases: 0, recaps: 0, skipped: 0, chapters: 0, missingChapters: [], touched: [] };
+  if (!pk.length) throw new Error("Файл не похож на пакет ИИ-заметок.");
+  for (const p of pk) {
+    const chunks = await resolveChunks?.(p.bookId, p.chapterId);
+    if (!chunks?.length) { res.missingChapters.push(`${p.bookId}/${p.chapterId}`); continue; }
+    const blocks = buildChapterBlocks(chunks), where = new Map();
+    for (const b of blocks) for (const it of b.items) where.set(it.id, b.index);
+    const per = new Map(blocks.map(b => [b.index, []]));
+    for (const raw of p.notes) {
+      const n = sanitizeNote(raw);
+      if (!n || !where.has(n.chunk_id)) { res.skipped++; continue; }
+      per.get(where.get(n.chunk_id)).push(n);
+    }
+    for (const [idx, list] of per) {
+      const key = blockKey(p.bookId, p.chapterId, idx, p.level), ex = await cache.getBlock(key);
+      const merged = [...(ex?.notes || [])];
+      for (const n of list) if (!merged.some(x => x.chunk_id === n.chunk_id && x.pattern_tag === n.pattern_tag)) merged.push(n);
+      await cache.putBlock({ bookId: p.bookId, chapterId: p.chapterId, blockIndex: idx, level: p.level, notes: merged.sort((a, b) => b.priority - a.priority).slice(0, 12), provider: ex?.provider || "colab", model: ex?.model || "import" });
+      res.blocks++;
+    }
+    res.chapters++; res.touched.push({ bookId: p.bookId, chapterId: p.chapterId, level: p.level });
+  }
+  return res;
+}
+
+
+/* ---------------- v1.4Б: «Напомнить сцену» ---------------- */
+export const SCENE_CONTEXT_CHUNKS = 12;
+export const sceneKey = (bookId, chapterId, chunkId, lang) => `scene:${bookId}:${chapterId}:${chunkId}:${lang}`;
+export function sanitizeScene(raw) {
+  if (!isObj(raw)) return null;
+  const summary = str(raw.summary, 600);
+  return summary ? { summary } : null;
+}
+export function parseSceneJson(text) {
+  const data = JSON.parse(extractJsonText(text));
+  const scene = sanitizeScene(data);
+  if (!scene) throw new AiParseError("Нет поля summary.");
+  return scene;
+}
+export function buildSceneSystemPrompt({ explainLang = "ru" } = {}) {
+  return [
+    "You help a reader who returns to an audiobook after a long break. Return ONLY one JSON object: {\"summary\": string}.",
+    "Using ONLY the preceding chunks, write 1–2 short, clear sentences reminding what is happening in the scene right now: who is present, what they are doing or discussing.",
+    "NO spoilers: never speculate about or reveal anything beyond the given text. No quotes, no lists.",
+    explainLang === "en" ? "Write the summary in simple English." : "Write the summary in Russian."
+  ].join("\n");
+}
+export function sceneContext(chunks, chunkIndex, limit = SCENE_CONTEXT_CHUNKS) {
+  const list = Array.isArray(chunks) ? chunks : [], out = [];
+  for (let i = Math.min(chunkIndex, list.length) - 1; i >= 0 && out.length < limit; i--) {
+    if (list[i] && list[i].type !== "chapter_header" && list[i].text) out.unshift(list[i]);
+  }
+  if (!out.length && list[chunkIndex]?.text) out.push(list[chunkIndex]);
+  return out;
+}
+export function buildSceneUserPrompt(chunks, chunkIndex) {
+  const ctx = sceneContext(chunks, chunkIndex);
+  return `PRECEDING CHUNKS (oldest first):\n${ctx.map(c => `(${c.speaker || "NARRATOR"}): ${c.text}`).join("\n")}\n\nReturn JSON: {"summary": "..."}`;
+}
+
+export class AiCache {
+  constructor(backend) { this.backend = backend; }
+  getBlock(key) { return this.backend.get("blocks", key); }
+  async putBlock({ bookId, chapterId, blockIndex, level, notes, provider, model }) {
+    const rec = { key: blockKey(bookId, chapterId, blockIndex, level), book_id: bookId, chapter_id: chapterId, block_index: blockIndex, level, notes, provider, model, created_at: Date.now() };
+    await this.backend.put("blocks", rec); return rec;
+  }
+  getPhrase(key) { return this.backend.get("phrases", key); }
+  async putPhrase({ bookId, chapterId, chunkId, level, explainLang, note }) {
+    const rec = { key: phraseKey(bookId, chapterId, chunkId, level, explainLang), book_id: bookId, chapter_id: chapterId, chunk_id: chunkId, level, note, created_at: Date.now() };
+    await this.backend.put("phrases", rec); return rec;
+  }
+  async chapterBlocks(bookId, chapterId, level) {
+    const rows = await this.backend.range("blocks", `${bookId}:${chapterId}:b`);
+    return rows.filter(r => r.level === level);
+  }
+  getCs(key) { return this.backend.get("phrases", key); }
+  async putCs({ bookId, chapterId, chunkId, explainLang, cs }) {
+    const rec = { key: csKey(bookId, chapterId, chunkId, explainLang), book_id: bookId, chapter_id: chapterId, chunk_id: chunkId, explain_lang: explainLang, cs, created_at: Date.now() };
+    await this.backend.put("phrases", rec); return rec;
+  }
+  getScene(key) { return this.backend.get("phrases", key); }
+  async putScene({ bookId, chapterId, chunkId, explainLang, scene }) {
+    const rec = { key: sceneKey(bookId, chapterId, chunkId, explainLang), book_id: bookId, chapter_id: chapterId, chunk_id: chunkId, explain_lang: explainLang, scene, created_at: Date.now() };
+    await this.backend.put("phrases", rec); return rec;
+  }
+  getRecap(key) { return this.backend.get("recaps", key); }
+  async putRecap(rec) {
+    const clean = sanitizeRecapRecord({ ...rec, updated_at: Date.now() });
+    if (!clean) throw new Error("Некорректная запись пересказа.");
+    await this.backend.put("recaps", clean); return clean;
+  }
+  async stats() { return { blocks: await this.backend.count("blocks"), phrases: await this.backend.count("phrases"), recaps: await this.backend.count("recaps") }; }
+  async exportData() {
+    return { schema: "ear_ai_notes", version: 2, exported_at: new Date().toISOString(),
+      recaps: (await this.backend.all("recaps")).map(sanitizeRecapRecord).filter(Boolean),
+      blocks: (await this.backend.all("blocks")).map(sanitizeBlockRecord).filter(Boolean),
+      phrases: (await this.backend.all("phrases")).map(sanitizePhraseRecord).filter(Boolean) };
+  }
+  async importData(obj) {
+    if (!isObj(obj) || obj.schema !== "ear_ai_notes" || !Array.isArray(obj.blocks || []) || !Array.isArray(obj.phrases || [])) throw new Error("Файл не похож на экспорт ИИ-заметок.");
+    let blocks = 0, phrases = 0, recaps = 0, skipped = 0;
+    for (const raw of Array.isArray(obj.recaps) ? obj.recaps : []) {
+      const rec = sanitizeRecapRecord(raw); if (!rec) { skipped++; continue; }
+      const ex = await this.backend.get("recaps", rec.key);
+      if (!ex || ex.updated_at <= rec.updated_at) { await this.backend.put("recaps", rec); recaps++; }
+    }
+    for (const raw of obj.blocks || []) {
+      const rec = sanitizeBlockRecord(raw); if (!rec) { skipped++; continue; }
+      const ex = await this.backend.get("blocks", rec.key);
+      if (!ex || ex.created_at <= rec.created_at) { await this.backend.put("blocks", rec); blocks++; }
+    }
+    for (const raw of obj.phrases || []) {
+      const rec = sanitizePhraseRecord(raw); if (!rec) { skipped++; continue; }
+      const ex = await this.backend.get("phrases", rec.key);
+      if (!ex || ex.created_at <= rec.created_at) { await this.backend.put("phrases", rec); phrases++; }
+    }
+    return { blocks, phrases, recaps, skipped };
+  }
+  /* Оба формата: ear_ai_notes и пакет Colab (ai_notes/ch_XXX.json). */
+  async importNotes(obj, opts = {}) {
+    if (isObj(obj) && obj.schema === "ear_ai_notes") return { format: "ear_ai_notes", ...(await this.importData(obj)) };
+    return { format: "colab", ...(await importColabPackage(this, obj, opts)) };
+  }
+  clear() { return this.backend.clear(); }
+}
+
+/* ---------------- последовательная очередь ---------------- */
+export const delay = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) return reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+  const t = setTimeout(resolve, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(t); reject(Object.assign(new Error("aborted"), { name: "AbortError" })); }, { once: true });
+});
+
+export class PrefetchQueue {
+  constructor({ isAsleep, gapMs = QUEUE_GAP_MS, sleep = delay }) {
+    this.isAsleep = isAsleep; this.gapMs = gapMs; this.sleep = sleep;
+    this.jobs = []; this.keys = new Set(); this.running = false; this.controller = new AbortController();
+    this.idle = Promise.resolve();
+  }
+  enqueue(key, run) {
+    if (this.isAsleep() || this.keys.has(key)) return false;
+    this.keys.add(key); this.jobs.push({ key, run });
+    if (!this.running) this.idle = this.loop();
+    return true;
+  }
+  abort() {
+    this.controller.abort(); this.controller = new AbortController();
+    this.jobs = []; this.keys.clear();
+  }
+  async loop() {
+    this.running = true;
+    const { signal } = this.controller;
+    try {
+      while (this.jobs.length) {
+        if (this.isAsleep()) { this.jobs = []; this.keys.clear(); break; }
+        const job = this.jobs.shift();
+        let network = false;
+        try { network = (await job.run(signal))?.network === true; }
+        catch (error) { if (error?.name === "AbortError") break; network = true; }
+        finally { this.keys.delete(job.key); }
+        if (network && this.jobs.length) await this.sleep(this.gapMs, signal);
+      }
+    } catch { /* abort */ }
+    finally { this.running = false; }
+  }
+}
+
+/* ---------------- IELTS-карточка ---------------- */
+export function buildIeltsCard(note, { bookId, chapterId, chunk }) {
+  const p = note.pattern;
+  return {
+    lemma: p.template, surface: note.quote || p.template, en_def: note.explanation || note.hook,
+    en_example: p.examples_en?.[0] || "", context: chunk.text, context_ru: chunk.ru || "", translation: note.hook,
+    book_id: bookId, chapter_id: chapterId, chunk_id: chunk.id,
+    audio_start_ms: chunk.start_ms || 0, audio_end_ms: chunk.end_ms || 0, tags: ["IELTS"]
+  };
+}
+
+/* ---------------- Store настроек ---------------- */
+export class AiStore {
+  constructor(storage) {
+    this.storage = storage; this.options = normalizeAiSettings(); this.queue = Promise.resolve(); this.listeners = new Set();
+    this.ready = storage.get("settings", "ai").then(r => { this.options = normalizeAiSettings(r?.value); }).catch(() => {});
+  }
+  subscribe(cb) { this.listeners.add(cb); return () => this.listeners.delete(cb); }
+  update(patch) {
+    this.queue = this.queue.catch(() => {}).then(async () => {
+      await this.ready;
+      const current = normalizeAiSettings((await this.storage.get("settings", "ai"))?.value || this.options);
+      const next = normalizeAiSettings({ ...current, ...(typeof patch === "function" ? patch(current) : patch) });
+      await this.storage.put("settings", { key: "ai", value: next });
+      this.options = next;
+      for (const l of this.listeners) l(next);
+      return next;
+    });
+    return this.queue;
+  }
+  async reload() {
+    await this.queue.catch(() => {});
+    this.options = normalizeAiSettings((await this.storage.get("settings", "ai"))?.value);
+    for (const l of this.listeners) l(this.options);
+    return this.options;
+  }
+}
+
+/* ======================= UI ======================= */
+const $el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const TYPE_LABELS = { grammar: "Грамматика", idiom: "Идиома", tone: "Тон", culture: "Культура", false_friend: "Ложный друг" };
+
+function renderNote(app, note, ctx, { onIgnore } = {}) {
+  const card = $el("article", "ai-note-card");
+  card.dataset.type = note.type;
+  const top = $el("div", "ai-note-top");
+  top.append($el("span", "ai-badge", TYPE_LABELS[note.type] || note.type));
+  if (note.tone_tag) top.append($el("span", "ai-tone", "◔ " + note.tone_tag));
+  card.append(top, $el("h3", "ai-note-hook", note.hook));
+  if (note.quote) {
+    const q = $el("blockquote", "ai-quote");
+    q.lang = "en";
+    const text = ctx.chunk?.text || "";
+    const pos = note.quote && text ? text.toLowerCase().indexOf(note.quote.toLowerCase()) : -1;
+    if (pos >= 0) {
+      q.append(document.createTextNode(text.slice(0, pos)), $el("mark", "ai-quote-mark", text.slice(pos, pos + note.quote.length)), document.createTextNode(text.slice(pos + note.quote.length)));
+    } else q.textContent = note.quote;
+    card.append(q);
+  }
+  card.append($el("p", "ai-explain", note.explanation));
+  if (note.contrast) {
+    const b = $el("section", "ai-block ai-contrast");
+    b.append($el("h4", undefined, "А если сказать иначе?"), $el("p", undefined, note.contrast));
+    card.append(b);
+  }
+  if (note.xray) {
+    const b = $el("section", "ai-block ai-xray");
+    b.append($el("h4", undefined, "Рентген фразы"));
+    const core = $el("p", "ai-xray-core"); core.lang = "en";
+    core.append($el("span", "ai-xray-label", "Основа: "), document.createTextNode(note.xray.core));
+    b.append(core);
+    if (note.xray.modifiers.length) {
+      const ul = $el("ul", "ai-xray-mods");
+      for (const m of note.xray.modifiers) { const li = $el("li", undefined, m); li.lang = "en"; ul.append(li); }
+      b.append($el("span", "ai-xray-label", "Пояснения и обороты:"), ul);
+    }
+    card.append(b);
+  }
+  if (note.simplify_en) {
+    const b = $el("section", "ai-block ai-simplify");
+    const p = $el("p", undefined, note.simplify_en); p.lang = "en";
+    b.append($el("h4", undefined, "Проще на английском (A2/B1)"), p);
+    card.append(b);
+  }
+  if (note.pattern) {
+    const b = $el("section", "ai-block ai-pattern");
+    const tpl = $el("p", "ai-template", note.pattern.template); tpl.lang = "en";
+    b.append($el("h4", undefined, "Речевой каркас"), tpl);
+    const ul = $el("ul", "ai-examples");
+    for (const ex of note.pattern.examples_en.slice(0, 2)) { const li = $el("li", undefined, ex); li.lang = "en"; ul.append(li); }
+    b.append(ul);
+    const add = $el("button", "ai-add-ielts", "+ В колоду IELTS");
+    add.type = "button";
+    const done = () => { add.textContent = "✓ В колоде IELTS"; add.disabled = true; };
+    try {
+      const d = app.dictionary, key = d?.getCardKey?.(note.pattern.template);
+      Promise.resolve(key && d.hasCard?.(key)).then(v => { if (v) done(); }).catch(() => {});
+    } catch { /* не критично */ }
+    add.addEventListener("click", async () => {
+      if (!app.dictionary?.saveCard || !ctx.chunk) return app.notify("Словарь недоступен.");
+      add.disabled = true;
+      try { await app.dictionary.saveCard(buildIeltsCard(note, ctx)); done(); }
+      catch (error) { add.disabled = false; app.notify("Не удалось сохранить: " + error.message); }
+    });
+    b.append(add);
+    card.append(b);
+  }
+  if (onIgnore) {
+    const know = $el("button", "ai-know", "Я это знаю (не показывать)");
+    know.type = "button";
+    know.addEventListener("click", () => onIgnore(note));
+    card.append(know);
+  }
+  return card;
+}
+
+export function installAiTutor(app) {
+  if (app.aiTutor) return app.aiTutor;
+  const store = new AiStore(app.storage);
+  const cache = new AiCache(new IdbBackend());
+  let keys = loadKeys();
+  const chain = new ProviderChain({ getKeys: () => keys, getModels: () => store.options.models });
+  const reader = app.reader;
+  const state = { notes: new Map(), blocks: [], chapter: null, bookId: "", pending: new Set(), lastWord: null, generation: 0 };
+  const content = document.getElementById("reader-content");
+  const scroll = document.getElementById("reader-scroll");
+  const online = () => globalThis.navigator?.onLine !== false;
+  const mode = () => app.settings.readingMode;
+  const nightPeek = () => { const n = document.getElementById("night-peek"); return Boolean(n && !n.hidden); };
+  const sleepInput = () => ({ readingMode: mode(), enabled: store.options.enabled, nightHide: store.options.nightHide, view: app.view, hasKeys: hasAnyKey(keys), online: online(), nightPeek: nightPeek() });
+  const isAsleep = () => shouldSleep(sleepInput());
+  const queue = new PrefetchQueue({ isAsleep });
+
+  /* ---- точки ---- */
+  function visibleByChunk() {
+    const out = new Map();
+    for (const [id, notes] of state.notes) {
+      const list = filterNotes(notes, store.options.minPriority, store.options.ignoredPatterns);
+      if (list.length) out.set(id, list.sort((a, b) => b.priority - a.priority));
+    }
+    return out;
+  }
+  function clearDots() { content.querySelectorAll(".ai-margin-dot").forEach(d => d.remove()); }
+  function renderDots() {
+    const on = markersVisible({ readingMode: mode(), enabled: store.options.enabled, nightHide: store.options.nightHide, nightPeek: nightPeek() });
+    content.classList.toggle("ai-gutter-on", on);
+    clearDots();
+    if (!on || !state.chapter || app.view !== "reader") return;
+    const byId = visibleByChunk();
+    if (!byId.size) return;
+    const chunks = state.chapter.chunks;
+    chunks.forEach((chunk, ci) => {
+      const list = byId.get(chunk.id), el = reader.chunkElements?.[ci];
+      if (!list || !el?.parentElement) return;
+      const dot = $el("button", "ai-margin-dot");
+      dot.type = "button"; dot.dataset.ci = String(ci); dot.dataset.type = list[0].type;
+      if (list.length > 1) dot.dataset.count = String(Math.min(list.length, 9));
+      dot.setAttribute("aria-label", "ИИ-заметка: " + list[0].hook);
+      dot.addEventListener("click", event => { event.stopPropagation(); event.preventDefault(); openNotes(ci, list); });
+      el.parentElement.append(dot);
+    });
+    placeDots();
+  }
+  let placeRaf = 0;
+  function placeDots() {
+    cancelAnimationFrame(placeRaf);
+    placeRaf = requestAnimationFrame(() => {
+      const lastTop = new Map();
+      for (const dot of content.querySelectorAll(".ai-margin-dot")) {
+        const chunkEl = reader.chunkElements?.[Number(dot.dataset.ci)], p = dot.parentElement;
+        const rect = chunkEl?.getClientRects()[0];
+        if (!rect || !p) continue;
+        let top = rect.top - p.getBoundingClientRect().top + 2;
+        const prev = lastTop.get(p);
+        if (prev !== undefined && top - prev < 16) top = prev + 16;
+        lastTop.set(p, top);
+        dot.style.top = top + "px";
+      }
+    });
+  }
+
+  /* ---- карточки ---- */
+  const dialog = $el("dialog", "bottom-sheet ai-note-dialog");
+  dialog.id = "dialog-ai-note";
+  dialog.setAttribute("aria-label", "ИИ-разбор");
+  document.body.append(dialog);
+  dialog.addEventListener("click", e => { if (e.target === dialog) dialog.close(); });
+  const session = { wasPlaying: false, pausedByMe: false, allowResume: false, expectedPause: 0, bookId: "", src: "" };
+  const el = app.audio?.el;
+  const onAudioPause = () => { if (session.expectedPause > 0) { session.expectedPause--; return; } session.allowResume = false; };
+  const stopResume = () => { session.allowResume = false; };
+  if (el) for (const [ev, fn] of [["pause", onAudioPause], ["play", stopResume], ["seeking", stopResume], ["emptied", stopResume]]) el.addEventListener(ev, fn);
+  app.audio?.addEventListener?.("sleepchange", stopResume);
+  document.addEventListener("ear:chapterchange", stopResume);
+  document.addEventListener("ear:bookchange", stopResume);
+
+  function ignorePattern(note) {
+    store.update(cur => ({ ignoredPatterns: [...cur.ignoredPatterns.filter(t => t !== note.pattern_tag), note.pattern_tag] }))
+      .then(() => { renderDots(); refreshSettings(); }).catch(e => app.notify(e.message));
+    dialog.close();
+  }
+  function openNotes(ci, list) {
+    const chunk = state.chapter.chunks[ci];
+    const head = $el("div", "sheet-heading");
+    const close = $el("button", undefined, "Закрыть"); close.type = "button";
+    close.addEventListener("click", () => dialog.close());
+    head.append($el("h2", undefined, "ИИ-репетитор"), close);
+    const body = $el("div", "ai-note-body");
+    const ctx = { bookId: state.bookId, chapterId: state.chapter.chapter_id, chunk };
+    for (const n of list) body.append(renderNote(app, n, ctx, { onIgnore: ignorePattern }));
+    dialog.replaceChildren(head, body);
+    session.wasPlaying = Boolean(app.audio?.playing);
+    session.pausedByMe = false; session.allowResume = true;
+    session.bookId = state.bookId; session.src = el?.getAttribute("src") || "";
+    if (session.wasPlaying && app.dictionary?.options?.autoPauseOnWordTap) {
+      session.pausedByMe = true; session.expectedPause++; app.audio.pause();
+    }
+    dialog.showModal();
+    body.scrollTop = 0;
+  }
+  dialog.addEventListener("close", () => {
+    const s = { ...session };
+    session.allowResume = false;
+    if (!s.wasPlaying || !s.pausedByMe || !s.allowResume) return;
+    if (s.bookId !== state.bookId || s.src !== (el?.getAttribute("src") || "")) return;
+    queueMicrotask(() => {
+      if (dialog.open || app.audio.playing || document.getElementById("bottom-sheet-word")?.open) return;
+      app.audio.play().catch(e => app.notify("Нажмите Play для продолжения: " + e.message));
+    });
+  });
+
+  /* ---- анализ блоков ---- */
+  async function loadChapterCache() {
+    const chapter = reader.chapter, book = reader.book;
+    if (!chapter || !book) return;
+    state.notes = new Map(); state.chapter = chapter; state.bookId = book.book_id;
+    state.blocks = buildChapterBlocks(chapter.chunks);
+    const gen = ++state.generation;
+    try {
+      const rows = await cache.chapterBlocks(state.bookId, chapter.chapter_id, store.options.level);
+      if (gen !== state.generation) return;
+      for (const r of rows) for (const n of r.notes) { const a = state.notes.get(n.chunk_id) || []; a.push(n); state.notes.set(n.chunk_id, a); }
+    } catch { /* кэш недоступен */ }
+    renderDots(); refreshSettings(); ensureRecap(); schedule(400);
+  }
+  function addNotes(notes) {
+    for (const n of notes) { const a = state.notes.get(n.chunk_id) || []; if (!a.some(x => x.pattern_tag === n.pattern_tag && x.quote === n.quote)) a.push(n); state.notes.set(n.chunk_id, a); }
+  }
+  async function analyseBlock(block, gen, signal) {
+    const chapter = state.chapter, bookId = state.bookId, level = store.options.level, lang = store.options.explainLang;
+    const key = blockKey(bookId, chapter.chapter_id, block.index, level);
+    if (await cache.getBlock(key)) return { network: false };
+    if (gen !== state.generation || isAsleep()) return { network: false };
+    const allowed = new Set(block.items.map(i => i.id));
+    const out = await chain.run({
+      system: buildSystemPrompt({ level, explainLang: lang, ignored: store.options.ignoredPatterns }),
+      user: buildBlockUserPrompt(chapter.chunks, block), signal,
+      validate: text => parseAiJson(text, { allowedIds: allowed })
+    });
+    if (gen !== state.generation) return { network: true };
+    await cache.putBlock({ bookId, chapterId: chapter.chapter_id, blockIndex: block.index, level, notes: out.result, provider: out.provider, model: out.model });
+    addNotes(out.result); renderDots(); refreshSettings();
+    return { network: true };
+  }
+  function currentChunkIndex() {
+    if (!state.chapter) return -1;
+    if (mode() === "sync" && app.audio?.playing && reader.chunkIndex >= 0) return reader.chunkIndex;
+    const top = scroll.getBoundingClientRect().top + 70, els = reader.chunkElements || [];
+    for (let i = 0; i < els.length; i++) {
+      const e = els[i]; if (!e) continue;
+      const rects = e.getClientRects(), r = rects[rects.length - 1];
+      if (r && r.bottom > top) return i;
+    }
+    return els.length - 1;
+  }
+  async function pump() {
+    if (isAsleep() || !state.chapter) return;
+    const ci = currentChunkIndex(); if (ci < 0) return;
+    const n = blockIndexForChunk(state.blocks, ci), gen = state.generation;
+    for (const idx of [n, n + 1]) {
+      const block = state.blocks[idx]; if (!block) continue;
+      const key = blockKey(state.bookId, state.chapter.chapter_id, idx, store.options.level);
+      if (await cache.getBlock(key).catch(() => null)) continue;
+      queue.enqueue(key, signal => analyseBlock(block, gen, signal));
+    }
+  }
+  let timer = 0;
+  function schedule(ms = SCROLL_DEBOUNCE_MS) { clearTimeout(timer); timer = setTimeout(() => { pump().catch(() => {}); }, ms); }
+  scroll.addEventListener("scroll", () => schedule(), { passive: true });
+  setInterval(() => { if (!isAsleep() && mode() === "sync" && app.audio?.playing) schedule(300); }, 5000);
+  const resetQueue = () => { queue.abort(); state.generation++; };
+  document.addEventListener("ear:chapterchange", () => { resetQueue(); loadChapterCache(); });
+  document.addEventListener("ear:bookchange", () => { resetQueue(); state.chapter = null; state.notes = new Map(); clearDots(); });
+  document.addEventListener("ear:navigate", event => {
+    if (event.detail?.view !== "reader") { queue.abort(); clearDots(); } else { renderDots(); schedule(600); }
+  });
+  document.addEventListener("ear:settingschange", () => { applyAll(); });
+  window.addEventListener("online", () => schedule(500));
+  window.addEventListener("offline", () => queue.abort());
+  window.addEventListener("resize", placeDots);
+  if (globalThis.ResizeObserver) new ResizeObserver(placeDots).observe(content);
+  document.addEventListener("ear:wordtap", e => { state.lastWord = e.detail; });
+  new MutationObserver(() => { if (!dialogHasNightChange()) return; applyAll(); }).observe(document.getElementById("night-peek") || document.body, { attributes: true, attributeFilter: ["hidden"] });
+  let lastNight = nightPeek();
+  function dialogHasNightChange() { const n = nightPeek(); const ch = n !== lastNight; lastNight = n; return ch; }
+
+  function applyAll() {
+    if (isAsleep()) queue.abort();
+    ensureRecap();
+    renderDots();
+    if (!isAsleep()) schedule(600);
+    syncQuick();
+  }
+  store.subscribe(() => { applyAll(); refreshSettings(); });
+
+  /* chunks любой главы открытой книги для раскладки импортируемых заметок по блокам */
+  async function resolveChunks(bookId, chapterId) {
+    if (reader.book?.book_id !== bookId) return null;
+    if (reader.chapter?.chapter_id === chapterId) return reader.chapter.chunks;
+    const idx = (app.meta?.chapters || []).findIndex(c => c.chapter_id === chapterId);
+    if (idx < 0) return null;
+    try { return (await reader.loadChapter(idx))?.chunks || null; } catch { return null; }
+  }
+
+  /* ---- настройки ---- */
+  const refreshers = [];
+  function refreshSettings() { for (const f of refreshers) f(); }
+  function row(labelText, input) { const l = $el("label"); l.append(document.createTextNode(labelText), input); return l; }
+  function check(labelText, getter, setter) {
+    const l = $el("label", "check"), i = $el("input"); i.type = "checkbox";
+    i.addEventListener("change", () => setter(i.checked));
+    l.append(i, document.createTextNode(labelText)); refreshers.push(() => { i.checked = getter(); });
+    return l;
+  }
+  function buildSettings() {
+    const grid = document.getElementById("settings-grid");
+    if (!grid || document.getElementById("settings-group-ai")) return;
+    const g = $el("details", "settings-group"); g.id = "settings-group-ai";
+    const sum = $el("summary"); sum.append($el("span", undefined, "✦ "), document.createTextNode("ИИ-репетитор"));
+    const body = $el("div", "settings-body ai-settings");
+    const o = () => store.options;
+    body.append(
+      check("Включить ИИ-репетитора", () => o().enabled, v => store.update({ enabled: v })),
+      check("Ночное чтение (скрыть маркеры)", () => o().nightHide, v => store.update({ nightHide: v }))
+    );
+    const level = $el("select"); for (const l of LEVELS) { const op = $el("option", undefined, l); op.value = l; level.append(op); }
+    level.addEventListener("change", () => store.update({ level: level.value }).then(() => loadChapterCache()));
+    refreshers.push(() => { level.value = o().level; });
+    body.append(row("Уровень английского", level));
+    const range = $el("input"); range.type = "range"; range.min = "5"; range.max = "9"; range.step = "1";
+    const out = $el("output");
+    range.addEventListener("input", () => { out.textContent = range.value; store.options.minPriority = Number(range.value); renderDots(); });
+    range.addEventListener("change", () => store.update({ minPriority: Number(range.value) }));
+    refreshers.push(() => { range.value = String(Math.min(9, Math.max(5, o().minPriority))); out.textContent = range.value; });
+    const rl = row("Плотность: 5 — подробнее, 9 — только самое сочное ", range); rl.append(out); body.append(rl);
+    const lang = $el("select");
+    for (const [v, t] of [["ru", "Русский (упрощение и каркасы — EN)"], ["en", "Только английский (C1–C2)"]]) { const op = $el("option", undefined, t); op.value = v; lang.append(op); }
+    lang.addEventListener("change", () => store.update({ explainLang: lang.value }));
+    refreshers.push(() => { lang.value = o().explainLang; });
+    body.append(row("Язык объяснений", lang));
+    const keyFields = {};
+    for (const [prop, label] of [["geminiKey", "Google Gemini API Key"], ["groqKey", "Groq API Key"], ["openrouterKey", "OpenRouter API Key (опционально)"]]) {
+      const wrap = $el("div", "ai-key-row"), input = $el("textarea", "ai-key-input ai-key-masked");
+      input.rows = 2; input.autocomplete = "off"; input.spellcheck = false; input.setAttribute("autocapitalize", "off"); input.setAttribute("autocorrect", "off");
+      const eye = $el("button", "ai-eye", "Показать"); eye.type = "button";
+      eye.addEventListener("click", () => { const hidden = input.classList.toggle("ai-key-masked"); eye.textContent = hidden ? "Показать" : "Скрыть"; });
+      const count = $el("p", "muted small ai-key-count"), hint = $el("p", "muted small", "Можно несколько: по одному на строку или через запятую");
+      const updateCount = () => { count.textContent = "Ключей: " + parseKeyList(input.value).length; };
+      input.addEventListener("input", updateCount);
+      input.addEventListener("change", () => { keys = saveKeys({ ...keys, [prop]: input.value }); applyAll(); updateCount(); });
+      keyFields[prop] = input; refreshers.push(() => { input.value = keys[prop] || ""; updateCount(); });
+      const l = $el("label"); l.append(document.createTextNode(label), input); wrap.append(l, eye); body.append(wrap, count, hint);
+    }
+    body.append($el("p", "muted small", "Ключи хранятся только на этом устройстве и не входят в бэкап."));
+    const models = $el("details", "ai-models"); models.append($el("summary", undefined, "Модели и порядок резерва"));
+    const mInputs = {};
+    for (const [k, t] of [["geminiMain", "1. Gemini (основная)"], ["groqMain", "2. Groq"], ["openrouterMain", "3. OpenRouter"], ["geminiLite", "4. Gemini Lite (в последнюю очередь)"]]) {
+      const i = $el("input"); i.type = "text"; i.spellcheck = false; mInputs[k] = i;
+      i.addEventListener("change", () => store.update(cur => ({ models: { ...cur.models, [k]: i.value.trim() || DEFAULT_MODELS[k] } })));
+      models.append(row(t, i));
+    }
+    refreshers.push(() => { for (const k in mInputs) mInputs[k].value = o().models[k]; });
+    const reset = $el("button", undefined, "Сбросить модели по умолчанию"); reset.type = "button";
+    reset.addEventListener("click", () => store.update({ models: { ...DEFAULT_MODELS } }));
+    models.append(reset); body.append(models);
+    const test = $el("button", undefined, "Проверить ключи и модели"); test.type = "button";
+    const result = $el("ul", "ai-check-list");
+    test.addEventListener("click", async () => {
+      test.disabled = true; result.replaceChildren($el("li", undefined, "Проверка…"));
+      const names = { gemini: "Gemini", groq: "Groq", openrouter: "OpenRouter" }, pool = expandKeys(keys), items = [];
+      const plan = [];
+      for (const p of ["gemini", "groq", "openrouter"]) pool[p].forEach((key, i) => plan.push({ id: p, provider: p, model: o().models[p + "Main"], key, label: `${names[p]} #${i + 1}` }));
+      if (pool.gemini[0]) plan.push({ id: "geminiLite", provider: "gemini", model: o().models.geminiLite, key: pool.gemini[0], label: "Gemini Lite" });
+      if (!plan.length) items.push($el("li", "bad", "Нет ключей"));
+      for (const link of plan) {
+        const r = await checkLink(link, chain, (...a) => fetch(...a));
+        const li = $el("li", r.ok ? "ok" : "bad", `${link.label}: ${r.label}`);
+        if (r.suggestions?.length) li.append($el("div", "muted small", "Доступные flash-модели: " + r.suggestions.join(", ")));
+        items.push(li); result.replaceChildren(...items);
+      }
+      result.replaceChildren(...items);
+      test.disabled = false;
+    });
+    body.append(test, result);
+    const ignoredLine = $el("p", "ai-stat"), reIgn = $el("button", undefined, "Сбросить скрытые темы"); reIgn.type = "button";
+    reIgn.addEventListener("click", () => store.update({ ignoredPatterns: [] }).then(() => renderDots()));
+    refreshers.push(() => { ignoredLine.textContent = `Я это знаю: ${o().ignoredPatterns.length} тем`; });
+    const cacheLine = $el("p", "ai-stat");
+    refreshers.push(() => { cache.stats().then(s => { cacheLine.textContent = `Сохранено блоков: ${s.blocks}` + (s.recaps ? ` · пересказов: ${s.recaps}` : ""); }).catch(() => {}); });
+    const exp = $el("button", undefined, "Экспорт ИИ-заметок (.json)"); exp.type = "button";
+    exp.addEventListener("click", async () => {
+      try {
+        const data = await cache.exportData();
+        const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+        const a = $el("a"); a.href = URL.createObjectURL(blob); a.download = `ear_ai_notes_${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      } catch (e) { app.notify("Экспорт не удался: " + e.message); }
+    });
+    const file = $el("input"); file.type = "file"; file.accept = ".json,application/json"; file.multiple = true; file.hidden = true;
+    const imp = $el("button", undefined, "Импорт ИИ-заметок (.json)"); imp.type = "button";
+    imp.addEventListener("click", () => file.click());
+    file.addEventListener("change", async () => {
+      const files = [...(file.files || [])]; file.value = ""; if (!files.length) return;
+      const sum = { blocks: 0, phrases: 0, recaps: 0, skipped: 0, missing: 0 };
+      try {
+        for (const f of files) {
+          if (f.size > MAX_IMPORT_BYTES) { app.notify(`Файл ${f.name} больше 25 МБ.`); continue; }
+          const r = await cache.importNotes(JSON.parse(await f.text()), { resolveChunks, defaultLevel: store.options.level });
+          for (const k of ["blocks", "phrases", "recaps", "skipped"]) sum[k] += r[k] || 0;
+          sum.missing += r.missingChapters?.length || 0;
+        }
+        app.notify(`Импортировано блоков: ${sum.blocks}, фраз: ${sum.phrases}, пересказов: ${sum.recaps}` + (sum.skipped ? `, пропущено: ${sum.skipped}` : "") + (sum.missing ? `; глав без текста: ${sum.missing} (откройте нужную книгу)` : ""));
+        await loadChapterCache();
+      } catch (e) { app.notify("Импорт не удался: " + e.message); }
+    });
+    const clr = $el("button", undefined, "Очистить кэш ИИ"); clr.type = "button";
+    clr.addEventListener("click", async () => {
+      if (!globalThis.confirm("Удалить все сохранённые ИИ-заметки на этом устройстве?")) return;
+      await cache.clear(); state.notes = new Map(); renderDots(); refreshSettings(); app.notify("Кэш ИИ очищен.");
+    });
+    const rowBtns = $el("div", "button-row"); rowBtns.append(exp, imp, clr, file);
+    body.append(ignoredLine, reIgn, cacheLine, rowBtns);
+    g.append(sum, body); grid.append(g);
+    refreshSettings();
+  }
+
+  /* ---- быстрый переключатель в «Ещё» ---- */
+  let quick = null;
+  function syncQuick() { if (quick) quick.querySelector("input").checked = store.options.enabled; }
+  function buildQuick() {
+    const grid = document.getElementById("more-grid");
+    if (!grid || (quick && grid.contains(quick))) return;
+    quick = $el("label", "check ai-quick");
+    const i = $el("input"); i.type = "checkbox"; i.checked = store.options.enabled;
+    i.addEventListener("change", () => store.update({ enabled: i.checked }));
+    quick.append(i, document.createTextNode("✦ ИИ-пометки на полях"));
+    grid.append(quick);
+  }
+  const more = document.getElementById("bottom-sheet-more");
+  if (more) new MutationObserver(() => { if (more.open) { buildQuick(); syncQuick(); } }).observe(more, { attributes: true, attributeFilter: ["open"] });
+
+  /* ---- выход в актив: микро-пересказ в конце главы ---- */
+  const recap = { box: null, chapterId: "" };
+  const recapAllowed = () => store.options.enabled && !store.options.nightHide && mode() !== "listen" && Boolean(state.chapter);
+  function recapInPlace() {
+    const box = recap.box; if (!box || box.parentElement !== content) return false;
+    const ritual = content.querySelector(".learning-ritual");
+    return ritual ? box.previousElementSibling === ritual : content.lastElementChild === box;
+  }
+  function placeRecap() {
+    const box = recap.box; if (!box || recapInPlace()) return;
+    const ritual = content.querySelector(".learning-ritual");
+    if (ritual) ritual.after(box); else content.append(box);
+  }
+  function lastChunkOf(chapter) { return [...chapter.chunks].reverse().find(c => c.type !== "chapter_header") || null; }
+  function ensureRecap() {
+    if (!recapAllowed()) { recap.box?.remove(); recap.box = null; return; }
+    if (recap.box && recap.chapterId === state.chapter.chapter_id && recap.box.isConnected) { placeRecap(); return; }
+    recap.box?.remove();
+    recap.chapterId = state.chapter.chapter_id;
+    recap.box = buildRecapBox(state.chapter, state.bookId);
+    placeRecap();
+  }
+  if (globalThis.MutationObserver) new MutationObserver(() => { if (recap.box && !recapInPlace()) placeRecap(); }).observe(content, { childList: true });
+
+  function buildRecapBox(chapter, bookId) {
+    const box = $el("section", "ai-recap-box"); box.dataset.chapterId = chapter.chapter_id;
+    const head = $el("div", "ai-recap-head");
+    head.append($el("span", "ai-recap-title", "✦ Выход в актив: 2–3 предложения по главе"));
+    const start = $el("button", "ai-recap-start", "Начать практику"); start.type = "button";
+    head.append(start);
+    const body = $el("div", "ai-recap-body"); body.hidden = true;
+    box.append(head, body);
+    let rec = null, busy = false, opened = false;
+    const level = () => store.options.level, lang = () => store.options.explainLang;
+    const key = () => recapKey(bookId, chapter.chapter_id, level());
+    const status = $el("p", "ai-recap-status muted small");
+    const alive = () => box.isConnected && recap.box === box;
+
+    function renderReview(holder, review) {
+      const out = [];
+      if (review.praise.length) {
+        const b = $el("section", "ai-block ai-praise"); b.append($el("h4", undefined, "Что получилось"));
+        const ul = $el("ul"); for (const p of review.praise) ul.append($el("li", undefined, p)); b.append(ul); out.push(b);
+      }
+      const nv = $el("section", "ai-block ai-native"); const np = $el("p", undefined, review.native_version); np.lang = "en";
+      nv.append($el("h4", undefined, "Как сказал бы носитель"), np); out.push(nv);
+      if (review.fixes.length) {
+        const b = $el("section", "ai-block ai-fixes"); b.append($el("h4", undefined, "Точечные правки"));
+        for (const f of review.fixes) {
+          const item = $el("div", "ai-fix");
+          const line = $el("p"); line.lang = "en";
+          line.append($el("span", "ai-fix-old", f.original), document.createTextNode(" → "), $el("span", "ai-fix-new", f.better));
+          item.append(line); if (f.reason) item.append($el("p", "muted small", f.reason)); b.append(item);
+        }
+        out.push(b);
+      }
+      if (review.useful_pattern) {
+        const b = $el("section", "ai-block ai-pattern"), up = review.useful_pattern;
+        const tpl = $el("p", "ai-template", up.template); tpl.lang = "en"; b.append($el("h4", undefined, "Полезный каркас"), tpl);
+        const ul = $el("ul", "ai-examples"); for (const ex of up.examples_en.slice(0, 2)) { const li = $el("li", undefined, ex); li.lang = "en"; ul.append(li); }
+        b.append(ul);
+        const add = $el("button", "ai-add-ielts", "+ В колоду IELTS"); add.type = "button";
+        add.addEventListener("click", async () => {
+          if (!app.dictionary?.saveCard) return app.notify("Словарь недоступен.");
+          add.disabled = true;
+          try { await app.dictionary.saveCard(buildRecapIeltsCard(up, { bookId, chapterId: chapter.chapter_id, lastChunk: lastChunkOf(chapter), nativeVersion: review.native_version })); add.textContent = "✓ В колоде IELTS"; }
+          catch (e) { add.disabled = false; app.notify("Не удалось сохранить: " + e.message); }
+        });
+        b.append(add); out.push(b);
+      }
+      holder.replaceChildren(...out);
+    }
+
+    function renderTask() {
+      const q = $el("p", "ai-recap-q", rec.task.question); q.lang = "en";
+      const chips = $el("div", "ai-recap-chips"); chips.append($el("span", "muted small", "Опорные слова: "));
+      for (const w of rec.task.target_words) { const c = $el("span", "ai-chip", w); c.lang = "en"; chips.append(c); }
+      const ta = $el("textarea", "ai-recap-input"); ta.rows = 4; ta.maxLength = 800; ta.lang = "en"; ta.spellcheck = true;
+      ta.placeholder = "Write 2–3 sentences in English…"; ta.value = rec.answer || "";
+      const counter = $el("span", "ai-recap-count muted small");
+      const upd = () => { counter.textContent = "Слов: " + countWords(ta.value); };
+      ta.addEventListener("input", upd); upd();
+      const result = $el("div", "ai-recap-result");
+      const check = $el("button", "ai-recap-check", "Проверить ответ"); check.type = "button";
+      const retry = $el("button", "ai-recap-retry", "Повторить"); retry.type = "button"; retry.hidden = true;
+      const row = $el("div", "button-row"); row.append(check, retry, counter);
+      status.textContent = ""; 
+      body.replaceChildren(q, chips, ta, row, status, result);
+      if (rec.review) renderReview(result, rec.review);
+      const run = async () => {
+        if (busy) return;
+        const answer = ta.value.trim();
+        if (countWords(answer) < 3) { status.textContent = "Напишите хотя бы 2–3 коротких предложения (минимум 3 слова)."; return; }
+        if (!hasAnyKey(keys)) { status.textContent = "Добавьте API-ключ в настройках ИИ."; return; }
+        if (!online()) { status.textContent = "Нет сети."; retry.hidden = false; return; }
+        busy = true; check.disabled = retry.disabled = true; retry.hidden = true; status.textContent = "Проверяю…";
+        try {
+          const p = buildRecapReviewPrompts({ level: level(), explainLang: lang(), digest: buildChapterDigest(chapter.chunks), question: rec.task.question, targets: rec.task.target_words, answer });
+          const res = await chain.run({ system: p.system, user: p.user, validate: parseRecapReview });
+          rec = await cache.putRecap({ ...rec, answer, review: res.result, explain_lang: lang() });
+          if (alive()) { status.textContent = ""; renderReview(result, rec.review); }
+        } catch (e) { if (alive()) { status.textContent = "Не удалось проверить: " + (e.message || e); retry.hidden = false; } }
+        finally { busy = false; check.disabled = retry.disabled = false; }
+      };
+      check.addEventListener("click", run); retry.addEventListener("click", run);
+    }
+
+    async function begin() {
+      if (busy) return;
+      opened = !opened || !rec;
+      if (!opened) { body.hidden = true; start.textContent = "Начать практику"; return; }
+      body.hidden = false; start.textContent = "Свернуть";
+      if (!rec) {
+        try { rec = (await cache.getRecap(key())) || null; } catch { rec = null; }
+        if (rec && !sanitizeRecapTask(rec.task)) rec = null;
+      }
+      if (!rec) {
+        if (!hasAnyKey(keys)) { body.replaceChildren($el("p", "muted", "Для задания нужен API-ключ (настройки → ИИ-репетитор).")); return; }
+        if (!online()) { body.replaceChildren($el("p", "muted", "Нет сети: задание ещё не сохранено в кэше.")); return; }
+        busy = true; start.disabled = true; body.replaceChildren($el("p", "muted", "Готовлю вопрос…"));
+        try {
+          const cards = Array.isArray(app.srs?.cards) ? app.srs.cards : [];
+          const notes = [...state.notes.values()].flat();
+          const targets = pickRecapTargets({ cards, notes, bookId, chapterId: chapter.chapter_id });
+          const p = buildRecapTaskPrompts({ level: level(), digest: buildChapterDigest(chapter.chunks), targets });
+          const res = await chain.run({ system: p.system, user: p.user, validate: parseRecapTask });
+          rec = await cache.putRecap({ key: key(), book_id: bookId, chapter_id: chapter.chapter_id, level: level(), task: res.result, answer: "", explain_lang: lang(), created_at: Date.now() });
+        } catch (e) {
+          if (alive()) { const retry = $el("button", undefined, "Получить задание"); retry.type = "button"; retry.addEventListener("click", () => { opened = false; begin(); });
+            body.replaceChildren($el("p", "muted", "Не удалось получить задание: " + (e.message || e)), retry); }
+          opened = false; return;
+        } finally { busy = false; start.disabled = false; }
+      }
+      if (alive()) renderTask();
+    }
+    start.addEventListener("click", () => { begin(); });
+    return box;
+  }
+
+  /* ---- запасной разбор в карточке слова ---- */
+  const wordSheet = document.getElementById("bottom-sheet-word");
+  async function analysePhrase(box, payload) {
+    const out = $el("div", "ai-phrase-out"); box.replaceChildren(out);
+    const chapter = reader.chapter, book = reader.book;
+    const ci = chapter?.chunks.findIndex(c => c.id === payload.chunk.id) ?? -1;
+    if (ci < 0) { out.textContent = "Фраза не найдена в текущей главе."; return; }
+    const o = store.options, bookId = book.book_id, chunk = chapter.chunks[ci];
+    const key = phraseKey(bookId, chapter.chapter_id, chunk.id, o.level, o.explainLang);
+    out.textContent = "Разбираю…";
+    try {
+      let rec = await cache.getPhrase(key), note = rec?.note;
+      if (!note) {
+        if (!online()) throw new Error("Нет сети, а в кэше разбора ещё нет.");
+        const res = await chain.run({
+          system: buildSystemPrompt({ level: o.level, explainLang: o.explainLang, ignored: [], mode: "phrase" }),
+          user: buildPhraseUserPrompt(chapter.chunks, ci, payload.wordText || ""),
+          validate: text => { const n = parseAiJson(text, { allowedIds: new Set([chunk.id]), max: 1 }); if (!n.length) throw new AiParseError("Пустой разбор"); return n[0]; }
+        });
+        note = res.result;
+        await cache.putPhrase({ bookId, chapterId: chapter.chapter_id, chunkId: chunk.id, level: o.level, explainLang: o.explainLang, note });
+      }
+      out.replaceChildren(renderNote(app, note, { bookId, chapterId: chapter.chapter_id, chunk }));
+    } catch (e) { out.textContent = "Не удалось разобрать: " + e.message; }
+  }
+  /* ---- Connected Speech + 0.80× ---- */
+  const slow = createSlowPlayback({
+    audio: app.audio,
+    dictionary: { cancelSpeech: () => app.dictionary?.cancelSpeech?.(), speak: (...a) => app.dictionary?.speak?.(...a) },
+    hasAudio: async () => {
+      if (!app.audio?.loaded || !state.bookId) return false;
+      try { return (await app.storage.audioStatus(state.bookId)) !== "none"; } catch { return true; }
+    }
+  });
+  window.addEventListener("pagehide", () => slow.stop());
+  const CS_LABELS = { linking: "Слияние", elision: "Выпадение звука", assimilation: "Ассимиляция", weak_form: "Редукция слабой формы" };
+  function renderConnected(holder, cs, chunk) {
+    const text = $el("p", "ai-cs-text", cs.connected_text); text.lang = "en";
+    const ul = $el("ul", "ai-cs-items");
+    for (const it of cs.items) {
+      const li = $el("li", "ai-cs-item"); li.dataset.type = it.type;
+      const frag = $el("strong", "ai-cs-frag", it.fragment); frag.lang = "en";
+      li.append($el("span", "ai-cs-badge", CS_LABELS[it.type]), document.createTextNode(" "), frag);
+      if (it.ipa) { li.append(document.createTextNode(" ")); const ipa = $el("span", "ai-cs-ipa", it.ipa); ipa.lang = "en"; li.append(ipa); }
+      li.append($el("div", "ai-cs-note", it.note)); ul.append(li);
+    }
+    const play = $el("button", "ai-cs-play", "🔊 Послушать фразу на 0.80×"); play.type = "button";
+    const reset = () => { play.textContent = "🔊 Послушать фразу на 0.80×"; };
+    play.addEventListener("click", async () => {
+      if (slow.active) { slow.stop(); reset(); return; }
+      play.textContent = "⏹ Стоп";
+      try { await slow.start(chunk); }
+      catch (e) { app.notify("Не удалось воспроизвести: " + e.message); }
+      const poll = setInterval(() => { if (!slow.active || !play.isConnected) { clearInterval(poll); reset(); } }, 200);
+    });
+    holder.replaceChildren(text, ul, play);
+  }
+  async function analyseConnected(holder, payload) {
+    const out = $el("div", "ai-phrase-out"); holder.replaceChildren(out);
+    const chapter = reader.chapter, book = reader.book;
+    const chunk = chapter?.chunks.find(c => c.id === payload.chunk.id);
+    if (!chunk) { out.textContent = "Фраза не найдена в текущей главе."; return; }
+    const bookId = book.book_id, lang = store.options.explainLang;
+    out.textContent = "Разбираю произношение…";
+    try {
+      const rec = await cache.getCs(csKey(bookId, chapter.chapter_id, chunk.id, lang));
+      let cs = rec?.cs;
+      if (!cs) {
+        if (!online()) throw new Error("Нет сети, а в кэше разбора ещё нет.");
+        const res = await chain.run({ system: buildConnectedSystemPrompt({ explainLang: lang }), user: buildConnectedUserPrompt(chunk), validate: parseConnectedJson });
+        cs = res.result;
+        await cache.putCs({ bookId, chapterId: chapter.chapter_id, chunkId: chunk.id, explainLang: lang, cs });
+      }
+      renderConnected(out, cs, chunk);
+    } catch (e) { out.textContent = "Не удалось разобрать: " + e.message; }
+  }
+  function decorateWordSheet() {
+    if (!wordSheet?.open || wordSheet.querySelector(".ai-phrase-box")) return;
+    const payload = state.lastWord;
+    if (!payload?.chunk || !store.options.enabled || !wordSheet.querySelector(".dictionary-card")) return;
+    const box = $el("div", "ai-phrase-box"), actions = $el("div", "ai-phrase-actions"), result = $el("div", "ai-phrase-result");
+    box.append(actions, result); wordSheet.append(box);
+    const addCs = () => {
+      if (actions.querySelector(".ai-cs-btn")) return;
+      const b = $el("button", "ai-phrase-btn ai-cs-btn", "🎧 Беглая речь (Connected Speech)"); b.type = "button";
+      b.addEventListener("click", () => analyseConnected(result, payload)); actions.append(b);
+    };
+    if (hasAnyKey(keys)) {
+      const btn = $el("button", "ai-phrase-btn", "✦ Разобрать эту фразу (ИИ)"); btn.type = "button";
+      btn.addEventListener("click", () => analysePhrase(result, payload)); actions.append(btn); addCs();
+    } else if (reader.book && reader.chapter) {
+      cache.getCs(csKey(reader.book.book_id, reader.chapter.chapter_id, payload.chunk.id, store.options.explainLang))
+        .then(r => { if (r?.cs) addCs(); }).catch(() => {});
+    }
+  }
+  if (wordSheet) {
+    new MutationObserver(decorateWordSheet).observe(wordSheet, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+    wordSheet.addEventListener("close", () => { state.lastWord = null; slow.stop(); });
+  }
+
+  document.addEventListener("ear:srschange", e => { if (e.detail?.action === "import") store.reload().then(() => { loadChapterCache(); }); });
+
+  const api = {
+    ready: store.ready, store, cache, chain, queue, get options() { return { ...store.options, models: { ...store.options.models } }; },
+    setOptions: patch => store.update(patch), getKeys: () => keysView(keys),
+    setKeys: next => { keys = saveKeys({ ...keys, ...next }); applyAll(); return keysView(keys); },
+    isAsleep, refresh: () => { renderDots(); ensureRecap(); schedule(300); },
+    importNotes: (obj, opts = {}) => cache.importNotes(obj, { resolveChunks, defaultLevel: store.options.level, ...opts }), slowPlayback: slow,
+    /* v1.4Б: короткое напоминание сцены перед текущей точкой (кэш phrases → каскад провайдеров). */
+    async recapScene({ bookId, chapter, chunkIndex } = {}) {
+      const chunks = chapter?.chunks, chunk = chunks?.[chunkIndex];
+      if (!bookId || !chapter?.chapter_id || !chunk?.id) throw new Error("Нет данных о текущей сцене.");
+      const lang = store.options.explainLang, key = sceneKey(bookId, chapter.chapter_id, chunk.id, lang);
+      const hit = await cache.getScene(key).catch(() => null);
+      if (hit?.scene?.summary) return { summary: hit.scene.summary, fromCache: true };
+      if (!store.options.enabled) throw new Error("ИИ-репетитор выключен.");
+      if (!hasAnyKey(keys)) throw new Error("Добавьте API-ключ в настройках ИИ.");
+      if (!online()) throw new Error("Нет сети: напоминание ещё не сохранено в кэше.");
+      const res = await chain.run({ system: buildSceneSystemPrompt({ explainLang: lang }), user: buildSceneUserPrompt(chunks, chunkIndex), validate: parseSceneJson });
+      await cache.putScene({ bookId, chapterId: chapter.chapter_id, chunkId: chunk.id, explainLang: lang, scene: res.result });
+      return { summary: res.result.summary, fromCache: false };
+    }
+  };
+  app.aiTutor = api;
+  store.ready.then(() => {
+    buildSettings(); buildQuick(); applyAll();
+    if (reader.chapter) loadChapterCache();
+    document.dispatchEvent(new CustomEvent("ear:aitutorready", { detail: api }));
+  });
+  return api;
+}
+
+function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
+if (globalThis.window?.earApp) boot(window.earApp);
+else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });

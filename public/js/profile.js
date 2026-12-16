@@ -4,6 +4,17 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS } from "./art.js";
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
+export const APP_VERSION = "1.5";
+export const APP_AUTHOR = "Дмитрий Мерзляков";
+export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
+export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
+export const PROFILE_META = Object.freeze({ version: APP_VERSION, author: APP_AUTHOR, copyright: APP_COPYRIGHT });
+export function createAppFooter(doc = document) {
+  const footer = doc.createElement("footer"); footer.className = "ear-app-footer";
+  const line1 = doc.createElement("p"); line1.className = "ear-app-footer-line"; line1.textContent = `Версия ${APP_VERSION} · Разработано ${APP_AUTHOR_CREDIT}`;
+  const line2 = doc.createElement("p"); line2.className = "ear-app-footer-line"; line2.textContent = APP_COPYRIGHT;
+  footer.append(line1, line2); return footer;
+}
 export const PROFILE_KEY = "profile";
 export const THEME_LIST = Object.freeze(["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light"]);
 export const RANKS = Object.freeze([
@@ -453,6 +464,12 @@ export function tvLines(channel, unlocked = {}) {
   return TV_HINTS[locked[(channel - 1) % locked.length].id];
 }
 
+/* The riddle is drawn as clipped HTML over the TV glass so long lines wrap inside the screen. */
+export function setTvScreen(container, lines) {
+  container.replaceChildren();
+  for (const line of (lines || []).slice(0, 3)) { const p = document.createElement("p"); p.textContent = String(line); container.append(p); }
+}
+
 /* ---------- DOM helpers ---------- */
 const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = String(text); return e; };
 const btn = (text, cls, onClick) => { const b = h("button", cls, text); b.type = "button"; if (onClick) b.addEventListener("click", onClick); return b; };
@@ -603,7 +620,13 @@ Object.assign(ProfileController.prototype, {
       if (key === "reveal") { dialog.classList.add("reveal-dialog"); dialog.addEventListener("close", () => { const st = this.revealState; this.revealing = false; this.revealState = null; if (st && st.items.length > st.i) void this.clearReveals(); }); }
       doc.body.append(dialog); this.dialogs[key] = dialog;
     }
-    this.buildPocketDialog(); this.buildSoundControls();
+    this.buildPocketDialog(); this.buildSoundControls(); this.mountFooters();
+  },
+  mountFooters() {
+    const doc = this.doc;
+    const mount = parent => { if (parent && !parent.querySelector(".ear-app-footer")) parent.append(createAppFooter(doc)); };
+    mount(this.host);
+    mount(doc.getElementById("bottom-sheet-settings") || doc.getElementById("settings-grid")?.closest?.(".bottom-sheet, dialog"));
   },
   buildSoundControls() {
     const doc = this.doc, actions = doc.getElementById("topbar-actions"), settings = doc.getElementById("settings-open");
@@ -708,11 +731,12 @@ Object.assign(ProfileController.prototype, {
   },
   openTV() {
     const dialog = this.dialogs.tv, c = dialog.content, tv = tvSvg({ size: 220 }); this.tvChannel = 0; this.tvArt = tv;
-    setTvText(tv, ["КАНАЛ —", "нажмите, чтобы", "переключить"]);
-    const label = h("p", "tv-channel", "Канал: —"), wrap = h("div", "tv-wrap"); wrap.append(tv);
+    const screen = h("div", "tv-screen-text"); screen.setAttribute("aria-live", "polite"); this.tvScreen = screen;
+    setTvScreen(screen, ["КАНАЛ —", "нажмите, чтобы", "переключить"]);
+    const label = h("p", "tv-channel", "Канал: —"), wrap = h("div", "tv-wrap"); wrap.append(tv, screen);
     const next = btn("Переключить канал (1–5)", "tv-switch", () => {
       this.tvChannel = this.tvChannel % TV_CHANNELS + 1; label.textContent = `Канал: ${this.tvChannel}`;
-      this.sound?.playTvStatic(); setTvText(this.tvArt, tvLines(this.tvChannel, this.store.snapshot().unlockedRelics));
+      this.sound?.playTvStatic(); setTvScreen(this.tvScreen, tvLines(this.tvChannel, this.store.snapshot().unlockedRelics));
     });
     c.replaceChildren(wrap, label, next); dialog.showModal();
   }
@@ -872,7 +896,7 @@ Object.assign(ProfileController.prototype, {
   api() {
     const self = this;
     return {
-      ready: this.ready, store: this.store, controller: this, get value() { return self.store.snapshot(); },
+      meta: PROFILE_META, ready: this.ready, store: this.store, controller: this, get value() { return self.store.snapshot(); },
       model: () => self.model(), rank: () => rankFor(self.model().metrics.mastered), evaluate: () => self.evaluate(), render: () => self.render(),
       relics: () => RELICS.map(r => ({ ...r, unlockedAt: self.store.value.unlockedRelics[r.id] || 0 })), openRelic: id => self.openRelic(id), openStats: () => self.openStats(), openTV: () => self.openTV(),
       flush: () => self.store.flush(), setSound: patch => self.setSound(patch), openPocket: o => self.openPocket(o), maybeReveal: () => self.maybeReveal(), cases: () => CASES.map(c => ({ ...c, ...caseProgress(c, self.store.value.unlockedRelics) }))

@@ -145,11 +145,16 @@ export class Library {
 
   async render() {
     const generation = ++this.renderGeneration;
+    if (!this.container.childElementCount) {
+      const sk = element("div", undefined, "library-skeleton"); sk.setAttribute("aria-hidden", "true");
+      sk.append(element("div", undefined, "ear-skeleton ear-skeleton-card"), element("div", undefined, "ear-skeleton ear-skeleton-card"));
+      this.container.replaceChildren(sk);
+    }
     await this.mergedBooks();
     if (generation !== this.renderGeneration) return;
     const fragment = document.createDocumentFragment();
     if (this.catalogWarning) fragment.append(element("p", this.catalogWarning, "muted small"));
-    if (!this.books.length) fragment.append(element("p", "Добавьте .zip с текстом книги кнопкой + и подключите .m4b с вашего устройства", "empty-state"));
+    if (!this.books.length) fragment.append(element("p", "Полка пока пуста. Добавьте первую книгу: .zip с текстом кнопкой «+», затем подключите .m4b с вашего устройства.", "empty-state"));
 
     const entries = [];
     for (const book of this.books) {

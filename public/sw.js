@@ -1,13 +1,24 @@
 "use strict";
 
-const SHELL_CACHE = "ear-shell-v10-1";
+const SHELL_CACHE = "ear-shell-v15-1";
 const DATA_CACHE = "ear-data-v7b-1";
 const EXT_CACHE = "ear-dict-ext-v7b-1";
 const SHELL_PATHS = [
   "./",
   "./index.html",
   "./manifest.webmanifest",
+  "./manifest-raven.webmanifest",
+  "./manifest-cube.webmanifest",
+  "./manifest-monolith.webmanifest",
+  "./manifest-wave.webmanifest",
+  "./manifest-editorial.webmanifest",
   "./icons/icon.svg",
+  "./icons/icon-raven.svg",
+  "./icons/icon-cube.svg",
+  "./icons/icon-monolith.svg",
+  "./icons/icon-wave.svg",
+  "./icons/icon-editorial.svg",
+  "./css/fonts.css",
   "./css/themes.css",
   "./css/layout.css",
   "./css/reader.css",
@@ -15,6 +26,18 @@ const SHELL_PATHS = [
   "./css/srs.css",
   "./css/learning.css",
   "./css/profile.css",
+  "./css/reading.css",
+  "./css/ai_tutor.css",
+  "./fonts/f01.woff2",
+  "./fonts/f02.woff2",
+  "./fonts/f03.woff2",
+  "./fonts/f04.woff2",
+  "./fonts/f05.woff2",
+  "./fonts/f06.woff2",
+  "./fonts/f07.woff2",
+  "./fonts/f08.woff2",
+  "./fonts/f09.woff2",
+  "./fonts/f10.woff2",
   "./js/storage.js",
   "./js/zip.js",
   "./js/audio.js",
@@ -29,6 +52,8 @@ const SHELL_PATHS = [
   "./js/offline.js",
   "./js/learning.js",
   "./js/profile.js",
+  "./js/reading.js",
+  "./js/ai_tutor.js",
   "./data/library.json"
 ];
 const scope = new URL(self.registration.scope);

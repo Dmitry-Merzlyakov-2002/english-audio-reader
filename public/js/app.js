@@ -7,7 +7,7 @@ import { AudioEngine } from "./audio.js";
 import { Library } from "./library.js";
 import { Reader } from "./reader.js";
 import {
-  THEMES, FONT_STYLES, icon, setIcon, mountStaticIcons, mountDecor, installEmojiIcons,
+  THEMES, FONT_STYLES, FONT_FAMILIES, APP_ICONS, fontPicker, icon, setIcon, mountStaticIcons, mountDecor, installEmojiIcons,
   miniPlayerVisible, extractDominantColors, applyAmbient, streakFromHistory, FALLBACK_AMBIENT
 } from "./icons.js";
 
@@ -92,13 +92,73 @@ const formatTime = milliseconds => {
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
-let toastTimer;
-function notify(message) {
-  $("toast").textContent = String(message);
-  $("toast").hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 6500);
+/* TOAST-BEGIN */
+const TOAST_MS = 2100, TOAST_LONG_MS = 3400, TOAST_LONG_LEN = 75;
+const TOAST_WARN = /(ошибк|не удал|не получил|нельзя|недоступ|не найден|не поддерж|отсутств|проверьте|не удаётся|не может)/i;
+function toastDuration(message, options = {}) {
+  if (Number.isFinite(options?.duration) && options.duration > 0) return options.duration;
+  const text = String(message ?? "");
+  if (options?.type === "error" || options?.type === "warn" || TOAST_WARN.test(text) || text.length > TOAST_LONG_LEN) return TOAST_LONG_MS;
+  return TOAST_MS;
 }
+function createToastController(el, { setTimeoutFn = setTimeout, clearTimeoutFn = clearTimeout } = {}) {
+  let timer = 0, token = 0, drag = null, leaving = 0, duration = TOAST_MS;
+  const reset = () => { el.style.setProperty("--toast-dx", "0px"); el.style.setProperty("--toast-dy", "0px"); el.style.opacity = ""; el.classList.remove("toast-leaving", "toast-dragging"); };
+  const arm = ms => { clearTimeoutFn(timer); timer = setTimeoutFn(() => ctl.dismiss(), ms); };
+  const ctl = {
+    get timer() { return timer; }, get duration() { return duration; }, get dragging() { return Boolean(drag); },
+    show(message, options = {}) {
+      clearTimeoutFn(timer); clearTimeoutFn(leaving); token++; drag = null; reset();
+      duration = toastDuration(message, options);
+      el.textContent = String(message ?? "");
+      el.dataset.kind = duration === TOAST_LONG_MS ? "long" : "short";
+      el.hidden = false; arm(duration);
+    },
+    dismiss(dx = 0, dy = -28) {
+      clearTimeoutFn(timer); timer = 0; drag = null;
+      if (el.hidden) return;
+      const mine = ++token;
+      el.classList.remove("toast-dragging"); el.classList.add("toast-leaving");
+      el.style.setProperty("--toast-dx", dx + "px"); el.style.setProperty("--toast-dy", dy + "px"); el.style.opacity = "0";
+      leaving = setTimeoutFn(() => { if (mine === token) { el.hidden = true; reset(); } }, 160);
+    },
+    down(x, y) { if (el.hidden) return; clearTimeoutFn(timer); drag = { x, y, dx: 0, dy: 0 }; el.classList.add("toast-dragging"); },
+    move(x, y) {
+      if (!drag) return;
+      drag.dx = x - drag.x; drag.dy = Math.min(0, y - drag.y);
+      el.style.setProperty("--toast-dx", drag.dx + "px"); el.style.setProperty("--toast-dy", drag.dy + "px");
+      el.style.opacity = String(Math.max(0.15, 1 - Math.max(Math.abs(drag.dx) / 160, Math.abs(drag.dy) / 90)));
+    },
+    up() {
+      if (!drag) return "none";
+      const { dx, dy } = drag; drag = null;
+      if (dy < -24 || Math.abs(dx) > 40) { ctl.dismiss(dx > 40 ? 240 : dx < -40 ? -240 : 0, dy < -24 ? -60 : 0); return "swipe"; }
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) { ctl.dismiss(); return "tap"; }
+      reset(); arm(Math.min(duration, 1400)); return "snap";
+    },
+    cancel() { if (!drag) return; drag = null; reset(); arm(Math.min(duration, 1400)); }
+  };
+  return ctl;
+}
+function bindToastGestures(el, ctl) {
+  el.addEventListener("pointerdown", event => { if (event.button > 0) return; try { el.setPointerCapture(event.pointerId); } catch { /* не критично */ } ctl.down(event.clientX, event.clientY); });
+  el.addEventListener("pointermove", event => ctl.move(event.clientX, event.clientY));
+  el.addEventListener("pointerup", () => ctl.up());
+  el.addEventListener("pointercancel", () => ctl.cancel());
+}
+/* TOAST-END */
+let toastController = null;
+function notify(message, options = {}) {
+  const el = $("toast");
+  if (!toastController) { toastController = createToastController(el); bindToastGestures(el, toastController); }
+  toastController.show(message, options);
+}
+
+/* START-BEGIN */
+export function decideStartView({ bookCount = 0, lastBookKnown = false, progressCount = 0 } = {}) {
+  return lastBookKnown || progressCount > 0 || bookCount > 0 ? "reader" : "library";
+}
+/* START-END */
 
 function closeSheets() {
   document.querySelectorAll("dialog[open]").forEach(dialog => dialog.close());
@@ -260,6 +320,7 @@ async function start() {
   function updateMiniPlayer() {
     const visible = miniPlayerVisible({ playing: audio.playing, view });
     $("mini-player").hidden = !visible;
+    $("mini-player").dataset.playing = String(Boolean(audio.playing));
     if (!visible) return;
     const title = currentMeta?.chapters[indexAt(activeTime())]?.m4b_title || currentBook?.title || "Аудио";
     if ($("mini-title").textContent !== title) $("mini-title").textContent = title;
@@ -279,9 +340,69 @@ async function start() {
   }
   document.addEventListener("ear:immersive", event => setImmersiveHidden(event.detail?.hidden));
 
+  /* v1.1A: the Reading tab never shows an empty "pick a book" screen when a book is known. */
+  let autoOpening = false;
+  async function lastBookCandidates() {
+    const ids = [];
+    if (settings.lastBookId && library.find(settings.lastBookId)) ids.push(settings.lastBookId);
+    try {
+      const progress = (await storage.all("progress")).filter(item => library.find(item.book_id))
+        .sort((x, y) => (Number(y.updated_at) || 0) - (Number(x.updated_at) || 0));
+      for (const item of progress) ids.push(item.book_id);
+    } catch { /* fall back to the shelf order */ }
+    for (const book of library.books || []) ids.push(book.book_id);
+    return [...new Set(ids)];
+  }
+  async function autoOpenLast() {
+    if (currentBook || opening || autoOpening) return false;
+    autoOpening = true;
+    try {
+      const candidates = await lastBookCandidates();
+      if (!candidates.length) return false;
+      const holder = $("reader-content");
+      if (!currentBook && holder.querySelector(".empty-state")) holder.replaceChildren(make("p", "Открываем последнюю книгу…", "reader-loading ear-skeleton"));
+      for (const id of candidates) {
+        try { await openBook(id); if (currentBook) return true; } catch (error) { notify(error.message); }
+      }
+      if (!currentBook) holder.replaceChildren(make("p", "Выберите книгу на Полке.", "empty-state"));
+      return false;
+    } finally { autoOpening = false; }
+  }
+
+  /* v1.4А: the shelf lives in the top-left corner; the dock has only Book / Words / Profile. */
+  function updateShelfButton() {
+    const button = $("library-open"); if (!button) return;
+    const onShelf = view === "library";
+    const label = onShelf ? "← Назад к книге" : "Полка";
+    button.querySelector(".tb-shelf-label").textContent = label;
+    button.setAttribute("aria-label", onShelf ? "Назад к книге" : "Полка");
+    button.dataset.mode = onShelf ? "back" : "shelf";
+    const slot = button.querySelector(".tb-shelf-icon");
+    if (slot) { slot.replaceChildren(icon(onShelf ? "arrow-left" : "shelf", { size: 20 })); }
+    syncUpdateIndicator();
+  }
+  let updateHintDismissed = false, offlineApi = null;
+  function syncUpdateIndicator() {
+    const button = $("library-open"), dot = button?.querySelector(".tb-dot"), hint = $("update-hint");
+    const waiting = Boolean(offlineApi?.waiting);
+    if (dot) dot.hidden = !waiting;
+    button?.classList.toggle("has-update", waiting);
+    if (hint) hint.hidden = !waiting || updateHintDismissed || view === "library";
+  }
+  function bindOfflineIndicator(api) {
+    if (!api || offlineApi === api) return;
+    offlineApi = api; api.subscribe?.(syncUpdateIndicator); syncUpdateIndicator();
+  }
+  const updateHint = make("button", "Доступно обновление — на Полку", "update-hint");
+  updateHint.id = "update-hint"; updateHint.type = "button"; updateHint.hidden = true;
+  updateHint.addEventListener("click", () => { updateHintDismissed = true; navigate("library"); });
+  $("app").append(updateHint);
+  document.addEventListener("ear:offlineready", event => bindOfflineIndicator(event.detail));
+
   const VIEWS = ["library", "reader", "srs", "profile"];
   function navigate(nextView) {
     if (!VIEWS.includes(nextView)) return;
+    const previousView = view;
     view = nextView;
     for (const name of VIEWS) {
       $("view-" + name).hidden = name !== view;
@@ -292,10 +413,17 @@ async function start() {
       else button.removeAttribute("aria-current");
     });
     if (view !== "reader") $("app").classList.remove("immersive-hidden");
+    if (previousView !== view) {
+      const shown = $("view-" + view);
+      shown.classList.remove("view-enter"); void shown.offsetWidth; shown.classList.add("view-enter");
+      setTimeout(() => shown.classList.remove("view-enter"), 220);
+    }
+    updateShelfButton();
     updatePlayerVisibility();
     wake.update();
     if (view === "reader") {
       requestAnimationFrame(() => reader.sync(activeTime()));
+      autoOpenLast().catch(error => notify(error.message));
     }
     if (view === "library") {
       library.refresh().catch(error => notify(error.message));
@@ -419,11 +547,51 @@ async function start() {
     "midnight-glow": "#0b0c10", "editorial-light": "#ffffff"
   };
   let decorTheme = "";
+  let badgeShown = null;
+  function applyAppIcon() {
+    const def = APP_ICONS.find(item => item.id === settings.appIcon) || APP_ICONS[0];
+    const iconLink = $("app-icon-link"), manifestLink = $("app-manifest-link");
+    if (iconLink && iconLink.getAttribute("href") !== def.icon) iconLink.setAttribute("href", def.icon);
+    if (manifestLink && manifestLink.getAttribute("href") !== def.manifest) manifestLink.setAttribute("href", def.manifest);
+  }
+  function renderIconPicker() {
+    const host = $("setting-app-icon"); if (!host) return;
+    const items = APP_ICONS.map(def => {
+      const item = make("button", undefined, "icon-chip"); item.type = "button"; item.dataset.appIcon = def.id;
+      item.setAttribute("role", "radio"); item.setAttribute("aria-checked", String(settings.appIcon === def.id)); item.setAttribute("aria-label", def.name);
+      const image = make("img"); image.src = def.icon; image.alt = ""; image.width = 48; image.height = 48; image.decoding = "async";
+      item.append(image, make("span", def.name));
+      item.addEventListener("click", () => setAppearance({ appIcon: def.id }));
+      return item;
+    });
+    host.replaceChildren(...items);
+  }
+  async function updateBadge() {
+    try {
+      const nav = globalThis.navigator;
+      if (!nav) return;
+      if (!settings.appBadgeEnabled) { if (typeof nav.clearAppBadge === "function") await nav.clearAppBadge(); return; }
+      if (typeof nav.setAppBadge !== "function") return;
+      const count = Number(await window.earApp?.srs?.getDueCount?.("Все")) || 0;
+      if (count > 0) await nav.setAppBadge(Math.min(count, 99999));
+      else if (typeof nav.clearAppBadge === "function") await nav.clearAppBadge();
+    } catch { /* The badge is optional. */ }
+  }
+  document.addEventListener("ear:srsready", () => updateBadge());
+  document.addEventListener("ear:srschange", () => updateBadge());
   function applySettings() {
     settings = normalizeSettings(settings);
     const root = document.documentElement;
     root.dataset.theme = settings.theme;
-    root.dataset.font = settings.fontStyle;
+    root.dataset.font = settings.fontFamily;
+    root.dataset.textAlign = settings.textAlign;
+    root.dataset.margins = settings.textMargins;
+    root.dataset.paragraph = settings.paragraphStyle;
+    root.dataset.weight = String(settings.fontWeight);
+    root.dataset.hyphenation = String(settings.hyphenation);
+    root.dataset.readingMode = settings.readingMode;
+    $("app").dataset.readingMode = settings.readingMode;
+    root.style.setProperty("--font-weight", String(settings.fontWeight));
     root.dataset.speakers = String(settings.speakers);
     root.dataset.simplified = String(settings.simplified);
     root.dataset.immersive = String(settings.immersiveScroll);
@@ -437,7 +605,19 @@ async function start() {
     }
 
     $("setting-theme").value = settings.theme;
-    $("setting-font-style").value = settings.fontStyle;
+    $("setting-font-family").replaceChildren(fontPicker(document, settings.fontFamily, id => setAppearance({ fontFamily: id })));
+    $("setting-text-align").value = settings.textAlign;
+    $("setting-text-margins").value = settings.textMargins;
+    $("setting-paragraph-style").value = settings.paragraphStyle;
+    $("setting-font-weight").value = String(settings.fontWeight);
+    $("setting-hyphenation").checked = settings.hyphenation;
+    $("setting-reading-mode").value = settings.readingMode;
+    $("setting-progress-scope").value = settings.progressScope;
+    $("setting-progress-unit").value = settings.progressUnit;
+    $("setting-app-badge").checked = settings.appBadgeEnabled;
+    renderIconPicker();
+    applyAppIcon();
+    if (badgeShown !== settings.appBadgeEnabled) { badgeShown = settings.appBadgeEnabled; updateBadge(); }
     $("setting-font").value = settings.fontSize;
     $("font-value").textContent = settings.fontSize + " px";
     $("setting-line").value = settings.lineHeight;
@@ -724,8 +904,18 @@ async function start() {
   });
 
   document.querySelectorAll("[data-view]").forEach(button => {
-    button.addEventListener("click", () => navigate(button.dataset.view));
+    button.addEventListener("click", () => {
+      const target = button.dataset.view;
+      if (target === "reader" && view === "reader") {
+        /* Repeated tap on «Книга»: scroll back to the current place, otherwise highlight the reading modes. */
+        const back = $("return-current");
+        if (back && !back.hidden) back.click(); else api.reading?.pulseModes?.();
+        return;
+      }
+      navigate(target);
+    });
   });
+  $("library-open").addEventListener("click", () => navigate(view === "library" ? "reader" : "library"));
 
   $("toc-open").addEventListener("click", () => {
     openSheet("bottom-sheet-toc");
@@ -748,7 +938,15 @@ async function start() {
 
   const controls = [
     ["setting-theme", "theme", element => element.value],
-    ["setting-font-style", "fontStyle", element => element.value],
+    ["setting-text-align", "textAlign", element => element.value],
+    ["setting-text-margins", "textMargins", element => element.value],
+    ["setting-paragraph-style", "paragraphStyle", element => element.value],
+    ["setting-font-weight", "fontWeight", element => Number(element.value)],
+    ["setting-hyphenation", "hyphenation", element => element.checked],
+    ["setting-reading-mode", "readingMode", element => element.value],
+    ["setting-progress-scope", "progressScope", element => element.value],
+    ["setting-progress-unit", "progressUnit", element => element.value],
+    ["setting-app-badge", "appBadgeEnabled", element => element.checked],
     ["setting-immersiveScroll", "immersiveScroll", element => element.checked],
     ["setting-font", "fontSize", element => Number(element.value)],
     ["setting-line", "lineHeight", element => Number(element.value)],
@@ -858,7 +1056,7 @@ async function start() {
   document.addEventListener("visibilitychange", () => {
     saveProgress();
     wake.update();
-    if (!document.hidden) updateUI(true);
+    if (!document.hidden) { updateUI(true); updateBadge(); }
   });
 
   window.addEventListener("pagehide", () => {
@@ -1072,13 +1270,7 @@ async function start() {
       swatch.addEventListener("click", () => setAppearance({ theme: theme.id }));
       strip.append(swatch);
     }
-    const toggle = make("div", undefined, "font-toggle");
-    for (const font of FONT_STYLES) {
-      const item = make("button", font.name); item.type = "button"; item.dataset.fontPick = font.id;
-      item.setAttribute("aria-pressed", String(settings.fontStyle === font.id));
-      item.addEventListener("click", () => setAppearance({ fontStyle: font.id }));
-      toggle.append(item);
-    }
+    const toggle = fontPicker(document, settings.fontFamily, id => setAppearance({ fontFamily: id }), true);
     mood.append(strip, toggle);
     profileRoot.replaceChildren(card, mood);
   }
@@ -1095,6 +1287,25 @@ async function start() {
     closeSheets,
     showWordSheet,
     notify,
+    get settings() { return { ...settings }; },
+    updateSettings(patch) { Object.assign(settings, patch); applySettings(); return persistSettings(); },
+    get currentBook() { return currentBook; },
+    get meta() { return currentMeta; },
+    get cover() { return currentCover; },
+    get view() { return view; },
+    activeTime: () => activeTime(),
+    indexAt: index => indexAt(index),
+    goChapter,
+    saveProgress: () => saveProgress(),
+    autoOpenLast,
+    /* Reading mode "read": remember where the user scrolled to, without starting audio. */
+    setReadPosition(ms) {
+      if (!currentBook || opening || !Number.isFinite(ms)) return;
+      textTimeMs = ms; reader.lastTime = ms;
+      if (audio.loaded && !audio.playing) audio.seekMs(ms, { manual: false });
+      saveProgress();
+    },
+    updateBadge,
     registerWordHandler(callback) {
       if (typeof callback !== "function") {
         throw new TypeError("Обработчик слова должен быть функцией.");
@@ -1140,7 +1351,23 @@ async function start() {
   }
 
   window.earApp = api;
+  updateShelfButton();
+  if (api.offline) bindOfflineIndicator(api.offline);
   emit("ear:ready", api);
+
+  /* v1.4А: start straight in the current book (no autoplay, section 14); an empty shelf opens the Shelf. */
+  try {
+    const progressCount = (await storage.all("progress").catch(() => [])).filter(item => library.find(item.book_id)).length;
+    const startView = decideStartView({
+      bookCount: library.books?.length || 0,
+      lastBookKnown: Boolean(settings.lastBookId && library.find(settings.lastBookId)),
+      progressCount
+    });
+    if (view === "library" && !currentBook) {
+      if (startView === "reader") navigate("reader");
+      else { navigate("library"); }
+    }
+  } catch (error) { notify("Не удалось открыть последнюю книгу: " + error.message); }
 }
 
 start().catch(error => {

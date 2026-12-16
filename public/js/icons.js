@@ -14,6 +14,33 @@ export const FONT_STYLES = Object.freeze([
   { id: "serif", name: "Книжный" },
   { id: "sans", name: "Современный" }
 ]);
+export const FONT_FAMILIES = Object.freeze([
+  { id: "literata", name: "Literata", note: "Книжный", css: "'Literata', Georgia, serif" },
+  { id: "lora", name: "Lora", note: "Винтажный · Rusty Lake", css: "'Lora', Georgia, serif" },
+  { id: "merriweather", name: "Merriweather", note: "Плотный · OLED", css: "'Merriweather', Georgia, serif" },
+  { id: "inter", name: "Inter", note: "Современный", css: "'Inter', system-ui, sans-serif" },
+  { id: "jetbrains", name: "JetBrains Mono", note: "Печатная машинка · Paradox", css: "'JetBrains Mono', ui-monospace, monospace" }
+]);
+export const APP_ICONS = Object.freeze([
+  { id: "default", name: "Исходная", icon: "./icons/icon.svg", manifest: "./manifest.webmanifest" },
+  { id: "raven", name: "Ворон", icon: "./icons/icon-raven.svg", manifest: "./manifest-raven.webmanifest" },
+  { id: "cube", name: "Чёрный куб", icon: "./icons/icon-cube.svg", manifest: "./manifest-cube.webmanifest" },
+  { id: "monolith", name: "Монолит", icon: "./icons/icon-monolith.svg", manifest: "./manifest-monolith.webmanifest" },
+  { id: "wave", name: "Ночная волна", icon: "./icons/icon-wave.svg", manifest: "./manifest-wave.webmanifest" },
+  { id: "editorial", name: "Минимализм", icon: "./icons/icon-editorial.svg", manifest: "./manifest-editorial.webmanifest" }
+]);
+/* Builds a labelled radio-style picker. onPick(id) is called on tap. Text only (textContent). */
+export function fontPicker(doc, current, onPick, compact = false) {
+  const row = doc.createElement("div"); row.className = "font-picker" + (compact ? " is-compact" : ""); row.setAttribute("role", "radiogroup"); row.setAttribute("aria-label", "Шрифт книги");
+  for (const font of FONT_FAMILIES) {
+    const b = doc.createElement("button"); b.type = "button"; b.className = "font-chip"; b.dataset.fontPick = font.id; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(current === font.id)); b.setAttribute("aria-pressed", String(current === font.id));
+    const sample = doc.createElement("span"); sample.className = "font-sample"; sample.textContent = "Aa"; sample.style.fontFamily = font.css;
+    const name = doc.createElement("span"); name.className = "font-name"; name.textContent = font.name;
+    const note = doc.createElement("span"); note.className = "font-note"; note.textContent = font.note;
+    b.append(sample, name, note); b.addEventListener("click", () => onPick(font.id)); row.append(b);
+  }
+  return row;
+}
 
 const P = (d, extra = {}) => ["path", { d, ...extra }];
 const C = (cx, cy, r, extra = {}) => ["circle", { cx, cy, r, ...extra }];
@@ -22,6 +49,8 @@ const FILL = { fill: "currentColor", stroke: "none" };
 
 export const ICONS = Object.freeze({
   library: [P("M4.5 4v16M9 4v16"), P("M13.2 5.6l4.1-1.2 3.4 14.9-4.1 1.2z")],
+  shelf: [R(4, 3.8, 16, 4.6, 1.3), R(5.5, 9.7, 13, 4.6, 1.3), R(3.5, 15.6, 17, 4.6, 1.3), P("M7.5 6.1h4M9 12h4M6.5 17.9h5")],
+  "arrow-left": [P("M19 12H5.5"), P("M11 6l-6 6 6 6")],
   reader: [P("M3 5.5c3-1 6-1 9 1 3-2 6-2 9-1V19c-3-1-6-1-9 1-3-2-6-2-9-1z"), P("M12 6.5V20")],
   words: [R(4, 8, 12, 12, 2), P("M8 4.5h11a1 1 0 0 1 1 1V16")],
   profile: [C(12, 8.2, 3.7), P("M5 20c0-3.700 3.100-6 7-6s7 2.300 7 6")],

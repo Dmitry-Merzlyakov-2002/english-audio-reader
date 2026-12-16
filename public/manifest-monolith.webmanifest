@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "Ночной аудиоридер",
+  "short_name": "Аудиоридер",
+  "description": "Чтение и прослушивание английских книг перед сном · иконка «Огненный монолит»",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#000000",
+  "background_color": "#000000",
+  "icons": [
+    {
+      "src": "./icons/icon-monolith.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

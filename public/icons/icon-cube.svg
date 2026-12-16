@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Чёрный куб">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="46%" r="55%"><stop offset="0" stop-color="#c89d54" stop-opacity="0.55"/><stop offset="1" stop-color="#c89d54" stop-opacity="0"/></radialGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a3a42"/><stop offset="1" stop-color="#16161a"/></linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c1c22"/><stop offset="1" stop-color="#08080a"/></linearGradient>
+    <linearGradient id="right" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#101014"/><stop offset="1" stop-color="#000"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#050507"/>
+  <rect width="512" height="512" fill="url(#glow)"/>
+  <g stroke-linejoin="round">
+    <path d="M256 92 L408 180 L256 268 L104 180Z" fill="url(#top)" stroke="#c89d54" stroke-width="6"/>
+    <path d="M104 180 L256 268 L256 438 L104 350Z" fill="url(#left)" stroke="#c89d54" stroke-width="6"/>
+    <path d="M408 180 L256 268 L256 438 L408 350Z" fill="url(#right)" stroke="#c89d54" stroke-width="6"/>
+  </g>
+  <path d="M256 268 V438" stroke="#e9d6a4" stroke-width="3" opacity="0.5"/>
+  <path d="M150 190 L256 130 L362 190" fill="none" stroke="#e9d6a4" stroke-width="3" opacity="0.35"/>
+  <circle cx="256" cy="180" r="22" fill="none" stroke="#c89d54" stroke-width="5"/>
+  <path d="M240 180 Q256 164 272 180 Q256 196 240 180Z" fill="#c89d54"/>
+  <circle cx="256" cy="180" r="5" fill="#050507"/>
+  <path d="M60 460 H452" stroke="#c89d54" stroke-width="2" opacity="0.4"/>
+</svg>

@@ -3860,3 +3860,414 @@ SHELL_CACHE v10-1 и 26 путей, побайтный префикс разде
 Блока 9А в песочнице отсутствовали): сцена открытия, вкладка «Дела», карта пути, карманный экран, чипы погоды, слой
 на Полке и реальный AudioContext для погод. Android Back, реальная вибрация, поведение на Samsung и живое звучание остаются
 ручной приёмкой.
+
+
+## 24. Релиз v1.1А — Три режима чтения, офлайн-шрифты .woff2, типографика, иконки и фиксы вёрстки
+
+### 24.1. Границы релиза
+
+Изменены: public/index.html, public/sw.js, public/js/offline.js, public/js/storage.js, public/js/app.js,
+public/js/icons.js, public/js/profile.js, public/css/layout.css, reader.css, learning.css, profile.css, themes.css;
+добавлены public/js/reading.js, public/css/reading.css, 5 иконок public/icons/icon-*.svg и 5 манифестов
+public/manifest-*.webmanifest. Не менялись: audio.js, library.js, reader.js, zip.js, dictionary.js, srs.js, art.js, sound.js,
+fonts.css, public/data/ и сами файлы public/fonts/*.woff2 (в архив релиза они не входят). Разделы 1–23 сохранены побайтно.
+Новый модуль reading.js работает только через публичный window.earApp и события; в app.js добавлены аксессоры api
+(settings, updateSettings, currentBook, meta, cover, view, activeTime, indexAt, goChapter, saveProgress, autoOpenLast,
+setReadPosition, updateBadge). Динамические строки вставляются только через textContent / createElement(NS).
+
+### 24.2. Исправления вёрстки
+
+- Шапка (.topbar) получила сплошной фон var(--bg) и нижнюю линию: прокрученное содержимое Профиля и Чтения больше не
+  просвечивает под угловыми кнопками «Звук» и «Настройки» и не налезает на выбор тем.
+- Карточка «Ранг»: заголовок и ряд из 3 медальонов теперь отдельные строки (grid); ряд — flex-wrap, max-width: 100%,
+  overflow: hidden; на 320–412 px медальоны не выходят за карточку.
+- «Старый телевизор»: загадка выводится HTML-слоем .tv-screen-text строго по координатам стекла (x12 y18 w30 h26 из 64),
+  шрифт 8 px, overflow: hidden, word-wrap: break-word; SVG-текст art.js скрыт. Слой считается от размера 220 px, у svg обнулены padding/border.
+- Шторка «Ещё»: все кнопки #bottom-sheet-more (включая вставленные learning.js «Словарь главы» и «Закладки») выровнены
+  по левому краю: justify-content: flex-start; text-align: left; одинаковые отступы и колонка иконок.
+- Чтение: шапка и плеер непрозрачны; #view-reader заканчивается над плеером (padding-bottom: var(--player-h)), поэтому
+  текст не уходит под полосу прогресса; кнопка «К текущему месту» стоит выше плеера, а пока она видна, область текста
+  дополнительно сокращается на 52 px (:has), чтобы не перекрывать последнюю строку. Высоты плеера и шапки измеряет reading.js
+  (--player-h, --topbar-h). Внутренний нижний отступ #reader-scroll уменьшен до 30vh: border-box контейнер не может быть ниже суммы своих
+  padding, из-за чего прежний отступ player-h + 40vh заходил под плеер.
+
+### 24.3. Режимы чтения (settings/app.readingMode)
+
+"sync" (по умолчанию) — прежний синхронный режим. "listen" — полноэкранный плеер: обложка с ambient-свечением из доминантных
+цветов (в rammstein на чистом #000000 с огненным отблеском), название и автор, сегментированная шкала книги по главам
+(ширина сегмента ~ длительности; «X% книги» и «осталось Ч:ММ:СС» с учётом скорости; тап по шкале открывает главу),
+переключатель глав «‹ Глава N из M · Название ›» (центр открывает Оглавление), полоса главы с «мм:сс» / «-мм:сс», кнопка ▶/⏸ и
+±15 с, капсула: Таймер сна (остаток), Скорость (цикл 0.8–1.2), Закладка (app.learning.bookmark), Петля фразы
+(audio.setChunkLoop), Звуковая погода (окно «Звук и погода»). "read" — плеер скрыт, нижняя тонкая строка прогресса, в конце
+главы кнопки перехода; запуск режима ставит звук на паузу. Переключатель «Слушать · Вместе · Читать» стоит под шапкой Чтения.
+
+Строка прогресса по тапу циклично меняет формат и сохраняет его: % главы → страницы главы («Стр. 3 из 7 · гл. 3») → % книги →
+страницы книги («Стр. 58 из 380»). Поля settings/app: progressScope ("chapter" | "book") и progressUnit ("percent" | "pages");
+те же значения выбираются в Настройках → Внешний вид и чтение. Виртуальная страница = 250 слов; слова главы берутся из
+meta.chapters[].word_count (иначе измеряются по загруженной главе, иначе оцениваются по длительности), минимум 1 страница на главу.
+Положение внутри главы считается по первому чанку выше «линии чтения» (25% высоты) и словам до него; после паузы прокрутки
+(700 мс) позиция сохраняется через api.setReadPosition без запуска аудио.
+
+### 24.4. Автооткрытие последней книги
+
+Нажатие вкладки «Чтение» без открытой книги вызывает autoOpenLast(): settings.lastBookId → книга с самым свежим
+progress.updated_at → первая книга библиотеки (по очереди, если открытие не удалось). Позиция восстанавливается из progress;
+openBook по-прежнему ставит audio.pause() и никогда не вызывает play (раздел 14).
+
+### 24.5. Шрифты и типографика
+
+settings/app.fontFamily: "literata" (по умолчанию) | "lora" | "merriweather" | "inter" | "jetbrains". Миграция: fontStyle "serif" → "literata",
+"sans" → "inter"; явный fontFamily главнее. normalizeSettings по-прежнему возвращает fontStyle ("sans" для inter/jetbrains, иначе "serif") для
+старых бэкапов. Атрибут <html data-font> равен идентификатору шрифта; css/fonts.css подключается перед themes.css и ссылается на
+./fonts/f01–f10.woff2 (Inter f01–f02, JetBrains Mono f03–f04, Literata f05–f06, Lora f07–f08, Merriweather f09–f10; начертания 400 и 600/700).
+Средняя плотность 500 имитируется тонким text-stroke поверх начертания 400, так как среднего начертания в пакете нет.
+Новые поля: textAlign ("justify" | "left" | "center" | "right"; по умолчанию justify), textMargins ("narrow" | "medium" | "wide"),
+paragraphStyle ("spacing" | "indent"), fontWeight (400 | 500 | 600), hyphenation (boolean, по умолчанию true). Текст книги получает
+lang="en", hyphens: auto и -webkit-hyphens: auto; заголовки, переводы и вставки learning.js не выравниваются по ширине и не переносятся.
+Выбор шрифта (5 карточек «Aa») показан в Профиле (компактно) и в #settings-group-appearance; id старого select setting-font-style удалён.
+
+### 24.6. Бейдж и иконки приложения
+
+settings/app.appBadgeEnabled (по умолчанию true; тумблер #setting-app-badge в #settings-group-study). При наличии
+navigator.setAppBadge значок показывает app.srs.getDueCount("Все") при старте, по ear:srsready, ear:srschange, visibilitychange и смене
+настройки; при выключении или нулевом значении вызывается clearAppBadge (всё в try/catch).
+settings/app.appIcon: "default" | "raven" | "cube" | "monolith" | "wave" | "editorial". Пять SVG (viewBox 0 0 512 512, без шрифтов и внешних
+ссылок) и пять манифестов (start_url "./", scope "./", id "./"). Ряд из 6 превью лежит в #settings-group-appearance; выбор сразу
+меняет #app-icon-link и #app-manifest-link. Подсказка: «Для смены ярлыка на рабочем столе Samsung нажмите ⋮ в Chrome →
+«Добавить на главный экран»». Уже установленный ярлык браузер не обновляет сам.
+
+### 24.7. Service Worker и офлайн-пакет
+
+SHELL_CACHE = "ear-shell-v11a-1" (sw.js и offline.js); DATA_CACHE = "ear-data-v7b-1" и EXT_CACHE = "ear-dict-ext-v7b-1" не менялись,
+ear-data-v5-1 по-прежнему удаляется. Список App Shell одинаков в обоих файлах: прежние 26 путей + fonts.css, reading.css, reading.js,
+10 файлов ./fonts/f01–f10.woff2, 5 иконок и 5 манифестов (49 путей; ./data/library.json остаётся последним).
+
+### 24.8. Проверки
+
+Node: синтаксис JS, парность скобок CSS, нормализация и миграции настроек, расчёт страниц и четырёх форматов прогресса, цикл формата,
+позиция по чанкам, идентичность списков sw.js/offline.js и наличие всех woff2 из блока FONT FILES, валидность 5 SVG и 5 манифестов,
+сохранность прежних id и селекторов для dictionary/srs/learning/profile, автооткрытие без play. Реальный Chromium (360×780, 320×640, 412×915)
+на синтетической книге из 3 глав: автооткрытие, выравнивание текста, поля, красная строка, вес, автопереносы, три режима с реальным
+аудио (воспроизведение, ±15 с, скорость, таймер сна, петля, переход глав), строка прогресса и её сохранение, шрифты, иконки, бейдж,
+шторка «Ещё», карточка ранга и экран телевизора. Не проверялись: реальные файлы .woff2 (в песочнице их нет, работал системный
+шрифт), Samsung Internet, настоящий бейдж и установка ярлыка, звучание, закладки при работающем SRS.
+
+## 25. Релиз v1.1Б — Тренажёр EWA + Tinder-свайпы, разбор связок и совместимость обновления
+
+Состав поставки (6 файлов): public/js/srs.js, public/css/srs.css, public/index.html, public/js/offline.js, public/sw.js, DATA_CONTRACT.md.
+Разделы 1–24 не менялись. app.js, storage.js, learning.js, profile.js, dictionary.js и прочие модули не затрагивались.
+
+### 25.1. Совместимость обновления с Service Worker v10-1
+
+В public/index.html внутри #settings-group-appearance (в начале .settings-body) возвращена скрытая заглушка
+<select id="setting-font-style" hidden aria-hidden="true" tabindex="-1"> с опциями serif (selected) и sans. Старый app.js из кэша ear-shell-v10-1
+обращается к этому id; без него он падал и не показывал баннер «Обновить». Других правок index.html нет.
+
+### 25.2. Кэши
+
+SHELL_CACHE = "ear-shell-v11b-1" одновременно в sw.js и offline.js. DATA_CACHE = "ear-data-v7b-1" и EXT_CACHE = "ear-dict-ext-v7b-1" не менялись.
+Список App Shell — те же 49 путей, порядок сохранён (./data/library.json последний).
+
+### 25.3. Настройка settings/srs.gradeMode
+
+"swipe" | "classic", по умолчанию "swipe". Проверяется normalizeSRSSettings и validateBackup (старые бэкапы без поля получают "swipe"),
+попадает в полный JSON-бэкап как часть записи settings/srs. Переключение: «Настройки тренажёра → Режим оценки» и иконка в шапке учёбы
+(service.setGradeMode(mode) — сохраняет без сброса Undo). Новый публичный метод earApp.srs.setGradeMode; прежние методы и экспорты сохранены,
+добавлены экспорты: SWIPE, swipeIntent, swipeStamp, swipeOutcome, swipeTransform, shuffle, PHRASE_STOPWORDS, phraseParts, clearPhraseCache,
+buildPhraseBreakdown, FALLBACK_EN, FALLBACK_RU, posClass, meaningIn, buildQuizOptions, buildPairsRound, wordcraftLetters, createWordcraft.
+
+### 25.4. Экран учёбы
+
+#srs-study-v8: height 100dvh, flex-column. Шапка (flex 0 0 auto: ×, статистика, компактная иконка ↩ с title «Отменить последнюю оценку», иконка режима оценки, «Уже знаю»),
+карточка (flex 1 1 auto; min-height 0; overflow-y auto), нижняя панель (flex 0 0 auto). При раскрытии слово, IPA и контекст существуют в одном экземпляре
+(скрытые элементы показываются, а не создаются заново), ниже появляется блок ответа. Для active-карточки с cloze пропуск заменяется целым контекстом.
+Тап по карточке до ответа раскрывает ответ.
+
+Режим "swipe": Pointer Events, touch-action: pan-y, свайп активируется при |dx| > 14 и |dx| > |dy|·1.35; transform translateX(dx) rotate(dx·0.04deg);
+при dx > 28 зелёная подсветка и штамп «ПОМНЮ», при dx < -28 коралловая и «СНОВА»; срабатывание при |dx| ≥ 85 или быстром смахе (|dx| ≥ 40, |v| ≥ 0.55 px/мс).
+Вправо — rate(key, "good"), влево — rate(key, "again"); при недоборе карточка пружинит назад. Звук playUi("flip") и vibrate("pocket") при вылете карточки
+(звук оценки играет profile.js по ear:srschange). Внизу «✕ Забыл» и «✓ Помню» с интервалами и «Показать ответ». Режим "classic": Снова / Трудно / Хорошо / Легко.
+
+Экран «Сессия завершена»: центровка по обеим осям, SVG-знак, строка «Пройдено: N · 🔥 X дн. · Освоено: M», кнопки «К колодам» и (если есть новые) «Ещё +5 новых» одинаковой ширины (max-width 280px).
+
+### 25.5. Разбор связок без en_def
+
+buildPhraseBreakdown(card, dictionary, {cache, isCurrent, max=4}) после раскрытия ответа: сначала вложенные двухсловные глагольные связки (слово + частица, например «patch up»),
+затем значимые слова (без a, an, the, to, of, in, on, at, for, with, by, and, or, my, your, his, her, its, our, their, one's, someone, somebody); запросы
+app.dictionary.lookupWord(part, { includeRu: false, includeExt: false }). Кэш в RAM (Map), защита от гонок через isCurrent. Блок «Разбор частей (EN)»;
+кнопка «Показать перевод (RU)» всегда видима; если частей нет — русский перевод раскрывается сразу. Данные выводятся через textContent.
+
+### 25.6. Тренировка как в EWA (#srs-ewa-v11b)
+
+Три плитки под колодами работают с выбранной колодой. Оценки ставятся через service.rate, расписание FSRS не менялось. Если нет просроченных карточек,
+берутся до 10 ближайших по сроку (досрочная оценка).
+- Выбор (1 из 4): 4 уникальных варианта; ложные — из карточек пользователя (приоритет той же pos), затем из встроенного резерва (по 24 EN и RU на n/v/adj/phr). Верно — good, ошибка — again.
+- Пары: 5 слов и 5 значений, переключатель EN/RU; без ошибки good, с ошибкой again; нужно ≥ 3 карточек.
+- Собери слово: слоты и плитки, пробелы/дефисы автоматически, 2 буквы-отвлекалки при ≤ 7 буквах, подсказка; слова > 20 букв пропускаются. good / hard (с подсказками) / again (показать слово).
+
+### 25.7. Проверки
+
+Node: синтаксис srs.js, парность скобок и разбор srs.css, сохранность прежних экспортов, gradeMode и бэкап, пороги свайпа, резерв, Quiz при 1 карточке, Memento, Wordcraft, разбор «patch up a wound», кэш и отмена, идентичность списков sw.js/offline.js и 49 путей, побайтное сохранение разделов 1–24.
+Chromium 360×780 (синтетическое приложение): раскрытие без дублей, прокрутка карточки, свайпы вправо/влево, пружина, тап, Undo, переключение режима, конец сессии, три игры.
+Не проверялись: реальный Samsung/Android, звук profile.js вместе с EWA, реальный словарь v2.
+
+## 26. Релиз v1.2 — ИИ-репетитор на полях (BYOK, фиксированные блоки и кэш ear_ai_cache_db)
+
+### 26.1. Состав и границы
+
+Добавлены: public/js/ai_tutor.js, public/css/ai_tutor.css. Изменены: public/index.html (ровно две строки:
+link ./css/ai_tutor.css после profile.css и script type="module" ./js/ai_tutor.js после profile.js),
+public/js/offline.js и public/sw.js (SHELL_CACHE = "ear-shell-v12-1", App Shell — 51 путь, ./data/library.json последний),
+DATA_CONTRACT.md (этот раздел). Разделы 1–25 не изменены. DATA_CACHE = "ear-data-v7b-1" и EXT_CACHE = "ear-dict-ext-v7b-1" сохранены.
+Схема ear_pwa_db v1 не менялась. Остальные модули не затронуты; заглушка #setting-font-style сохранена.
+
+Группа настроек #settings-group-ai, переключатель в #bottom-sheet-more и dialog#dialog-ai-note создаются из ai_tutor.js
+(index.html не получает другой разметки). Модуль стартует сразу при window.earApp, иначе один раз по ear:ready;
+публикует window.earApp.aiTutor и событие ear:aitutorready (detail = API).
+
+### 26.2. Хранилища
+
+1. API-ключи: localStorage["ear_ai_keys_v1"] = { geminiKey, groqKey, openrouterKey }. Не пишутся в ear_pwa_db,
+   не попадают в полный JSON-бэкап и в экспорт ИИ-заметок.
+2. Настройки: ear_pwa_db → settings → { key: "ai", value: { enabled, level, minPriority, nightHide, explainLang,
+   models{geminiMain, groqMain, openrouterMain, geminiLite}, ignoredPatterns[до 300] } }. Запись сериализована
+   (перечитывание перед merge, как LearningStore); после ear:srschange с action === "import" настройки перечитываются.
+3. Кэш: отдельная IndexedDB ear_ai_cache_db v1.
+   - blocks (keyPath key): "${bookId}:${chapterId}:b${blockIndex}:${level}" → {key, book_id, chapter_id, block_index, level, notes[], provider, model, created_at}.
+   - phrases (keyPath key): "${bookId}:${chapterId}:${chunkId}:${level}:${explainLang}" → {key, book_id, chapter_id, chunk_id, level, note, created_at}.
+   Проанализированный блок повторно не запрашивается и показывается офлайн.
+4. Экспорт/импорт: ear_ai_notes_YYYY-MM-DD.json {schema:"ear_ai_notes", version:1, blocks[], phrases[]} без ключей;
+   импорт — merge с валидацией структуры (лимит 25 МБ); «Очистить кэш ИИ» — с подтверждением.
+
+### 26.3. Блоки и очередь
+
+buildChapterBlocks(chunks): chapter_header пропускается; блок — до 12 чанков или ~420 слов, границы по чанкам;
+blockIndex зависит только от структуры главы. В промпт входят целевые чанки «[chunk_id] (speaker): text» и до 3 предыдущих
+чанков «CONTEXT ONLY — DO NOT ANNOTATE». Очередь: текущий блок N и N+1, последовательно, пауза 3.5 с после сетевого запроса,
+debounce прокрутки 2 с, AbortController при смене главы/книги/ухода из «Чтения».
+Полный сон (нет запросов): readingMode === "listen", enabled === false, nightHide, «Ночное подглядывание», вне вкладки reader,
+нет ключей, офлайн. Закэшированные точки в офлайне показываются (кроме listen / nightHide / enabled === false).
+
+### 26.4. Каскад провайдеров
+
+Gemini Main (generateContent, responseMimeType application/json, safetySettings BLOCK_NONE по 4 категориям) → Groq (json_object, Bearer) →
+OpenRouter (если есть ключ) → Gemini Lite (последним). Пропуск провайдеров без ключа; таймаут 18 с; при ошибке, HTTP, невалидном JSON — следующее звено;
+HTTP 429 ставит звено на локальный cooldown 60 с. parseAiJson извлекает JSON из ```json …``` и из текста вокруг, отбрасывает невалидные заметки.
+Схема заметки: {chunk_id, quote, type, pattern_tag, priority 1..10, tone_tag?, hook, explanation, contrast?, simplify_en?, xray?{core, modifiers[]}, pattern?{template, examples_en[]}}.
+simplify_en, pattern.* — всегда английский; hook, explanation, contrast, tone_tag — русский (или английский при explainLang === "en").
+
+### 26.5. Интерфейс
+
+- Точки: класс .ai-gutter-on на #reader-content (левый отступ ~18 px), одна кнопка .ai-margin-dot на чанк (цифра при 2–3 заметках),
+  фильтр priority >= minPriority и !ignoredPatterns на клиенте без сети. Подчёркиваний в тексте нет; на нераскрытых размытых абзацах точки скрыты.
+- dialog#dialog-ai-note.bottom-sheet закрывается Android Back через OverlayHistory. Автопауза/продолжение — по правилам dictionary.js
+  (пауза только при audio.playing и dictionary.options.autoPauseOnWordTap; продолжение, если пользователь сам не трогал паузу/перемотку/главу).
+- «+ В колоду IELTS»: app.dictionary.saveCard({lemma: template, surface: quote, en_def, en_example, context, context_ru, translation: hook,
+  book_id, chapter_id, chunk_id, audio_start_ms, audio_end_ms, tags: ["IELTS"]}).
+- «Я это знаю»: pattern_tag добавляется в settings/ai.ignoredPatterns, точки скрываются, шторка закрывается.
+- Кнопка «✦ Разобрать эту фразу (ИИ)» добавляется MutationObserver в #bottom-sheet-word (inline, без второго dialog; dictionary.js не изменён).
+- Все тексты ИИ вставляются через createElement/textContent; innerHTML не используется.
+
+### 26.6. Проверки
+
+Синтаксис node --check, автотесты Node (блоки, каскад, 429 cooldown, BLOCK_NONE, parseAiJson, фильтры, сон очереди, разделение хранилищ,
+saveCard с таймкодами, SHELL_CACHE/51 путь, сохранность разделов 1–25) выполнены вне архива. Не проверялись: реальные API-ключи/квоты провайдеров,
+Samsung/Android Chrome с Back и аудио.
+
+## 27. Релиз v1.3 — Выход в актив (микро-пересказ главы), Connected Speech 0.80× и культурные сноски
+
+### 27.1. Границы
+
+Изменены: public/js/ai_tutor.js, public/css/ai_tutor.css, public/js/offline.js и public/sw.js (только SHELL_CACHE = "ear-shell-v13-1";
+App Shell прежние 51 путь в том же порядке, ./data/library.json последний; DATA_CACHE = "ear-data-v7b-1", EXT_CACHE = "ear-dict-ext-v7b-1"),
+DATA_CONTRACT.md (этот раздел). index.html и остальные модули не менялись; разделы 1–26 сохранены. Все публичные методы
+window.earApp.aiTutor и событие ear:aitutorready сохранены; добавлены importNotes(obj, opts) и slowPlayback. Ключи — localStorage ear_ai_keys_v1,
+настройки — settings/ai (без изменений). Тексты ИИ и пользователя вставляются только через createElement/createTextNode/textContent.
+
+### 27.2. ear_ai_cache_db v2
+
+Версия 2. onupgradeneeded вызывает upgradeAiDb(db, oldVersion): создаёт только отсутствующие stores; blocks и phrases не удаляются и не очищаются.
+Новый store recaps (keyPath "key"): ключ "${bookId}:${chapterId}:${level}" →
+{key, book_id, chapter_id, level, task:{question, target_words[]}, answer, review?:{praise[], native_version, fixes[{original, better, reason}], useful_pattern?{template, examples_en[]}}, explain_lang, created_at, updated_at}.
+Записи Connected Speech лежат в phrases под ключом "cs:${bookId}:${chapterId}:${chunkId}:${explainLang}":
+{key, book_id, chapter_id, chunk_id, explain_lang, cs:{connected_text, items[{type, fragment, ipa, note}]}, created_at}.
+type: linking | elision | assimilation | weak_form; 1–5 явлений.
+«Очистить кэш ИИ» очищает все три stores. Экспорт ear_ai_notes теперь version 2 (blocks, phrases, recaps, без ключей); импорт принимает version 1 и 2.
+
+### 27.3. Выход в актив
+
+Сворачиваемый блок .ai-recap-box вставляется в конец главы сразу после .learning-ritual («Закрепление (30 сек)»), иначе — в конец #reader-content;
+MutationObserver возвращает блок на место, если learning.js перерисовал хвост главы. Блок не модальный, не вызывает паузу аудио и не создаётся при
+enabled === false, nightHide === true, readingMode === "listen". Изначально компактен: «✦ Выход в актив: 2–3 предложения по главе» + «Начать практику»;
+запрос заданий выполняется только после нажатия (или берётся из recaps).
+Задание: один запрос каскадом провайдеров по краткой выжимке главы (до ~380 слов) и 2–3 целям (карточки SRS книги/главы, затем pattern.template/quote заметок).
+Проверка: textarea со счётчиком слов (минимум 3 слова), «Проверить ответ» и «Повторить» при ошибке. Ответ JSON: praise, native_version, fixes (0–3), useful_pattern?.
+praise и reason — на языке explainLang; native_version и useful_pattern — английский. «+ В колоду IELTS» вызывает app.dictionary.saveCard с тегом ["IELTS"] и
+таймкодами последнего чанка главы. Задание, ответ и разбор сохраняются в recaps.
+
+### 27.4. Connected Speech и 0.80×
+
+В #bottom-sheet-word (без правки dictionary.js) рядом с «✦ Разобрать эту фразу (ИИ)» добавляется «🎧 Беглая речь (Connected Speech)» — при enabled и ключе либо при наличии кэша.
+Результат кэшируется (см. 27.2). «🔊 Послушать фразу на 0.80×»: cancelSpeech, prevRate = audio.el.playbackRate, audio.setRate(0.80), seekMs(start_ms, {manual:false}), play(),
+остановка на end_ms + 80 мс (timeupdate + interval 25 мс). Скорость prevRate восстанавливается при остановке, ошибке, внешней паузе, закрытии карточки и pagehide.
+Без подключённого аудио — app.dictionary.speak(text, {rate: 0.80}).
+
+### 27.5. Культурные сноски и ложные друзья
+
+Системный промпт блоков и фраз содержит правила для type "culture" (британские реалии, отсылки, каламбуры; 2–3 предложения) и type "false_friend"
+(обманчивое/переносное значение знакомых слов). Бейджи типов в ai_tutor.css перекрашены для всех 5 тем.
+
+### 27.6. Импорт заметок
+
+cache.importNotes(obj, {resolveChunks, defaultLevel}) принимает: (1) ear_ai_notes; (2) пакет Colab {book_id, level?, chapters:{"ch_000":{notes:[…]}}};
+(3) одиночный файл главы {book_id, chapter_id, level?, notes:[…]}. Заметки Colab раскладываются по блокам buildChapterBlocks открытой книги,
+записываются в blocks (merge без дублей) и сразу появляются на полях. Главы чужой книги пропускаются и считаются в missingChapters.
+
+### 27.7. Проверки
+
+node --check, автотесты Node (миграция v1→v2, задание/проверка пересказа, Connected Speech и откат скорости, culture/false_friend, оба формата импорта,
+SHELL_CACHE и 51 путь, разделы 1–26) выполнены вне архива. Не проверялись: реальные ключи и квоты, Android Chrome/Samsung, фактическое поведение audio.setRate в приложении.
+
+## 28. Релиз v1.4А — Парящий док (3 вкладки), Полка в углу, смахиваемые тосты, эстетика 5 тем и заставка главы
+
+### 28.1. Границы
+
+Изменены: public/index.html, public/js/app.js, reading.js, icons.js, library.js, public/css/themes.css, layout.css, reader.css, reading.css,
+dictionary.css, learning.css, srs.css, profile.css, ai_tutor.css, public/js/offline.js и public/sw.js (только SHELL_CACHE = "ear-shell-v14a-1";
+51 путь App Shell в прежнем порядке, ./data/library.json последний; DATA_CACHE = "ear-data-v7b-1", EXT_CACHE = "ear-dict-ext-v7b-1"), DATA_CONTRACT.md.
+Не менялись: storage.js, audio.js, reader.js, zip.js, dictionary.js, srs.js, learning.js, profile.js, art.js, sound.js, ai_tutor.js, public/data, fonts, icons, manifest*.
+Все прежние id и селекторы сохранены (#view-library, #library-list, #resume-box, #view-reader, #reader-content, #view-srs, #srs-content, h1 в #view-srs,
+#view-profile, #profile-root, #profile-cabinet, #night-peek, #bottom-sheet-*, #settings-grid, #setting-font-style, #player, #mini-player,
+button[data-view="srs"] с data-srs-count, #app[data-screen]). Данные и схемы хранилищ не менялись.
+
+### 28.2. Навигация
+
+Нижняя панель .bottom-nav — парящая стеклянная капсула (position:absolute внутри #app, backdrop-filter: blur(var(--dock-blur)), отступ env(safe-area-inset-bottom))
+ровно из 3 вкладок: «Книга» data-view="reader", «Слова» data-view="srs", «Профиль» data-view="profile". Вкладка data-view="library" из дока удалена.
+--nav-h теперь описывает занятую доком высоту (док + отступы + safe-area); #player и #mini-player стоят над доком.
+Повторный тап по активной «Книга»: если виден #return-current — прокрутка к текущему месту, иначе app.reading.pulseModes() поочерёдно подсвечивает «Слушать · Вместе · Читать».
+Кнопка #library-open (иконка shelf, подпись «Полка») — в левом верхнем углу .topbar; на экране Полки она превращается в «← Назад к книге» (navigate("reader")).
+navigate("library") и #view-library работают штатно. Индикатор обновления: после ear:offlineready (или если app.offline уже есть) app.js подписывается на offline.subscribe;
+при offline.waiting === true на #library-open показывается точка .tb-dot, а вне Полки — плашка #update-hint «Доступно обновление — на Полку» (тап ведёт на Полку).
+
+### 28.3. Старт в книге
+
+После ear:ready app.js вызывает decideStartView({bookCount, lastBookKnown, progressCount}): «reader», если известна lastBookId, есть сохранённый прогресс или хотя бы одна книга,
+иначе «library». Открытие идёт через navigate("reader") → autoOpenLast() на сохранённой позиции без автозапуска аудио (раздел 14).
+
+### 28.4. Тосты
+
+app.notify(message, options?) совместим со старыми вызовами. Показ 2100 мс; 3400 мс для ошибок/предупреждений (options.type "error"|"warn" или характерные слова),
+текстов длиннее 75 символов или при options.duration (его значение имеет приоритет). Новый тост заменяет прежний (таймер и отложенное скрытие сбрасываются).
+#toast — компактная капсула под шапкой. Pointer Events: свайп вверх (dy < -24 px) или в сторону (|dx| > 40 px) уносит тост с затуханием, тап закрывает,
+пока палец удерживает тост — автоскрытие на паузе, неполный жест возвращает тост на место.
+
+### 28.5. Дизайн-система
+
+Токены в themes.css: --space-1..5, --fs-screen/section/card/meta, --card-bg/--card-border/--card-radius/--card-pad, --dock-bg/border/radius/shadow/blur/active-bg/active-fg,
+--chapter-divider-color. Карточки Полки, Слов, Профиля, Настроек, словаря, учебного слоя и ИИ-репетитора используют общий ритм.
+rammstein: чистый #000, карточки 8px, док 14px, янтарная активная вкладка; parchment: двойные гравированные рамки, 12px, сургучная активная таблетка;
+rusty-lake: матовое стекло дока с латунным кантом; midnight-glow: капсула 999px со свечением --ambient-1 (цвета обложки); editorial-light: белая капсула, чёрные кнопки, лайм #d4ff00 с тёмным текстом.
+
+### 28.6. Заставка главы и микро-детали
+
+reading.js на ear:chapterchange и ear:settingschange идемпотентно добавляет ВНУТРЬ существующего h2 метку .chapter-eyebrow («ГЛАВА N ИЗ M» / «PROLOGUE») и строку .chapter-meta
+(«~N мин · слов», SVG-разделитель по теме); N = duration_ms / 60000 / settings.rate, иначе слова / 180. Слова заголовка остаются кликабельными,
+.learning-chapter-top и «Словарь главы» вставляются learning.js после h2 без конфликта.
+Переходы видов — 180 мс (fade + translateY(4px), класс .view-enter); мини-эквалайзер .eq в #mini-player пульсирует при #mini-player[data-playing="true"];
+.ear-skeleton и скелетон для .reader-loading, скелетон на Полке при первой загрузке. Всё отключается при prefers-reduced-motion: reduce.
+
+### 28.7. Проверки
+
+node --check, структурный разбор CSS, автотесты Node (док, id, старт, тосты, заставка, 51 путь, разделы 1–27) выполнены вне архива.
+Не проверялись: визуальный результат на Samsung/Android Chrome, backdrop-filter на конкретном устройстве, реальные жесты тостов.
+
+## 29. Релиз v1.4Б — Чистый хаб «Слова», Long Press сохранение, нить дневной цели и «На чём остановились»
+
+### 29.1. Границы
+
+Изменены: public/js/srs.js, public/css/srs.css, public/js/reading.js, public/css/reading.css, public/js/ai_tutor.js, public/js/offline.js и public/sw.js
+(только SHELL_CACHE = "ear-shell-v14b-1"; 51 путь App Shell в прежнем порядке, ./data/library.json последний; DATA_CACHE = "ear-data-v7b-1", EXT_CACHE = "ear-dict-ext-v7b-1"),
+DATA_CONTRACT.md. index.html, app.js и остальные модули не менялись; разделы 1–28 сохранены. Схемы ear_pwa_db и ear_ai_cache_db не менялись.
+Все прежние экспорты srs.js, reading.js и ai_tutor.js, публичные методы app.srs / app.reading / app.aiTutor и события сохранены.
+
+### 29.2. Хаб «Слова» (srs.js, srs.css)
+
+renderHome() в mountSRS рисует: Hero-карточку .srs-hero (SVG-кольцо оценок за сегодня / ориентир дня с плавным stroke-dashoffset, Утро/День/Вечер, серия «🔥 X дн.»);
+одну главную кнопку .srs-cta «Начать тренировку (~N мин)» (при пустой очереди — «На сегодня всё · Ещё +5 новых», тот же bonusNew, что и в конце сессии);
+пилюли «Порция 15» (если просрочено > 30) и «⚡ Быстрая разминка · N» (текст кнопки сохранён: profile.js узнаёт разминку по названию);
+сегментный переключатель .srs-segment «Все · Книга · IELTS» (selectedDeck: Все слова / Книга / IELTS) со строкой «Новых · Повтор · Освоено»;
+горизонтальную карусель .srs-carousel (scroll-snap-type: x mandatory) из 6 плиток: Свайпы, 1 из 4, Пары, Собери слово, На слух (startAudioFirst), Hands-free;
+две кнопки «+ Добавить слово» и «Управление ⋯». Страница «Управление» (showManage): полный список слов, обогащение из v2, настройки FSRS, JSON-бэкап/импорт и CSV для Anki, календарь 30 дней.
+Новые именованные экспорты: RING_R, DECK_SEGMENTS, dayPartName, ringOffset, hubPlan. Диалоги #srs-study-v8, #srs-handsfree-v8 (.srs-hf) и #srs-ewa-v11b не менялись.
+
+### 29.3. Long Press (reading.js)
+
+Pointer Events в фазе capture на #reader-content; цель — span.w[data-ci][data-wi]. Удержание 450 мс; отмена при сдвиге > 10 px, pointerup, pointercancel и scroll #reader-scroll;
+не срабатывает на нераскрытом абзаце при learning-blur. Во время удержания на слове класс .word-holding (-webkit-touch-callout: none, без выделения) и подавление contextmenu.
+При срабатывании ставится одноразовый capture-перехватчик click (снимается после клика или через ~450 мс после отпускания), поэтому reader.js/dictionary.js не открывают карточку.
+Обратная связь: .word-quick-saved 600 мс, app.sound.vibrate("pocket"), app.sound.playUi("bookmark").
+quickSaveWord(app, {ci, wi}): dictionary.lookupWord(..., {includeRu:false, includeExt:false}) → hasCard(getCardKey(lemma)) → «★ Уже в словаре: …» либо saveCard(…) c контекстом,
+таймкодами чанка, en_def, en_example, zipf, ipa, ipa_us и тегом ["C2 Оригинал"] (замена) / ["Книга"] → «★ Сохранено: …». app.audio.pause() не вызывается.
+
+### 29.4. Нить дневной цели
+
+#ear-daily-thread (2 px, pointer-events: none, aria-hidden) в #view-reader под .topbar. Показывается на вкладке reader только в режимах sync и listen.
+Цель — 600 с; секунды берутся из app.profile.value.listenByDay[локальная дата] плюс локальный прирост при воспроизведении (максимум из двух, без двойного счёта); обновление каждые ~4 с.
+Заполнение — transform: scaleX(ratio). При первом достижении 600 с за день: класс .goal-complete (свечение 1,2 с; без вспышки при prefers-reduced-motion), затем .goal-done (opacity 0);
+отметка дня хранится в localStorage "ear_goal_done_v1". Если цель закрыта ранее — нить скрыта.
+
+### 29.5. «На чём остановились»
+
+localStorage "ear_last_seen_v1": { [bookId]: { ts, chapterIndex, chunkId } }; обновляется на pause, при уходе с reader, visibilitychange: hidden, pagehide и после каждой проверки показа.
+Проверка на ear:chapterchange, возврате на reader и visibilitychange: visible. Условие: прошло >= 4 ч и (chapterIndex > 0 или позиция > 10 с). Карточка .ear-catchup-card:
+«На чём остановились · Гл. N», кнопка ×, цитата 1–2 предыдущих чанков (textContent), автоскрытие 9 с (пауза при касании/наведении, смахивание вверх > 24 px или в сторону > 40 px).
+app.reading.showCatchupCard({ force }) показывает карточку принудительно.
+Кнопка «✦ Напомнить сцену» видна при app.aiTutor.options.enabled и хотя бы одном ключе; отменяет автоскрытие, показывает .ear-skeleton, затем краткое напоминание.
+
+### 29.6. app.aiTutor.recapScene({ bookId, chapter, chunkIndex })
+
+Кэш: ear_ai_cache_db → phrases, ключ "scene:${bookId}:${chapterId}:${chunkId}:${explainLang}" → {key, book_id, chapter_id, chunk_id, explain_lang, scene:{summary}, created_at}.
+При промахе — один запрос через каскад провайдеров (BLOCK_NONE, JSON {"summary": "..."}) по 12 предыдущим чанкам, 1–2 предложения на языке explainLang, без спойлеров.
+Возвращает { summary, fromCache }. Экспорт/импорт заметок поддерживает записи scene. Остальные методы ИИ не менялись.
+
+### 29.7. Проверки
+
+node --check, структурный разбор CSS, автотесты Node (хаб, Long Press, нить цели, карточка, recapScene, 51 путь, разделы 1–28) выполнены вне архива.
+Не проверялись: Samsung/Android Chrome (контекстное меню при удержании, поведение click после pointerup), реальные ключи, визуальное качество хаба и карусели.
+
+## 30. Микроправка v1.5 — Пулы API-ключей ИИ с ротацией и подвал версии/авторских прав
+
+### 30.1. Границы
+
+Изменены: public/js/ai_tutor.js, public/css/ai_tutor.css, public/js/profile.js, public/css/profile.css, public/js/offline.js, public/sw.js (только SHELL_CACHE = "ear-shell-v15-1";
+51 путь App Shell в прежнем порядке, ./data/library.json последний; DATA_CACHE = "ear-data-v7b-1" и EXT_CACHE = "ear-dict-ext-v7b-1" не менялись), DATA_CONTRACT.md. Разделы 1–29 сохранены без изменений.
+
+### 30.2. Пул ключей
+
+Хранилище прежнее: localStorage["ear_ai_keys_v1"] = { geminiKey, groqKey, openrouterKey }; ключи не попадают в ear_pwa_db, полный бэкап, экспорт ИИ-заметок и settings/ai.
+Каждое поле может содержать несколько ключей через перенос строки, запятую или точку с запятой. parseKeyList(raw) обрезает пробелы, отбрасывает пустые значения и точные дубликаты,
+сохраняет порядок, максимум 20 ключей на провайдера; нормализованное поле хранится как ключи по одному на строку (старый формат с одним ключом читается без миграции).
+app.aiTutor.getKeys() возвращает прежние поля geminiKey/groqKey/openrouterKey плюс geminiKeys, groqKeys, openrouterKeys (массивы) и totalCount.
+
+### 30.3. Ротация и cooldown
+
+Каскад: все доступные ключи Gemini Main → Groq → OpenRouter → Gemini Lite. Внутри провайдера перебор по кругу (после успеха следующий запрос начинается со следующего ключа).
+Cooldown привязан к конкретному ключу: ключ ${provider}:${keyHash} (для Gemini Lite — geminiLite:${keyHash}, независимо от Main). HTTP 429 — 60 с, 401/403 — 300 с (COOLDOWN_AUTH_MS).
+keyHash — короткий FNV-хеш, сам ключ в состоянии cooldown не хранится. Требования к запросу прежние: BLOCK_NONE для Gemini, таймаут 18 с, parseAiJson.
+
+### 30.4. Настройки ИИ
+
+Поля ключей в #settings-group-ai — textarea (2 строки) с маскировкой (-webkit-text-security: disc, кнопка «Показать/Скрыть»), под каждым «Ключей: N» и подсказка про несколько ключей.
+«Проверить ключи и модели» проверяет каждый ключ пула (Gemini #1, Gemini #2, Groq #1, …) и ключ Gemini Lite, показывая статус и время.
+
+### 30.5. Подвал
+
+profile.js экспортирует APP_VERSION = "1.5", APP_AUTHOR, APP_COPYRIGHT и PROFILE_META (также window.earApp.profile.meta). createAppFooter(doc) строит .ear-app-footer через createElement/textContent:
+«Версия 1.5 · Разработано Дмитрием Мерзляковым» и «© 2026 Дмитрий Мерзляков. Все права защищены.». Подвал монтируется в конец #profile-cabinet и в конец #bottom-sheet-settings
+(при отсутствии — в ближайший dialog/.bottom-sheet от #settings-grid); на экране Чтения его нет, нижний отступ учитывает парящий док.
+
+### 30.6. Проверки
+
+node --check, разбор CSS и автотесты Node (parseKeyList, ротация/cooldown, секретность ключей, подвал, 51 путь, разделы 1–29) выполнены вне архива.
+Не проверялись: реальные ключи и квоты провайдеров, внешний вид textarea и подвала на Samsung/Android Chrome во всех пяти темах.

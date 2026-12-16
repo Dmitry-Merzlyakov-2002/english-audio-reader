@@ -64,3 +64,15 @@
 #learning-more-body { display: grid; gap: 12px; }
 #learning-more-body label { display: grid; gap: 8px; }
 .learning-vocab-unit button .ui-icon, .learning-mini-grades button .ui-icon { margin-right: 4px; }
+
+
+/* v1.1A: buttons injected into the "More" sheet follow the same left-aligned column. */
+#learning-more-body > * { text-align: left; justify-content: flex-start; }
+#learning-more-body details, #learning-more-body section { width: 100%; }
+
+
+/* ===== Release v1.4А: unified card rhythm ===== */
+.learning-injected { border-radius: var(--card-radius); }
+.learning-ritual, .learning-chapter-top { background: var(--card-bg); border: var(--card-border); box-shadow: var(--card-shadow); padding: var(--card-pad); margin-block: var(--space-4); }
+.learning-ritual h3 { font: 700 var(--fs-card) / 1.3 var(--font-heading); margin: 0 0 var(--space-3); }
+#reader-content h2.chapter-hero + .learning-chapter-top { margin-top: 0; }

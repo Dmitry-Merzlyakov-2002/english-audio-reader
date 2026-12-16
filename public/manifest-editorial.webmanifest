@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "Ночной аудиоридер",
+  "short_name": "Аудиоридер",
+  "description": "Чтение и прослушивание английских книг перед сном · иконка «Минимализм»",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#ffffff",
+  "background_color": "#ffffff",
+  "icons": [
+    {
+      "src": "./icons/icon-editorial.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
