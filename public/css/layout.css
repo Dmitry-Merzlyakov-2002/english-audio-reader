@@ -285,3 +285,10 @@ button[data-view="srs"][data-srs-count]::after { top: 4px; left: calc(50% + 8px)
 /* ===== Release v1.6: top bar icon centering (gear ring fix) ===== */
 .icon-btn, .tb-button { display: inline-flex; align-items: center; justify-content: center; }
 .icon-btn > svg, .icon-btn > .ui-icon, .tb-button > svg, .tb-button > .ui-icon { width: 20px; height: 20px; flex-shrink: 0; display: block; overflow: visible; }
+
+/* ===== Release v1.7: shelf button never shrinks; header decluttered ===== */
+.tb-shelf { flex: 0 0 auto; white-space: nowrap; width: auto; min-width: max-content; padding-inline: 10px; }
+.tb-shelf .tb-shelf-label { flex-shrink: 0; white-space: nowrap; overflow: visible; }
+.topbar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
+.topbar-actions { flex-shrink: 0; }
+.tb-moved-to-settings { display: none !important; }

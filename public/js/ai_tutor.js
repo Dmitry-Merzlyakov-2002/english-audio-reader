@@ -12,59 +12,62 @@ export const SLOW_TAIL_MS = 80;
 export const LEVELS = Object.freeze(["B1", "B2", "C1", "C2"]);
 export const NOTE_TYPES = Object.freeze(["grammar", "idiom", "tone", "culture", "false_friend"]);
 export const DEFAULT_MODELS = Object.freeze({
-  geminiMain: "gemini-2.5-flash", groqMain: "openai/gpt-oss-20b",
-  openrouterMain: "openrouter/free", geminiLite: "gemini-2.5-flash-lite"
+  geminiMain: "gemini-4-hydrogen", groqMain: "openai/gpt-oss-120b",
+  openrouterMain: "openrouter/free", geminiLite: "gemini-3.5-flash-lite"
 });
 /* v1.6: проверенные модели провайдеров для выпадающих списков (id + короткая пометка). */
 export const CUSTOM_MODEL_VALUE = "__custom__";
 export const CUSTOM_MODEL_LABEL = "Своё имя модели...";
+/* v1.7: ТОЛЬКО текстовые chat/reasoning-модели (сверено по документации Gemini API, Groq и OpenRouter, декабрь 2026). */
+export const NON_TEXT_MODEL_RE = /(?:^|[\/\-_.:~])(?:tts|image|imagen|veo|lyria|nano-banana|whisper|toolcall|embed|embedding|embeddings|aqa|orpheus|playai|guard|safeguard|rerank|transcribe|live|genie|omni|audio|speech|vision-only)(?:$|[\/\-_.:])|nano-banana|safeguard|-image|-tts|toolcall/i;
+export const isTextModelId = id => typeof id === "string" && id.trim().length > 0 && !NON_TEXT_MODEL_RE.test(id.trim());
 const GEMINI_PRESETS = Object.freeze([
-    { id: "gemini-2.5-flash", note: "рекомендуемый основной" },
-    { id: "gemini-2.5-flash-lite", note: "рекомендуемый лёгкий запасной" },
-    { id: "gemini-flash-latest", note: "" },
-    { id: "gemini-flash-lite-latest", note: "" },
-    { id: "gemini-pro-latest", note: "" },
-    { id: "gemini-2.5-pro", note: "" },
-    { id: "gemini-3-flash-preview", note: "" },
-    { id: "gemini-3.1-flash-lite-preview", note: "" },
-    { id: "gemini-3.1-flash-lite", note: "" },
-    { id: "gemini-3.1-pro-preview", note: "" },
-    { id: "gemini-3.1-pro-preview-customtools", note: "" },
-    { id: "gemini-3.5-flash", note: "" },
-    { id: "gemini-3.5-flash-lite", note: "" },
-    { id: "gemini-3.6-flash", note: "" },
-    { id: "gemini-3.7-flash", note: "" },
-    { id: "gemini-3.8-flash", note: "" },
-    { id: "gemini-4-argon", note: "" },
-    { id: "gemini-4-carbon", note: "" },
-    { id: "gemini-4-hydrogen", note: "" },
-    { id: "gemini-4-neon", note: "" },
-    { id: "gemma-4-26b-a4b-it", note: "" },
-    { id: "gemma-4-31b-it", note: "" }
+    { id: "gemini-4-hydrogen", note: "основной по умолчанию (Google)" },
+    { id: "gemini-3.5-flash-lite", note: "лёгкий: быстро и дёшево" },
+    { id: "gemini-3.8-flash", note: "стабильный Flash, может думать долго" },
+    { id: "gemini-3.6-flash", note: "предыдущий Flash" },
+    { id: "gemini-3.1-flash-lite", note: "стабильный lite" },
+    { id: "gemini-4-carbon", note: "флагман, рассуждения" },
+    { id: "gemini-4-neon", note: "флагман" },
+    { id: "gemini-3.1-pro-preview", note: "Pro, preview" },
+    { id: "gemini-3-flash-preview", note: "Flash, preview" },
+    { id: "gemini-flash-latest", note: "алиас на последний Flash" },
+    { id: "gemini-flash-lite-latest", note: "алиас на последний Flash-Lite" },
+    { id: "gemini-pro-latest", note: "алиас на последний Pro" },
+    { id: "gemini-2.5-flash-lite", note: "нужен прежний доступ к 2.5" },
+    { id: "gemma-4-26b-a4b-it", note: "открытая Gemma 4, MoE" },
+    { id: "gemma-4-31b-it", note: "открытая Gemma 4" }
   ].map(Object.freeze));
 export const MODEL_PRESETS = Object.freeze({
   geminiMain: GEMINI_PRESETS,
   geminiLite: GEMINI_PRESETS,
   groqMain: Object.freeze([
-    { id: "openai/gpt-oss-20b", note: "быстрая по умолчанию, ~1000 tok/s" },
-    { id: "openai/gpt-oss-120b", note: "~500 tok/s" },
+    { id: "openai/gpt-oss-120b", note: "по умолчанию, ~500 tok/s" },
+    { id: "openai/gpt-oss-20b", note: "самая быстрая, ~1000 tok/s" },
     { id: "llama-3.1-8b-instant", note: "~560 tok/s" },
-    { id: "qwen/qwen3.8-27b", note: "~450 tok/s" },
-    { id: "llama-3.3-70b-versatile", note: "~280 tok/s" },
-    { id: "minimaxai/minimax-m2.7", note: "~260 tok/s" },
-    { id: "meta-models/muse-spark-open", note: "~350 tok/s" },
-    { id: "openai/gpt-oss-safeguard-20b", note: "" }
+    { id: "llama-3.3-70b-versatile", note: "~280 tok/s, на части аккаунтов 404" },
+    { id: "qwen/qwen3.8-27b", note: "preview, ~450 tok/s" },
+    { id: "minimaxai/minimax-m2.7", note: "preview, ~260 tok/s" },
+    { id: "meta-models/muse-spark-open", note: "preview, ~350 tok/s" }
   ].map(Object.freeze)),
   openrouterMain: Object.freeze([
-    { id: "openrouter/free", note: "по умолчанию" },
-    { id: "z-ai/glm-5.3:free", note: "" },
-    { id: "z-ai/glm-latest:free", note: "" },
-    { id: "nvidia/nemotron-3-ultra-550b-a55b:free", note: "" },
-    { id: "nvidia/nemotron-3.5-lightning:free", note: "" },
-    { id: "recursive/flint-v1.1:free", note: "" },
-    { id: "recursive/flint-latest:free", note: "" },
-    { id: "liquid/lfm-3-1.7b:free", note: "" }
+    { id: "openrouter/free", note: "по умолчанию, авто-выбор" },
+    { id: "z-ai/glm-5.3:free", note: "GLM 5.3, reasoning" },
+    { id: "nvidia/nemotron-3-ultra-550b-a55b:free", note: "Nemotron 3 Ultra" },
+    { id: "nvidia/nemotron-3.5-lightning:free", note: "Nemotron 3.5 Lightning" },
+    { id: "recursive/flint-v1.1:free", note: "Flint 1.1" },
+    { id: "meta/muse-ember-1.1:free", note: "Muse Ember 1.1" },
+    { id: "google/gemma-4-26b-a4b-it:free", note: "Gemma 4 26B" },
+    { id: "google/gemma-4-31b-it:free", note: "Gemma 4 31B" },
+    { id: "liquid/lfm-3-1.7b:free", note: "LFM3 1.7B, компактная" }
   ].map(Object.freeze))
+});
+/* v1.7: сохранённые модели, снятые с обслуживания или не работавшие, мягко заменяются при загрузке настроек. */
+export const LEGACY_MODEL_FIXES = Object.freeze({
+  geminiMain: { "gemini-2.5-flash": "gemini-4-hydrogen", "gemini-2.5-pro": "gemini-3.8-flash", "gemini-4-argon": "gemini-4-carbon", "gemini-3.7-flash": "gemini-3.8-flash", "gemini-3.5-flash": "gemini-3.6-flash", "gemini-3.1-flash-lite-preview": "gemini-3.1-flash-lite", "gemini-3.1-pro-preview-customtools": "gemini-3.1-pro-preview" },
+  geminiLite: { "gemini-2.5-flash-lite": "gemini-3.5-flash-lite", "gemini-2.5-flash": "gemini-3.5-flash-lite", "gemini-3.1-flash-lite-preview": "gemini-3.1-flash-lite", "gemini-3.5-flash": "gemini-3.6-flash", "gemini-4-argon": "gemini-4-carbon" },
+  groqMain: { "llama-3.3-70b-versatile": "openai/gpt-oss-120b", "openai/gpt-oss-safeguard-20b": "openai/gpt-oss-120b" },
+  openrouterMain: { "z-ai/glm-latest:free": "openrouter/free", "~z-ai/glm-latest:free": "openrouter/free", "recursive/flint-latest:free": "openrouter/free", "~recursive/flint-latest:free": "openrouter/free" }
 });
 export const DEFAULT_AI = Object.freeze({
   enabled: true, level: "B2", minPriority: 7, nightHide: false, explainLang: "ru",
@@ -99,7 +102,7 @@ export function normalizeTag(tag) {
 export function normalizeAiSettings(value = {}) {
   const v = isObj(value) ? value : {};
   const models = {};
-  for (const k of Object.keys(DEFAULT_MODELS)) models[k] = str(v.models?.[k], 120) || DEFAULT_MODELS[k];
+  for (const k of Object.keys(DEFAULT_MODELS)) { const raw = str(v.models?.[k], 120) || DEFAULT_MODELS[k]; models[k] = LEGACY_MODEL_FIXES[k]?.[raw] ?? raw; }
   const seen = new Set(), ignored = [];
   for (const raw of Array.isArray(v.ignoredPatterns) ? v.ignoredPatterns : []) {
     const tag = normalizeTag(raw);
@@ -382,6 +385,7 @@ export class ProviderChain {
     this.getKeys = getKeys; this.getModels = getModels; this.fetchImpl = fetchImpl || ((...a) => globalThis.fetch(...a));
     this.now = now; this.timeoutMs = timeoutMs; this.cooldownMs = cooldownMs; this.authCooldownMs = authCooldownMs;
     this.cooldown = new Map(); this.rr = new Map();
+    this.lastOk = null; this.lastError = null;
   }
   links() { return buildLinks(this.getKeys(), this.getModels()); }
   isCoolingKey(cooldownKey) { return (this.cooldown.get(cooldownKey) || 0) > this.now(); }
@@ -427,9 +431,11 @@ export class ProviderChain {
           const text = await this.callLink(link, system, user, signal);
           const result = validate ? validate(text) : text;
           this.rr.set(group, (idx + 1) % list.length);
+          this.lastOk = { provider: link.provider, model: link.model, link: link.id, at: this.now() };
           return { result, provider: link.provider, model: link.model, link: link.id, keyIndex: link.index };
         } catch (error) {
           if (error?.name === "AbortError") throw error;
+          this.lastError = { provider: link.provider, model: link.model, link: link.id, status: error?.status || 0, message: String(error?.message || error).slice(0, 160), at: this.now() };
           if (error?.status === 429) this.cooldown.set(link.cooldownKey, this.now() + this.cooldownMs);
           else if (error?.status === 401 || error?.status === 403) this.cooldown.set(link.cooldownKey, this.now() + this.authCooldownMs);
           last = error;
@@ -470,16 +476,42 @@ export async function fetchProviderModels(provider, key, fetchImpl) {
     if (!r.ok) throw new AiError("HTTP " + r.status, r.status, "gemini");
     const data = await r.json();
     return mergeModelOptions((data.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
-      .map(m => String(m.name || "").replace(/^models\//, "")));
+      .map(m => String(m.name || "").replace(/^models\//, "")).filter(id => /^(?:gemini|gemma)-/.test(id) && isTextModelId(id)));
   }
   if (provider === "groq") {
     const r = await f("https://api.groq.com/openai/v1/models", { headers: { Authorization: `Bearer ${key}` } });
     if (!r.ok) throw new AiError("HTTP " + r.status, r.status, "groq");
     const data = await r.json();
-    return mergeModelOptions((data.data || []).map(m => String(m.id || "")).filter(id => id && !GROQ_NON_CHAT.test(id)));
+    return mergeModelOptions((data.data || []).map(m => String(m.id || "")).filter(id => id && !GROQ_NON_CHAT.test(id) && isTextModelId(id)));
   }
   return [];
 }
+
+/* ---------------- v1.7: живая диагностика репетитора ---------------- */
+export function describeLiveStatus({ enabled, nightHide, nightPeek = false, readingMode, view, hasKeys, online, cachedBlocks = 0, pending = 0 }) {
+  let code, label;
+  if (!enabled) { code = "off"; label = "выключен тумблером"; }
+  else if (!hasKeys) { code = "nokeys"; label = "нет ключей"; }
+  else if (!online) { code = "offline"; label = "офлайн"; }
+  else if (nightHide || nightPeek) { code = "night"; label = "скрыто «Ночное чтение»"; }
+  else if (readingMode === "listen") { code = "listen"; label = "пауза: режим «Слушать»"; }
+  else if (view !== "reader") { code = "idle"; label = "пауза: книга не открыта"; }
+  else { code = "active"; label = "активен"; }
+  return { code, label, line: `${label} · кэшировано блоков: ${cachedBlocks}` + (pending ? ` · в очереди: ${pending}` : "") };
+}
+export function describeLastRun(chain, now = Date.now()) {
+  const ago = at => { const s = Math.max(0, Math.round((now - at) / 1000)); return s < 90 ? `${s} с назад` : `${Math.round(s / 60)} мин назад`; };
+  const ok = chain?.lastOk, err = chain?.lastError;
+  return {
+    ok: ok ? `${ok.provider} · ${ok.model} (${ago(ok.at)})` : "ещё не было успешных запросов",
+    error: err ? `${err.provider} · ${err.model}: ${describeAiError(err.status, err.message, chain.timeoutMs).short} (${ago(err.at)})` : "ошибок нет"
+  };
+}
+export const DIAG_SAMPLE_CHUNK = Object.freeze({ id: "diag_1", speaker: "NARRATOR", type: "narration", text: "She had a lot on her plate, so she decided to call it a day." });
+export const AI_ACTIVATION_HELP = Object.freeze({
+  enable: "Включение: включите тумблер «ИИ-репетитор», выберите уровень (B1–C2) и добавьте хотя бы один рабочий API-ключ — проверьте его кнопкой «Проверить ключи и модели».",
+  activate: "Активация: откройте книгу в режиме «Вместе» или «Читать» (в режиме «Слушать» и при «Ночном чтении» маркеры скрыты) и прокрутите или остановитесь на блоке текста — фоновый анализ разберёт блоки и поставит маркеры справа; тап по маркеру откроет карточку разбора."
+});
 
 export function buildDiagnosticReport(items, { timeoutMs = REQUEST_TIMEOUT_MS, when = new Date() } = {}) {
   const lines = [`Ear PWA · отчёт диагностики ИИ · ${when.toISOString()}`, `Таймаут запроса: ${Math.round(timeoutMs / 1000)} с`];
@@ -1273,6 +1305,7 @@ export function installAiTutor(app) {
     syncQuick();
   }
   store.subscribe(() => { applyAll(); refreshSettings(); });
+  document.addEventListener("ear:settingschange", () => refreshSettings());
 
   /* chunks любой главы открытой книги для раскладки импортируемых заметок по блокам */
   async function resolveChunks(bookId, chapterId) {
@@ -1422,6 +1455,40 @@ export function installAiTutor(app) {
       test.disabled = false;
     });
     diag.append(test, result, copyBtn); body.append(diag);
+    const help = $el("div", "ai-help"); help.append($el("p", "muted small", AI_ACTIVATION_HELP.enable), $el("p", "muted small", AI_ACTIVATION_HELP.activate));
+    body.insertBefore(help, body.firstChild);
+    const live = $el("details", "ai-live"); live.id = "ai-live-diag"; live.append($el("summary", undefined, "Диагностика работы репетитора"));
+    const liveStatus = $el("p", "ai-stat ai-live-status"), liveOk = $el("p", "ai-stat ai-live-ok"), liveErr = $el("p", "ai-stat ai-live-err");
+    const liveOut = $el("div", "ai-live-result"); liveOut.setAttribute("aria-live", "polite");
+    let cachedBlocks = 0;
+    const paintLive = () => {
+      const st = describeLiveStatus({ enabled: o().enabled, nightHide: o().nightHide, nightPeek: nightPeek(), readingMode: mode(), view: app.view, hasKeys: hasAnyKey(keys), online: online(), cachedBlocks, pending: queue.jobs.length });
+      liveStatus.textContent = "Статус: " + st.line; liveStatus.dataset.state = st.code;
+      const last = describeLastRun(chain);
+      liveOk.textContent = "Последний успех: " + last.ok; liveErr.textContent = "Последняя ошибка: " + last.error;
+    };
+    refreshers.push(() => { cache.stats().then(s => { cachedBlocks = s.blocks || 0; paintLive(); }).catch(paintLive); });
+    live.addEventListener("toggle", () => { if (live.open) refreshSettings(); });
+    const liveTest = $el("button", "ai-live-test", "Тест разбора на фрагменте"); liveTest.type = "button";
+    liveTest.addEventListener("click", async () => {
+      liveTest.disabled = true; liveOut.replaceChildren($el("p", "muted small", "Отправляю фрагмент через каскад…"));
+      const t0 = Date.now(), chunk = DIAG_SAMPLE_CHUNK, block = { index: 0, items: [{ ci: 0, id: chunk.id, chunk }] };
+      try {
+        if (!hasAnyKey(keys)) throw new AiError("Нет API-ключей", 0);
+        if (!online()) throw new AiError("Нет сети", 0);
+        const res = await chain.run({ system: buildSystemPrompt({ level: o().level, explainLang: o().explainLang, ignored: [] }), user: buildBlockUserPrompt([chunk], block), validate: text => parseAiJson(text, { allowedIds: new Set([chunk.id]) }) });
+        const sec = ((Date.now() - t0) / 1000).toFixed(1), first = res.result[0];
+        const items = [$el("p", "ok", `OK · ${sec} с · ${res.provider} · ${res.model} · заметок: ${res.result.length}`)];
+        if (first) { const q = $el("p", "muted small", `«${first.quote}» — ${first.hook}`); q.lang = "ru"; items.push(q); }
+        else items.push($el("p", "muted small", "Модель ответила корректным JSON без заметок — разбор работает."));
+        liveOut.replaceChildren(...items);
+      } catch (error) {
+        const info = describeAiError(error?.status, error?.message, chain.timeoutMs);
+        liveOut.replaceChildren($el("p", "bad", `Ошибка · ${((Date.now() - t0) / 1000).toFixed(1)} с · ${info.short}`), $el("p", "muted small", info.hint || String(error?.message || "")));
+      }
+      paintLive(); liveTest.disabled = false;
+    });
+    live.append(liveStatus, liveOk, liveErr, liveTest, liveOut); body.append(live);
     const ignoredLine = $el("p", "ai-stat"), reIgn = $el("button", undefined, "Сбросить скрытые темы"); reIgn.type = "button";
     reIgn.addEventListener("click", () => store.update({ ignoredPatterns: [] }).then(() => renderDots()));
     refreshers.push(() => { ignoredLine.textContent = `Я это знаю: ${o().ignoredPatterns.length} тем`; });
@@ -1753,4 +1820,5 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 

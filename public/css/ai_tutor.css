@@ -17,11 +17,11 @@
   --ai-dot-opacity: .85;
 }
 
-#reader-content.ai-gutter-on p { position: relative; padding-left: 18px; }
-#reader-content.ai-gutter-on h2 { padding-left: 18px; }
+#reader-content.ai-gutter-on p { position: relative; padding-right: 28px; }
+#reader-content.ai-gutter-on h2 { padding-right: 28px; }
 
 .ai-margin-dot {
-  position: absolute; left: -4px; top: 0.6em;
+  position: absolute; right: 0; left: auto; top: 0.6em;
   width: 22px; height: 22px; min-width: 0; padding: 0; margin: 0;
   border: 0; background: transparent; cursor: pointer; font: inherit;
   -webkit-tap-highlight-color: transparent; user-select: none;
@@ -162,3 +162,16 @@
 .ai-refresh-models, .ai-copy-report { min-height: 44px; margin-top: 6px; }
 .ai-diag { display: grid; gap: 8px; padding: 6px 0; }
 .ai-check-list li { overflow-wrap: anywhere; }
+
+/* ===== v1.7: маркеры справа, подсказка включения и живая диагностика ===== */
+#reader-content.ai-gutter-on { padding-right: max(2px, env(safe-area-inset-right, 0px)); }
+.ai-margin-dot { right: 2px; left: auto; }
+.ai-help { display: grid; gap: 4px; padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
+.ai-help p { margin: 0; }
+.ai-live { display: grid; gap: 6px; padding: 6px 0; }
+.ai-live-status[data-state="active"] { color: var(--accent-2); }
+.ai-live-status[data-state="nokeys"], .ai-live-status[data-state="offline"] { color: var(--danger); }
+.ai-live-test { min-height: 44px; margin-top: 6px; }
+.ai-live-result { display: grid; gap: 4px; margin-top: 6px; overflow-wrap: anywhere; }
+.ai-live-result .ok { color: var(--accent-2); margin: 0; }
+.ai-live-result .bad { color: var(--danger); margin: 0; }

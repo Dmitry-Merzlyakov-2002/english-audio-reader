@@ -209,3 +209,13 @@
 :root[data-theme="midnight-glow"] .chapter-divider { color: var(--accent); filter: drop-shadow(0 0 6px var(--glow)); }
 :root[data-theme="editorial-light"] #reader-content h2.chapter-hero { font-size: 1.9em; font-weight: 800; line-height: 1.05; }
 :root[data-theme="editorial-light"] .chapter-eyebrow { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #d4ff00; color: #111; }
+
+/* ===== Release v1.7: clean "Читать" mode — no phrase/word highlight, no phrase play button ===== */
+#app[data-reading-mode="read"] #reader-content .chunk-active,
+#app[data-reading-mode="read"] #reader-content .chunk-selected { background: transparent; box-shadow: none; }
+#app[data-reading-mode="read"] #reader-content .word-active { background: transparent; color: inherit; }
+#app[data-reading-mode="read"] #reader-content .chunk-play,
+#app[data-reading-mode="read"] #reader-content .chunk-active > .chunk-play,
+#app[data-reading-mode="read"] #reader-content .chunk-selected > .chunk-play { display: none !important; }
+#app[data-reading-mode="read"] #reader-content p::before,
+#app[data-reading-mode="read"] #reader-content p::after { border-color: transparent; }

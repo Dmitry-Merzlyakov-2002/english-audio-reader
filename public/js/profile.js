@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS } from "./art.js";
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "1.6";
+export const APP_VERSION = "1.7";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -715,7 +715,8 @@ Object.assign(ProfileController.prototype, {
     }
     this.foldAllButton = btn("Свернуть все", "link-button cab-fold-all", () => this.toggleAllFolds());
     const toolbar = h("div", "cab-toolbar"); toolbar.append(this.foldAllButton);
-    body.replaceChildren(dossier, rank, this.pocketEntry(), almost, toolbar, this.pathCard(m), vitrine, stats);
+    const profileRootNode = this.profileRootNode || (this.profileRootNode = this.doc.getElementById("profile-root"));
+    body.replaceChildren(...[dossier, rank, profileRootNode, this.pocketEntry(), almost, toolbar, this.pathCard(m), vitrine, stats].filter(Boolean));
     this.syncFoldAll(); applyFontGrid(body);
     const trackScroller = body.querySelector(".path-scroll"), sparkEl = body.querySelector(".path-spark"); if (trackScroller && sparkEl) trackScroller.scrollLeft = Math.max(0, sparkEl.getBoundingClientRect().left - trackScroller.getBoundingClientRect().left + trackScroller.scrollLeft - trackScroller.clientWidth / 2);
   },
@@ -951,4 +952,5 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 

@@ -262,3 +262,8 @@ details.cab-fold[open] > .cab-fold-summary::after { transform: rotate(-135deg); 
 .shelf-row { gap: 10px; }
 .shelf-row.secret-row { padding-bottom: 6px; border-bottom: 0; box-shadow: none; }
 @media (prefers-reduced-motion: reduce) { .cab-fold-summary::after { transition: none; } }
+
+/* ===== Release v1.7: profile order and "Настроение" in settings ===== */
+#settings-mood .mood-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#settings-quick-learning { display: grid; gap: 8px; }
+.cabinet-body > #profile-root { margin: 0; }

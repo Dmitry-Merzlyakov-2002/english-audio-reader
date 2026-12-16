@@ -4313,3 +4313,37 @@ App Shell: 59 путей (51 + f11–f18), ./data/library.json последни�
 ### 31.7. Проверки
 
 node --check, баланс скобок CSS и автотесты Node выполнены вне архива. Не проверялись: реальные ключи и квоты, загрузка .woff2 и внешний вид на Samsung/Android Chrome.
+
+
+### 32. Релиз v1.7 — Текстовые модели ИИ с веб-проверкой, маркеры справа и диагностика ИИ, перенос «Настроения» в Настройки, чистый режим «Читать» и шапка
+
+### 32.1. Границы
+
+Обновлены: ai_tutor.js/.css, profile.js/.css, app.js, reading.js, layout.css, reader.css, reading.css, index.html (id сохранены, добавлены контейнеры #settings-mood, #settings-mood-strip, #settings-quick-learning),
+offline.js, sw.js (SHELL_CACHE = "ear-shell-v17-1" в обоих файлах; список из 59 путей App Shell без изменений, ./data/library.json последний), DATA_CONTRACT.md.
+DATA_CACHE = "ear-data-v7b-1" и EXT_CACHE = "ear-dict-ext-v7b-1" не менялись. Разделы 1–31 сохранены побайтно.
+
+### 32.2. Текстовые модели (сверка с документацией, декабрь 2026)
+
+В выпадающих списках только текстовые chat/reasoning-модели. NON_TEXT_MODEL_RE и isTextModelId исключают tts, image, imagen, veo, lyria, nano-banana, whisper, toolcall, embed*, aqa, orpheus, playai, guard/safeguard, rerank, transcribe, live, omni; те же фильтры применяются к спискам из API (Gemini: generateContent и префикс gemini-/gemma-; Groq: /openai/v1/models).
+Gemini (Main и Lite): gemini-4-hydrogen, gemini-3.5-flash-lite, gemini-3.8-flash, gemini-3.6-flash, gemini-3.1-flash-lite, gemini-4-carbon, gemini-4-neon, gemini-3.1-pro-preview, gemini-3-flash-preview, gemini-flash-latest, gemini-flash-lite-latest, gemini-pro-latest, gemini-2.5-flash-lite, gemma-4-26b-a4b-it, gemma-4-31b-it.
+Groq: openai/gpt-oss-120b, openai/gpt-oss-20b, llama-3.1-8b-instant, llama-3.3-70b-versatile, qwen/qwen3.8-27b, minimaxai/minimax-m2.7, meta-models/muse-spark-open.
+OpenRouter: openrouter/free, z-ai/glm-5.3:free, nvidia/nemotron-3-ultra-550b-a55b:free, nvidia/nemotron-3.5-lightning:free, recursive/flint-v1.1:free, meta/muse-ember-1.1:free, google/gemma-4-26b-a4b-it:free, google/gemma-4-31b-it:free, liquid/lfm-3-1.7b:free.
+Значения по умолчанию: geminiMain gemini-4-hydrogen, geminiLite gemini-3.5-flash-lite, groqMain openai/gpt-oss-120b, openrouterMain openrouter/free. Алиасы ~z-ai/glm-latest:free и ~recursive/flint-latest:free убраны (400).
+Совместимость: LEGACY_MODEL_FIXES при чтении settings/ai заменяет снятые или нерабочие значения (gemini-2.5-flash, gemini-2.5-pro, gemini-4-argon, gemini-3.7-flash, gemini-3.5-flash, gemini-3.1-flash-lite-preview, gemini-2.5-flash-lite в слоте Lite, llama-3.3-70b-versatile, *glm-latest:free, *flint-latest:free). Остальные сохранённые значения и ручной ввод не меняются.
+
+### 32.3. Маркеры справа, включение и диагностика
+
+#reader-content.ai-gutter-on p/h2 получают padding-right: 28px; .ai-margin-dot расположен у правого края абзаца (right: 2px).
+Блок «ИИ-репетитор» в Настройках начинается с подсказки (AI_ACTIVATION_HELP): как включить (тумблер, уровень B1–C2, ≥1 рабочий ключ, «Проверить ключи и модели») и как активировать («Вместе»/«Читать»; в «Слушать» и при «Ночном чтении» маркеры скрыты).
+Раздел #ai-live-diag: describeLiveStatus (активен / выключен / нет ключей / офлайн / скрыто «Ночное чтение» / пауза «Слушать» / книга не открыта + «кэшировано блоков: N»), describeLastRun (ProviderChain.lastOk и lastError: провайдер, модель, ошибка), кнопка «Тест разбора на фрагменте» (короткий английский фрагмент через текущий каскад, показывает статус, длительность и заметку).
+
+### 32.4. Профиль, Настройки, «Читать», шапка
+
+«Настроение» (swatches тем) перенесено из Профиля в #settings-group-appearance (#settings-mood); сетка шрифтов 3×3 остаётся #setting-font-family там же. В #profile-cabinet порядок: Досье дня, Ранг, карточка серии (#profile-root), далее остальное.
+В режиме readingMode = "read" скрыты подсветка активной фразы и слова (.chunk-active, .chunk-selected, .word-active), кнопка ▶ (.chunk-play) и «К текущему месту» (#return-current); на #view-reader и #reader-content ставится класс is-clean-read.
+Кнопка «Полка» (.tb-shelf): flex: 0 0 auto; white-space: nowrap; min-width: max-content. Быстрые «Размытие» и «Повтор / петля» скрываются в шапке (класс tb-moved-to-settings, определяются по id/aria-label/тексту, поиск и прочие кнопки не затрагиваются) и дублируются в #settings-quick-learning (#setting-quick-blur → earApp.learning.setOptions({blurTextMode}), #setting-quick-loop → audio.setChunkLoop). APP_VERSION = "1.7".
+
+### 32.5. Проверки
+
+node --check, баланс скобок CSS и автотесты Node выполнены вне архива. Не проверялись: реальные ключи и квоты, доступность моделей через generateContent на конкретном аккаунте, внешний вид на Samsung/Android Chrome, точные селекторы кнопок шапки из learning.js.

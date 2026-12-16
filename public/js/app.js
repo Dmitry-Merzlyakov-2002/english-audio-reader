@@ -615,6 +615,7 @@ async function start() {
     }
 
     $("setting-theme").value = settings.theme;
+    renderMood();
     $("setting-font-family").replaceChildren(fontGrid(fontPicker(document, settings.fontFamily, id => setAppearance({ fontFamily: id }))));
     $("setting-text-align").value = settings.textAlign;
     $("setting-text-margins").value = settings.textMargins;
@@ -1269,20 +1270,73 @@ async function start() {
     progress.max = Math.max(1, stats.total); progress.value = stats.mastered;
     progress.setAttribute("aria-label", "Доля освоенных слов");
     card.append(streak, grid, progress, make("p", stats.total ? `Освоено ${stats.mastered} из ${stats.total} слов` : "Добавьте первые слова из книги", "muted small"));
-    const mood = make("section", undefined, "profile-mood");
-    mood.append(make("h2", "Настроение"));
-    const strip = make("div", undefined, "mood-strip");
+    profileRoot.replaceChildren(card);
+  }
+
+  /* v1.7: «Настроение» (тема + сетка шрифтов 3×3) живёт в Настройках; быстрые учебные переключатели вынесены из шапки. */
+  function renderMood() {
+    const strip = $("settings-mood-strip"); if (!strip) return;
+    const swatches = [];
     for (const theme of THEMES) {
       const swatch = make("button", undefined, "theme-swatch swatch-" + theme.id); swatch.type = "button";
       swatch.dataset.themePick = theme.id; swatch.setAttribute("aria-pressed", String(settings.theme === theme.id));
       swatch.setAttribute("aria-label", `${theme.name} · ${theme.subtitle}`);
       swatch.append(make("i"), make("span", theme.short));
       swatch.addEventListener("click", () => setAppearance({ theme: theme.id }));
-      strip.append(swatch);
+      swatches.push(swatch);
     }
-    const toggle = fontGrid(fontPicker(document, settings.fontFamily, id => setAppearance({ fontFamily: id }), true));
-    mood.append(strip, toggle);
-    profileRoot.replaceChildren(card, mood);
+    strip.replaceChildren(...swatches);
+  }
+  const QUICK_MATCH = { blur: /blur|размыт|◌/i, loop: /loop|петл|повтор|🔁/i };
+  const quickMoved = { blur: null, loop: null };
+  function hideHeaderQuick() {
+    const bar = $("topbar"); if (!bar) return;
+    const keep = new Set(["library-open", "toc-open", "library-add", "settings-open", "profile-sound-button"]);
+    for (const b of bar.querySelectorAll("button")) {
+      if (keep.has(b.id) || b.classList.contains("tb-moved-to-settings")) continue;
+      const hay = [b.id, b.className, b.getAttribute("aria-label"), b.title, b.textContent].join(" ");
+      for (const kind of ["blur", "loop"]) {
+        if (QUICK_MATCH[kind].test(hay)) { b.classList.add("tb-moved-to-settings"); b.dataset.movedToSettings = kind; quickMoved[kind] = b; break; }
+      }
+    }
+  }
+  function syncQuickToggles() {
+    const blur = $("setting-quick-blur"), loop = $("setting-quick-loop");
+    if (blur) { const l = window.earApp?.learning; blur.disabled = !l; blur.checked = Boolean(l?.options?.blurTextMode); }
+    if (loop) loop.checked = Boolean(audio.chunkLoop?.enabled);
+  }
+  function mountQuickToggles() {
+    const host = $("settings-quick-learning"); if (!host || host.dataset.ready) return;
+    host.dataset.ready = "1";
+    const check = (id, label, handler) => {
+      const l = make("label", undefined, "check"), i = make("input"); i.type = "checkbox"; i.id = id;
+      i.addEventListener("change", () => handler(i));
+      l.append(i, document.createTextNode(label)); return l;
+    };
+    host.append(
+      make("span", "Быстрые переключатели чтения", "setting-block-title"),
+      check("setting-quick-blur", "Размытие текста (тренировка на слух)", input => {
+        const l = window.earApp?.learning;
+        if (!l) { input.checked = false; notify("Учебный слой ещё загружается."); return; }
+        Promise.resolve(l.setOptions({ blurTextMode: input.checked })).then(syncQuickToggles).catch(error => notify(error.message));
+      }),
+      check("setting-quick-loop", "Повтор текущей фразы (петля)", input => {
+        const ok = audio.setChunkLoop?.({ enabled: input.checked });
+        if (input.checked && !ok) { input.checked = false; notify("Откройте книгу и включите звук, чтобы зациклить фразу."); }
+        syncQuickToggles();
+      }),
+      make("p", "Раньше эти кнопки стояли в шапке. Теперь шапка свободнее, а управление здесь.", "muted small")
+    );
+    syncQuickToggles();
+  }
+  function initHeaderDeclutter() {
+    hideHeaderQuick(); mountQuickToggles(); renderMood();
+    const bar = $("topbar");
+    if (bar && globalThis.MutationObserver) new MutationObserver(() => hideHeaderQuick()).observe(bar, { childList: true, subtree: true });
+    for (const name of ["ear:learningready", "ear:settingschange", "ear:navigate"]) document.addEventListener(name, () => { hideHeaderQuick(); syncQuickToggles(); });
+    audio.addEventListener?.("chunkloopchange", syncQuickToggles);
+    const sheet = $("bottom-sheet-settings");
+    if (sheet && globalThis.MutationObserver) new MutationObserver(() => { if (sheet.open) syncQuickToggles(); }).observe(sheet, { attributes: true, attributeFilter: ["open"] });
   }
 
   const api = {
@@ -1361,6 +1415,7 @@ async function start() {
   }
 
   window.earApp = api;
+  initHeaderDeclutter();
   updateShelfButton();
   if (api.offline) bindOfflineIndicator(api.offline);
   emit("ear:ready", api);
@@ -1384,4 +1439,5 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+
 

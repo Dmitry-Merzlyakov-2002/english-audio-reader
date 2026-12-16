@@ -464,6 +464,8 @@ export class ReadingController {
   setMode(mode) { if (mode === this.mode) return; return this.app.updateSettings({ readingMode: mode }); }
   applyMode(initial = false) {
     const mode = this.mode;
+    this.view?.classList?.toggle("is-clean-read", mode === "read");
+    this.view?.querySelector?.("#reader-content")?.classList.toggle("is-clean-read", mode === "read");
     for (const b of this.strip.querySelectorAll(".mode-chip")) { const on = b.dataset.mode === mode; b.setAttribute("aria-checked", String(on)); b.classList.toggle("is-active", on); }
     this.listen.hidden = mode !== "listen"; this.readBar.hidden = mode !== "read";
     if (mode === "read" && this.app.audio.playing && !initial) { this.app.audio.pause(); this.app.notify("Аудио приостановлено: режим «Только читать»."); }
@@ -614,4 +616,5 @@ export function installReading(app) {
 function boot(app) { try { installReading(app); } catch (error) { app.notify?.("Режимы чтения: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 

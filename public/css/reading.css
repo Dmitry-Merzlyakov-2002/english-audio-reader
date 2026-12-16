@@ -125,3 +125,8 @@
 :root[data-theme="midnight-glow"] .mode-capsule .mode-chip.is-active { box-shadow: 0 0 16px color-mix(in srgb, var(--ambient-1) 45%, transparent); }
 :root[data-theme="editorial-light"] .mode-capsule { background: #fff; border-color: #e4e4e8; }
 :root[data-theme="editorial-light"] .mode-capsule .mode-chip.is-active { color: #111; background: #d4ff00; box-shadow: none; }
+
+/* ===== Release v1.7: "Читать" hides the return-to-audio button ===== */
+#app[data-reading-mode="read"] #return-current, #app[data-reading-mode="read"] .return-current { display: none !important; }
+#app[data-reading-mode="read"] #view-reader:has(#return-current:not([hidden])) { padding-bottom: var(--player-h); }
+#app[data-reading-mode="read"] #reader-content .chunk-active { background: transparent; }

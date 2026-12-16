@@ -155,6 +155,10 @@
         <summary><span data-icon="sun"></span>Внешний вид и чтение</summary>
         <div class="settings-body">
           <select id="setting-font-style" hidden aria-hidden="true" tabindex="-1"><option value="serif" selected></option><option value="sans"></option></select>
+          <div class="setting-block" id="settings-mood">
+            <span class="setting-block-title">Настроение</span>
+            <div id="settings-mood-strip" class="mood-strip"></div>
+          </div>
           <label>Тема
             <select id="setting-theme">
               <option value="rammstein">Rammstein · Industrial OLED</option>
@@ -165,7 +169,7 @@
             </select>
           </label>
           <div class="setting-block" id="setting-font-family-block">
-            <span class="setting-block-title">Шрифт книги</span>
+            <span class="setting-block-title">Шрифт книги (сетка 3×3)</span>
             <div id="setting-font-family" data-font-grid="3x3"></div>
           </div>
           <label>Размер текста
@@ -291,6 +295,7 @@
             <input id="setting-app-badge" type="checkbox">
             Число повторов на значке приложения
           </label>
+          <div class="setting-block" id="settings-quick-learning"></div>
         </div>
       </details>
 
@@ -336,4 +341,5 @@
   <noscript>Для работы аудиоридера включите JavaScript.</noscript>
 </body>
 </html>
+
 
