@@ -274,16 +274,17 @@ async function start() {
     ["keepScreenAwake", "checkbox", "Не гасить экран при чтении с аудио", "audio"],
     ["smartResume", "checkbox", "Умное продолжение после долгой паузы", "audio"],
     ["bluetoothOffsetMs", "range", "Сдвиг подсветки (Bluetooth)", "audio"],
-    ["oledDimmer", "range", "Ночной диммер OLED (тема Rammstein)", "appearance"]
+    ["oledDimmer", "range", "Ночной диммер OLED (тема Rammstein)", "appearance"],
+    ["seekStepSec", "range", "Шаг перемотки", "audio"]
   ];
   for (const [key, type, text, group] of comfortControls) {
     const label = make("label", undefined, type === "checkbox" ? "check" : "comfort-range");
     const input = make("input"); input.id = "setting-" + key; input.type = type;
     const caption = make("span", text); caption.id = "caption-" + key;
     if (type === "range") {
-      input.min = key === "oledDimmer" ? "40" : "-300";
-      input.max = key === "oledDimmer" ? "100" : "300";
-      input.step = key === "oledDimmer" ? "5" : "25";
+      input.min = key === "oledDimmer" ? "40" : key === "seekStepSec" ? "5" : "-300";
+      input.max = key === "oledDimmer" ? "100" : key === "seekStepSec" ? "15" : "300";
+      input.step = key === "oledDimmer" ? "5" : key === "seekStepSec" ? "5" : "25";
     }
     label.append(caption, input); settingsBody(group).append(label);
     input.addEventListener(type === "range" ? "input" : "change", () => {
@@ -544,6 +545,7 @@ async function start() {
     }
     await audio.load(result.file);
     audio.setRate(settings.rate);
+    audio.setSeekStepSec(settings.seekStepSec);
     audio.seekMs(textTimeMs, { manual: false });
     audio.armSmartResume(textTimeMs > 0);
     currentMode = result.mode;
@@ -660,6 +662,7 @@ async function start() {
     $("setting-rate").value = settings.rate.toFixed(2);
     $("rate-indicator").textContent = settings.rate.toFixed(2) + "×";
     audio.setRate(settings.rate);
+    audio.setSeekStepSec(settings.seekStepSec);
     audio.smartResume = settings.smartResume;
     document.documentElement.style.setProperty("--oled-dim-opacity", String(1 - settings.oledDimmer / 100));
     document.documentElement.style.setProperty("--oled-brightness", String(settings.oledDimmer / 100));
@@ -668,6 +671,12 @@ async function start() {
       if (type === "checkbox") input.checked = settings[key]; else input.value = settings[key];
     }
     $("caption-bluetoothOffsetMs").textContent = "Сдвиг подсветки (Bluetooth): " + settings.bluetoothOffsetMs + " мс";
+    $("caption-seekStepSec").textContent = "Шаг перемотки: " + settings.seekStepSec + " с (наушники, кнопки плеера)";
+    {
+      const n = settings.seekStepSec;
+      document.querySelectorAll('[data-action="back"]').forEach(b => { b.setAttribute("aria-label", "Назад " + n + " секунд"); if (b.closest("#night-peek")) b.textContent = "−" + n + "с"; });
+      document.querySelectorAll('[data-action="forward"]').forEach(b => { b.setAttribute("aria-label", "Вперёд " + n + " секунд"); if (!b.dataset.icon) b.textContent = "Вперёд " + n + " секунд"; });
+    }
     $("caption-oledDimmer").textContent = "Ночной диммер OLED (тема Rammstein): " + settings.oledDimmer + "%";
     if (!settings.immersiveScroll) $("app").classList.remove("immersive-hidden");
     wake.update();
@@ -766,6 +775,7 @@ async function start() {
           await audio.load(source.file);
           if (generation !== openGeneration) return;
           audio.setRate(settings.rate);
+    audio.setSeekStepSec(settings.seekStepSec);
           audio.seekMs(textTimeMs, { manual: false });
           audio.armSmartResume(Boolean(progress && textTimeMs > 0));
         } catch (error) {
@@ -898,7 +908,29 @@ async function start() {
     $("night-reveal").setAttribute("aria-pressed", "false");
   }
 
+  const nightLock = (() => {
+    const peek = $("night-peek");
+    const lockBtn = make("button", "🔒 Заблокировать экран", "night-lock-btn"); lockBtn.type = "button";
+    const overlay = make("div", undefined, "night-lock"); overlay.hidden = true;
+    const hold = make("button", undefined, "night-lock-hold"); hold.type = "button";
+    const fill = make("i", undefined, "night-lock-fill"); const text = make("span", "Удерживайте 1 сек, чтобы разблокировать");
+    hold.append(fill, text); overlay.append(hold);
+    peek.querySelector(".night-top")?.append(lockBtn); peek.append(overlay);
+    let timer = 0, lastTap = 0;
+    const vibe = p => { try { navigator.vibrate?.(p); } catch {} };
+    const stop = () => { clearTimeout(timer); timer = 0; fill.classList.remove("filling"); };
+    const unlock = () => { stop(); overlay.hidden = true; peek.classList.remove("locked"); vibe(25); };
+    const lock = () => { overlay.hidden = false; peek.classList.add("locked"); vibe(15); };
+    lockBtn.addEventListener("click", lock);
+    hold.addEventListener("pointerdown", event => { event.preventDefault(); const now = Date.now(); if (now - lastTap < 400) { unlock(); return; } lastTap = now; fill.classList.add("filling"); timer = setTimeout(unlock, 1000); });
+    for (const name of ["pointerup", "pointercancel", "pointerleave"]) hold.addEventListener(name, stop);
+    overlay.addEventListener("click", event => event.stopPropagation());
+    window.addEventListener("pagehide", unlock);
+    return { reset: unlock };
+  })();
+
   function closeNight() {
+    nightLock.reset();
     hideNightText();
     $("night-peek").hidden = true;
     $("app").inert = false;
@@ -912,6 +944,7 @@ async function start() {
     }
     closeSheets();
     hideNightText();
+    nightLock.reset();
     $("night-peek").hidden = false;
     $("app").inert = true;
     updateUI(true);
@@ -956,16 +989,43 @@ async function start() {
     });
   });
 
-  const showSettings = () => {
+  /* v2.0: две вкладки настроек. Все #settings-group-* остаются в DOM, скрываются только атрибутом hidden. */
+  const SETTINGS_TAB_GROUPS = { reading: ["settings-group-appearance", "settings-group-audio"], system: ["settings-group-ai", "settings-group-study", "settings-group-memory"] };
+  let settingsTab = "reading";
+  const settingsGridEl = document.getElementById("settings-grid");
+  const settingsTabBar = make("div", undefined, "settings-tabs"); settingsTabBar.setAttribute("role", "tablist");
+  const settingsTabButtons = {};
+  for (const [id, label] of [["reading", "Чтение"], ["system", "Система и ИИ"]]) {
+    const b = make("button", label, "settings-tab"); b.type = "button"; b.setAttribute("role", "tab"); b.dataset.tab = id;
+    b.addEventListener("click", () => applySettingsTab(id));
+    settingsTabButtons[id] = b; settingsTabBar.append(b);
+  }
+  settingsGridEl?.before(settingsTabBar);
+  function applySettingsTab(tab) {
+    settingsTab = tab === "system" ? "system" : "reading";
+    for (const [id, b] of Object.entries(settingsTabButtons)) { b.setAttribute("aria-selected", String(id === settingsTab)); b.classList.toggle("active", id === settingsTab); }
+    if (!settingsGridEl) return;
+    for (const g of settingsGridEl.children) {
+      if (!g.classList?.contains("settings-group") && !g.id?.startsWith("settings-group-")) continue;
+      const inReading = SETTINGS_TAB_GROUPS.reading.includes(g.id);
+      g.hidden = settingsTab === "reading" ? !inReading : inReading;
+    }
+  }
+  if (settingsGridEl && globalThis.MutationObserver) new MutationObserver(() => applySettingsTab(settingsTab)).observe(settingsGridEl, { childList: true });
+  applySettingsTab("reading");
+  const showSettings = (tab, scrollTo) => {
+    applySettingsTab(typeof tab === "string" ? tab : view === "reader" ? "reading" : "system");
     openSheet("bottom-sheet-settings");
+    if (typeof scrollTo === "string") requestAnimationFrame(() => { const g = document.getElementById(scrollTo); if (g) { g.open = true; g.scrollIntoView({ block: "start" }); } });
     diagnostics().catch(error => {
       $("diagnostics").textContent = error.message;
     });
   };
 
-  $("settings-open").addEventListener("click", showSettings);
-  $("rate-indicator").addEventListener("click", showSettings);
-  $("sleep-indicator").addEventListener("click", showSettings);
+  $("settings-open").addEventListener("click", () => showSettings());
+  document.addEventListener("ear:opensettings", event => showSettings(event.detail?.tab, event.detail?.scroll));
+  $("rate-indicator").addEventListener("click", () => showSettings("reading"));
+  $("sleep-indicator").addEventListener("click", () => showSettings("reading"));
 
   const controls = [
     ["setting-theme", "theme", element => element.value],
@@ -1023,10 +1083,10 @@ async function start() {
             await audio.toggle({ smart: true });
             break;
           case "back":
-            audio.jumpRelativeSec(-5);
+            audio.jumpRelativeSec(-settings.seekStepSec);
             break;
           case "forward":
-            audio.jumpRelativeSec(5);
+            audio.jumpRelativeSec(settings.seekStepSec);
             break;
           case "repeat":
             audio.repeatCurrentChunk();
@@ -1175,8 +1235,8 @@ async function start() {
   installEmojiIcons(document.body);
   $("mini-open").addEventListener("click", () => navigate("reader"));
   $("mini-toggle").addEventListener("click", () => { audio.pause(); updateUI(true); });
-  $("player-more").addEventListener("click", () => openSheet("bottom-sheet-more"));
-  $("more-settings").addEventListener("click", () => showSettings());
+  $("player-more").addEventListener("click", () => { dedupeMoreSheet(); openSheet("bottom-sheet-more"); });
+  $("more-settings").addEventListener("click", () => showSettings("reading"));
   $("library-add").addEventListener("click", () => library.openImportPicker?.());
 
   function saveTextFile(text, name, type) {
@@ -1306,6 +1366,19 @@ async function start() {
       swatches.push(swatch);
     }
     strip.replaceChildren(...swatches);
+  }
+  /* v2.0.1: в #bottom-sheet-more каждый из 4 контролов тренировки фразы — ровно один раз (секция .phrase-training). */
+  function dedupeMoreSheet() {
+    const sheet = $("bottom-sheet-more"); if (!sheet) return;
+    const sections = sheet.querySelectorAll(".phrase-training");
+    sections.forEach((n, i) => { if (i < sections.length - 1) n.remove(); });
+    const keep = sheet.querySelector(".phrase-training");
+    const legacy = /петл|shadowing|размыт|повтор после|скорость воспроизведения/i;
+    for (const n of sheet.querySelectorAll("button, label")) {
+      if (n.id === "more-settings" || (keep && keep.contains(n))) continue;
+      if (n.closest(".phrase-training")) continue;
+      if (legacy.test([n.textContent, n.getAttribute("aria-label"), n.title].join(" "))) { n.hidden = true; n.dataset.dupHidden = "1"; }
+    }
   }
   const QUICK_MATCH = { blur: /blur|размыт|◌/i, loop: /loop|петл|повтор|🔁/i };
   const quickMoved = { blur: null, loop: null };
@@ -1490,6 +1563,8 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+
+
 
 
 

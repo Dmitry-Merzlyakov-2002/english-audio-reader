@@ -239,6 +239,11 @@ export class AudioEngine extends EventTarget {
     this.checkSleep(); this.emitTick(); this.positionState();
   }
 
+  setSeekStepSec(value) {
+    const n = Number(value);
+    this.seekStepSec = [5, 10, 15].includes(n) ? n : 10;
+  }
+
   jumpRelativeSec(seconds) {
     this.seekMs(this.timeMs + seconds * 1000);
   }
@@ -520,8 +525,8 @@ export class AudioEngine extends EventTarget {
     const handlers = {
       play: () => this.play({ smart: true }),
       pause: () => this.pause(),
-      seekbackward: () => this.jumpRelativeSec(-10),
-      seekforward: () => this.jumpRelativeSec(10),
+      seekbackward: () => this.jumpRelativeSec(-(this.seekStepSec || 10)),
+      seekforward: () => this.jumpRelativeSec(this.seekStepSec || 10),
       previoustrack: () => this.previous(),
       nexttrack: () => this.next(),
       seekto: details => {
@@ -537,4 +542,5 @@ export class AudioEngine extends EventTarget {
     }
   }
 }
+
 

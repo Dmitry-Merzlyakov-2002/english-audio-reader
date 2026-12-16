@@ -39,7 +39,8 @@ const DEFAULTS = Object.freeze({
   bluetoothOffsetMs: 0,
   smartResume: true,
   oledDimmer: 100,
-  lastBookId: null
+  lastBookId: null,
+  seekStepSec: 10
 });
 
 export function migrateTheme(value) {
@@ -85,7 +86,8 @@ export function normalizeSettings(value = {}) {
     bluetoothOffsetMs: Math.round(number(value.bluetoothOffsetMs, 0, -300, 300) / 25) * 25,
     smartResume: typeof value.smartResume === "boolean" ? value.smartResume : true,
     oledDimmer: Math.round(number(value.oledDimmer, 100, 40, 100) / 5) * 5,
-    lastBookId: typeof value.lastBookId === "string" ? value.lastBookId : null
+    lastBookId: typeof value.lastBookId === "string" ? value.lastBookId : null,
+    seekStepSec: [5, 10, 15].includes(Number(value.seekStepSec)) ? Number(value.seekStepSec) : 10
   };
 }
 
@@ -751,4 +753,5 @@ class Storage {
 }
 
 export const storage = new Storage();
+
 

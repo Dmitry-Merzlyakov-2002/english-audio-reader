@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS } from "./art.js";
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "1.9";
+export const APP_VERSION = "2.0";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -668,6 +668,7 @@ Object.assign(ProfileController.prototype, {
     const bar = h("progress", "rank-progress"); bar.max = 100; bar.value = Math.round(m.rank.progress * 100);
     rank.append(h("p", "cabinet-eyebrow", "Ранг"), this.rankHead(m), top, bar,
       h("p", "muted small", m.rank.next ? `Освоено: ${m.rank.mastered} / ${m.rank.next.min} — ${m.rank.next.name}` : `Освоено: ${m.rank.mastered} — вершина пройдена`),
+      h("p", "muted small", "Освоено = интервал ≥ 90 дн. и ≥ 2 активных повтора (Cloze или На слух)."),
       h("p", "keeper-badge", `До Хранителя Озера: ${Math.min(m.rank.mastered, 10000)} / 10 000`));
     const dossier = h("section", "cabinet-card dossier-card"); dossier.append(h("p", "cabinet-eyebrow", "Досье дня"));
     const tasks = [[d.listenDone, "Слушание", "Прослушать 10 минут или дослушать главу"], [d.srsDone, "Память", "Пройти 5 карточек в тренажёре"], [d.detailDone, "Деталь дня", DETAILS[d.detailKey] || dossierDetail(this.now().getDay()).text]];
@@ -954,6 +955,7 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

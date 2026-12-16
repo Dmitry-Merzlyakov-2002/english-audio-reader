@@ -154,3 +154,7 @@
 .mode-chip { min-height: 40px; }
 .ear-catchup-close { min-width: 40px; min-height: 40px; }
 .ear-catchup-ai { min-height: 40px; }
+
+
+/* ===== Release v2.0: «Отложить фразу» ===== */
+.listen-defer{display:flex;align-items:center;justify-content:center;gap:8px;width:min(100%,360px);min-height:48px;margin:10px auto 0;padding:0 18px;border-radius:14px;font-weight:600}

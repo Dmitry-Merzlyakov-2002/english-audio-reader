@@ -70,7 +70,7 @@ export const LEGACY_MODEL_FIXES = Object.freeze({
   openrouterMain: { "z-ai/glm-latest:free": "openrouter/free", "~z-ai/glm-latest:free": "openrouter/free", "recursive/flint-latest:free": "openrouter/free", "~recursive/flint-latest:free": "openrouter/free" }
 });
 export const DEFAULT_AI = Object.freeze({
-  enabled: true, level: "B2", minPriority: 7, nightHide: false, explainLang: "ru",
+  enabled: true, consentAccepted: false, level: "B2", minPriority: 7, nightHide: false, explainLang: "ru",
   geminiThinking: "balanced", prefetchAhead: 2,
   models: DEFAULT_MODELS, ignoredPatterns: []
 });
@@ -96,7 +96,30 @@ export const QUEUE_GAP_MS = 3500;
 export const SCROLL_DEBOUNCE_MS = 2000;
 export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 export const MAX_IGNORED = 300;
-export const PROMPT_IGNORED = 45;
+export const PROMPT_IGNORED = 20;
+export const AI_USAGE_LS = "ear_ai_usage_v1";
+const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+export function readUsage(storage = globalThis.localStorage) {
+  try { const v = JSON.parse(storage.getItem(AI_USAGE_LS) || "null"); if (v && v.date === todayKey()) return { date: v.date, requests: Math.max(0, v.requests | 0), errors: Math.max(0, v.errors | 0) }; } catch {}
+  return { date: todayKey(), requests: 0, errors: 0 };
+}
+export function bumpUsage(kind = "requests", storage = globalThis.localStorage) {
+  const u = readUsage(storage); u[kind === "errors" ? "errors" : "requests"] += 1;
+  try { storage.setItem(AI_USAGE_LS, JSON.stringify(u)); } catch {}
+  return u;
+}
+export const CONSENT_TEXT = "Текст читаемых фрагментов и ваши пересказы будут отправляться напрямую в выбранный вами API (Gemini / Groq / OpenRouter) по вашим ключам. Файл книги целиком никуда не загружается.";
+export function quoteInChunk(quote, chunkText) {
+  const norm = s => String(s || "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
+  const q = norm(quote), t = norm(chunkText);
+  if (!q) return true;
+  if (!t) return false;
+  if (t.includes(q)) return true;
+  const words = q.split(" ").filter(w => w.length > 2);
+  if (!words.length) return false;
+  const set = new Set(t.split(" "));
+  return words.filter(w => set.has(w)).length / words.length >= 0.6;
+}
 export const MAX_NOTES_PER_BLOCK = 6;
 export const GEMINI_SAFETY = Object.freeze([
   "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
@@ -123,6 +146,7 @@ export function normalizeAiSettings(value = {}) {
   const mp = Math.round(Number(v.minPriority));
   return {
     enabled: typeof v.enabled === "boolean" ? v.enabled : DEFAULT_AI.enabled,
+    consentAccepted: v.consentAccepted === true,
     level: LEVELS.includes(v.level) ? v.level : DEFAULT_AI.level,
     minPriority: Number.isFinite(mp) ? Math.min(10, Math.max(1, mp)) : DEFAULT_AI.minPriority,
     nightHide: v.nightHide === true,
@@ -277,6 +301,7 @@ export function buildSystemPrompt({ level = "B2", explainLang = "ru", ignored = 
     mode === "block"
       ? `Find at most ${MAX_NOTES_PER_BLOCK} genuinely valuable items for this level in the TARGET BLOCK chunks. If there is nothing worthwhile, return {"notes": []}. Never invent items to fill space. Chunks under CONTEXT BEFORE and CONTEXT AFTER are only context for dialogue, jokes and references that cross block borders; every chunk_id in the output MUST be a chunk id from the TARGET BLOCK.`
       : "Analyse the single TARGET chunk in depth and return exactly one note in {\"notes\":[...]}. Always include contrast, xray when the sentence is longer than 18 words, simplify_en and pattern when a reusable frame exists. Dig into subtext, register and what a native speaker would feel here.",
+    (mode === "block" ? "BREVITY (background mode): hook ≤ 90 characters, explanation ≤ 220 characters, contrast ≤ 140 characters. No filler: exact quote → what it does in this line → what not to confuse it with → a short frame. Full X-ray, simplify and extended examples are only for the on-demand deep dive." : ""),
     "Note schema: {chunk_id, quote (exact words from the chunk), type (grammar|idiom|tone|culture|false_friend), pattern_tag (snake_case id of the construction), priority (5..9 per the scale above), tone_tag? (one or two words), hook (short catchy title), explanation, contrast? (how a different wording would change meaning/tone), simplify_en? (A2/B1 paraphrase), xray?: {core, modifiers: []} (only for sentences longer than 18 words), pattern?: {template, examples_en: [1–2 fresh everyday examples, not from the book]}}.",
     ru
       ? "LANGUAGE: simplify_en, pattern.template and pattern.examples_en MUST be in English. hook, explanation, contrast and tone_tag MUST be in Russian."
@@ -362,7 +387,7 @@ export function sanitizeNote(raw, allowedIds = null) {
   return note;
 }
 
-export function parseAiJson(text, { allowedIds = null, max = MAX_NOTES_PER_BLOCK } = {}) {
+export function parseAiJson(text, { allowedIds = null, max = MAX_NOTES_PER_BLOCK, chunkTexts = null } = {}) {
   const data = JSON.parse(extractJsonText(text));
   let list;
   if (Array.isArray(data)) list = data;
@@ -370,7 +395,7 @@ export function parseAiJson(text, { allowedIds = null, max = MAX_NOTES_PER_BLOCK
   else if (isObj(data) && isObj(data.note)) list = [data.note];
   else throw new AiParseError("В JSON нет поля notes.");
   const out = [];
-  for (const raw of list) { const n = sanitizeNote(raw, allowedIds); if (n) out.push(n); }
+  for (const raw of list) { const n = sanitizeNote(raw, allowedIds); if (n && (!chunkTexts || !chunkTexts.has(n.chunk_id) || quoteInChunk(n.quote, chunkTexts.get(n.chunk_id)))) out.push(n); }
   return out.sort((a, b) => b.priority - a.priority).slice(0, max);
 }
 
@@ -424,8 +449,9 @@ export function rawApiError(status, bodyText) {
 }
 
 /* v1.8: thinkingConfig. override: "min" (бюджет 128) или "none" (без поля) — запоминается на сессию после HTTP 400 про thinking. */
-export function resolveThinkingConfig(mode = "balanced", override = null) {
-  if (override === "none") return null;
+export const isNoThinkingModel = model => /lite|gemma/i.test(String(model || ""));
+export function resolveThinkingConfig(mode = "balanced", override = null, model = "") {
+  if (override === "none" || isNoThinkingModel(model)) return null;
   if (override === "min") return { thinkingBudget: THINKING_FALLBACK_BUDGET };
   if (mode === "fast") return { thinkingBudget: THINKING_BUDGETS.fast };
   if (mode === "balanced") return { thinkingBudget: THINKING_BUDGETS.balanced };
@@ -436,7 +462,7 @@ export const isThinkingError = text => /thinking(?:config|budget)?/i.test(String
 export function buildRequest(link, system, user, opts = {}) {
   if (link.provider === "gemini") {
     const generationConfig = { responseMimeType: "application/json", temperature: 0.3 };
-    const thinking = resolveThinkingConfig(opts.thinking, opts.thinkingOverride);
+    const thinking = resolveThinkingConfig(opts.thinking, opts.thinkingOverride, link.model);
     if (thinking) generationConfig.thinkingConfig = thinking;
     if (Number.isFinite(opts.maxOutputTokens) && opts.maxOutputTokens > 0) generationConfig.maxOutputTokens = Math.floor(opts.maxOutputTokens);
     return {
@@ -475,7 +501,7 @@ export class ProviderChain {
     this.now = now; this.timeoutMs = timeoutMs; this.cooldownMs = cooldownMs; this.authCooldownMs = authCooldownMs;
     this.cooldown = new Map(); this.rr = new Map();
     this.mainTimeoutMs = mainTimeoutMs; this.getThinking = getThinking; this.onAttempt = onAttempt;
-    this.thinkingOverride = new Map(); this.current = null;
+    this.thinkingOverride = new Map(); this.noThinkingModels = new Set(); this.current = null;
     this.lastOk = null; this.lastError = null;
   }
   links() { return buildLinks(this.getKeys(), this.getModels()); }
@@ -496,7 +522,7 @@ export class ProviderChain {
     const onAbort = () => controller.abort();
     if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener("abort", onAbort, { once: true }); }
     try {
-      let override = link.provider === "gemini" ? (this.thinkingOverride.get(link.model) || null) : null;
+      let override = link.provider === "gemini" ? (this.noThinkingModels.has(link.model) ? "none" : (this.thinkingOverride.get(link.model) || null)) : null;
       for (let attempt = 0; ; attempt++) {
         const { url, init } = buildRequest(link, system, user, { thinking: mode, thinkingOverride: override, maxOutputTokens: opts.maxOutputTokens });
         const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
@@ -504,10 +530,12 @@ export class ProviderChain {
         let detail = ""; try { detail = await response.text(); } catch { /* тело недоступно */ }
         const raw = rawApiError(response.status, detail);
         if (response.status === 400 && link.provider === "gemini" && attempt < 2) {
-          const had = resolveThinkingConfig(mode, override);
-          if (had && isThinkingError(detail)) {
-            override = had.thinkingBudget === THINKING_FALLBACK_BUDGET ? "none" : "min";
-            this.thinkingOverride.set(link.model, override);
+          const had = resolveThinkingConfig(mode, override, link.model);
+          if (had) {
+            /* v2.0.1: любой HTTP 400 с thinkingConfig (в т.ч. общий INVALID_ARGUMENT) → повтор без поля и запоминание модели. */
+            override = "none";
+            this.noThinkingModels.add(link.model);
+            this.thinkingOverride.set(link.model, "none");
             continue;
           }
         }
@@ -1195,7 +1223,52 @@ const $el = (tag, cls, text) => {
 };
 const TYPE_LABELS = { grammar: "Грамматика", idiom: "Идиома", tone: "Тон", culture: "Культура", false_friend: "Ложный друг" };
 
-function renderNote(app, note, ctx, { onIgnore } = {}) {
+
+/* ---------------- v2.0: голосовой микро-Output ---------------- */
+export const PRACTICE_VERDICTS = Object.freeze({ natural: "Естественный вариант", bookish: "Допустимо, но звучит книжно", error: "Есть ошибка" });
+export function buildPracticePrompts({ level = "B2", explainLang = "ru", template = "", quote = "", sentence = "" } = {}) {
+  const ru = explainLang !== "en";
+  return {
+    system: [
+      "You are a strict but kind English tutor. Return ONLY one JSON object, no prose, no markdown.",
+      `Learner level: ${level}. The learner wrote ONE own sentence using the frame given. Judge only that sentence.`,
+      'Schema: {"verdict": "natural" | "bookish" | "error", "good": "one short line about what works", "fix": "one minimal targeted correction (quote the fragment and the better version) or empty string if natural"}.',
+      "Do NOT rewrite the whole thought. Do NOT give any IELTS band score or numeric grade.",
+      ru ? '"good" and "fix" explanations MUST be in Russian; English fragments stay in English.' : '"good" and "fix" MUST be in English.'
+    ].join("\n"),
+    user: `FRAME: ${str(template, 140)}\nORIGINAL QUOTE (context): ${str(quote, 240)}\nLEARNER SENTENCE: ${str(sentence, 400)}`
+  };
+}
+export function parsePracticeReview(text) {
+  const v = JSON.parse(extractJsonText(text));
+  if (!isObj(v)) throw new AiParseError("Нет разбора.");
+  const verdict = ["natural", "bookish", "error"].includes(v.verdict) ? v.verdict : "";
+  if (!verdict) throw new AiParseError("Нет вердикта.");
+  return { verdict, good: str(v.good, 240), fix: str(v.fix, 300) };
+}
+export const DICTATION_FALLBACK = "Используйте микрофон на клавиатуре Android для диктовки на английском";
+export function attachDictation({ win = globalThis.window, textarea, button, status }) {
+  const Ctor = win?.SpeechRecognition || win?.webkitSpeechRecognition;
+  let rec = null, base = "", on = false;
+  const label = button.textContent;
+  const stop = () => { on = false; try { rec?.abort?.(); } catch {} rec = null; button.textContent = label; button.setAttribute("aria-pressed", "false"); };
+  button.addEventListener("click", () => {
+    if (on) { try { rec?.stop(); } catch { stop(); } return; }
+    const offline = win?.navigator && win.navigator.onLine === false;
+    if (!Ctor || offline) { if (status) status.textContent = DICTATION_FALLBACK; try { textarea.focus(); } catch {} return; }
+    try {
+      rec = new Ctor(); rec.lang = "en-US"; rec.interimResults = true; rec.continuous = false;
+      base = textarea.value ? textarea.value.replace(/\s+$/, "") + " " : "";
+      rec.onresult = e => { let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0]?.transcript || ""; textarea.value = (base + t).slice(0, textarea.maxLength > 0 ? textarea.maxLength : 1200); textarea.dispatchEvent(new Event("input")); };
+      rec.onerror = () => { stop(); if (status) status.textContent = DICTATION_FALLBACK; try { textarea.focus(); } catch {} };
+      rec.onend = () => stop();
+      rec.start(); on = true; button.textContent = "⏹ Остановить"; button.setAttribute("aria-pressed", "true");
+    } catch { stop(); if (status) status.textContent = DICTATION_FALLBACK; try { textarea.focus(); } catch {} }
+  });
+  return { stop };
+}
+
+function renderNote(app, note, ctx, { onIgnore, onPractice, onDispose } = {}) {
   const card = $el("article", "ai-note-card");
   card.dataset.type = note.type;
   const top = $el("div", "ai-note-top");
@@ -1259,6 +1332,32 @@ function renderNote(app, note, ctx, { onIgnore } = {}) {
     });
     b.append(add);
     card.append(b);
+    if (onPractice) {
+      const det = $el("details", "ai-practice");
+      det.append($el("summary", undefined, "💬 Попробовать в своей фразе"));
+      const ta = $el("textarea", "ai-practice-input"); ta.rows = 2; ta.maxLength = 300; ta.lang = "en"; ta.placeholder = "Write ONE sentence of your own with this frame…";
+      const mic = $el("button", "ai-mic", "🎤 Надиктовать (EN)"); mic.type = "button";
+      const go = $el("button", "ai-practice-check", "Проверить"); go.type = "button";
+      const st = $el("p", "ai-recap-status muted small"), out = $el("div", "ai-practice-result");
+      const dict = attachDictation({ textarea: ta, button: mic, status: st });
+      onDispose?.(dict.stop);
+      go.addEventListener("click", async () => {
+        const sentence = ta.value.trim();
+        if (sentence.split(/\s+/).filter(Boolean).length < 3) { st.textContent = "Напишите одно целое предложение (минимум 3 слова)."; return; }
+        go.disabled = true; st.textContent = "Проверяю…";
+        try {
+          const rv = await onPractice(note, sentence);
+          const v = $el("p", "ai-practice-verdict", "Вердикт: " + PRACTICE_VERDICTS[rv.verdict]);
+          const parts = [v];
+          if (rv.good) parts.push($el("p", undefined, "Что хорошо: " + rv.good));
+          if (rv.fix) parts.push($el("p", undefined, "Точечная правка: " + rv.fix));
+          out.replaceChildren(...parts); st.textContent = "";
+        } catch (e) { st.textContent = "Не удалось проверить: " + (e.message || e); }
+        finally { go.disabled = false; }
+      });
+      const row = $el("div", "button-row"); row.append(mic, go);
+      det.append(ta, row, st, out); card.append(det);
+    }
   }
   if (onIgnore) {
     const know = $el("button", "ai-know", "Я это знаю (не показывать)");
@@ -1283,11 +1382,34 @@ export function installAiTutor(app) {
   const online = () => globalThis.navigator?.onLine !== false;
   const mode = () => app.settings.readingMode;
   const nightPeek = () => { const n = document.getElementById("night-peek"); return Boolean(n && !n.hidden); };
-  const sleepInput = () => ({ readingMode: mode(), enabled: store.options.enabled, nightHide: store.options.nightHide, view: app.view, hasKeys: hasAnyKey(keys), online: online(), nightPeek: nightPeek(), paused: state.userPaused });
+  const sleepInput = () => ({ readingMode: mode(), enabled: store.options.enabled, nightHide: store.options.nightHide, view: app.view, hasKeys: hasAnyKey(keys), online: online(), nightPeek: nightPeek(), paused: state.userPaused || !store.options.consentAccepted });
   const isAsleep = () => shouldSleep(sleepInput());
   const queue = new PrefetchQueue({ isAsleep, onChange: () => paintStatus() });
   /* v1.9: ручные запросы (фраза, Connected Speech, микро-пересказ, тест разбора, сцена) имеют приоритет над фоном. */
-  const manualRun = async options => { const release = queue.hold(); try { return await chain.run(options); } finally { release(); } };
+  const countedRun = async options => {
+    bumpUsage("requests"); paintUsage();
+    try { return await chain.run(options); } catch (e) { bumpUsage("errors"); throw e; } finally { paintUsage(); }
+  };
+  const paintUsage = () => { if (ui.panel?.usage) ui.panel.usage.textContent = `Сегодня запросов ИИ: ${readUsage().requests}`; };
+  let consentPromise = null;
+  const ensureConsent = () => {
+    if (store.options.consentAccepted) return Promise.resolve(true);
+    if (consentPromise) return consentPromise;
+    consentPromise = new Promise(resolve => {
+      const bar = $el("div", "ai-consent"); bar.setAttribute("role", "dialog");
+      const ok = $el("button", "ai-consent-ok", "Понятно, включить"); ok.type = "button";
+      const no = $el("button", "ai-consent-no", "Отмена"); no.type = "button";
+      const done = v => { bar.remove(); consentPromise = null; resolve(v); };
+      ok.addEventListener("click", () => { store.update({ consentAccepted: true }).then(() => { done(true); schedule(200); }, () => done(false)); });
+      no.addEventListener("click", () => done(false));
+      bar.append($el("p", undefined, CONSENT_TEXT), ok, no); document.body.append(bar);
+    });
+    return consentPromise;
+  };
+  const manualRun = async options => {
+    if (!await ensureConsent()) throw new AiError("Для отправки текста нужно согласие.", 0);
+    const release = queue.hold(); try { return await countedRun(options); } finally { release(); }
+  };
 
   /* ---- точки ---- */
   function visibleByChunk() {
@@ -1352,6 +1474,16 @@ export function installAiTutor(app) {
   document.addEventListener("ear:chapterchange", stopResume);
   document.addEventListener("ear:bookchange", stopResume);
 
+  const practiceStops = [];
+  const stopPractice = () => { while (practiceStops.length) { try { practiceStops.pop()(); } catch {} } };
+  async function runPractice(note, sentence) {
+    if (!hasAnyKey(keys)) throw new AiError("Добавьте API-ключ в настройках ИИ.", 0);
+    if (!online()) throw new AiError("Нет сети.", 0);
+    const p = buildPracticePrompts({ level: store.options.level, explainLang: store.options.explainLang, template: note.pattern?.template, quote: note.quote, sentence });
+    const res = await manualRun({ system: p.system, user: p.user, validate: parsePracticeReview });
+    return res.result;
+  }
+  const practiceOpts = { onPractice: runPractice, onDispose: fn => practiceStops.push(fn) };
   function ignorePattern(note) {
     store.update(cur => ({ ignoredPatterns: [...cur.ignoredPatterns.filter(t => t !== note.pattern_tag), note.pattern_tag] }))
       .then(() => { renderDots(); refreshSettings(); }).catch(e => app.notify(e.message));
@@ -1365,7 +1497,8 @@ export function installAiTutor(app) {
     head.append($el("h2", undefined, "ИИ-репетитор"), close);
     const body = $el("div", "ai-note-body");
     const ctx = { bookId: state.bookId, chapterId: state.chapter.chapter_id, chunk };
-    for (const n of list) body.append(renderNote(app, n, ctx, { onIgnore: ignorePattern }));
+    stopPractice();
+    for (const n of list) body.append(renderNote(app, n, ctx, { onIgnore: ignorePattern, ...practiceOpts }));
     dialog.replaceChildren(head, body);
     session.wasPlaying = Boolean(app.audio?.playing);
     session.pausedByMe = false; session.allowResume = true;
@@ -1377,6 +1510,7 @@ export function installAiTutor(app) {
     body.scrollTop = 0;
   }
   dialog.addEventListener("close", () => {
+    stopPractice();
     const s = { ...session };
     session.allowResume = false;
     if (!s.wasPlaying || !s.pausedByMe || !s.allowResume) return;
@@ -1414,10 +1548,10 @@ export function installAiTutor(app) {
     if (isFreshBlock(await cache.getBlock(key), revision, chunkIds)) { if (alive()) state.cachedIdx.add(block.index); return { network: false }; }
     if (!alive()) return { network: false };
     const allowed = new Set(block.items.map(i => i.id));
-    const out = await chain.run({
+    const out = await countedRun({
       system: buildSystemPrompt({ level, explainLang: lang, ignored: store.options.ignoredPatterns }),
       user: buildBlockUserPrompt(chapter.chunks, block), signal,
-      validate: text => parseAiJson(text, { allowedIds: allowed })
+      validate: text => parseAiJson(text, { allowedIds: allowed, chunkTexts: new Map(block.items.map(i => [i.id, i.chunk.text])) })
     });
     if (!alive()) return { network: true };
     await cache.putBlock({ bookId, chapterId, blockIndex: block.index, level, notes: out.result, provider: out.provider, model: out.model, revision });
@@ -1558,19 +1692,22 @@ export function installAiTutor(app) {
     const action = $el("p", "ai-mp-line");
     const load = $el("button", "ai-mp-load"); load.type = "button";
     const range = $el("input"); range.type = "range"; range.min = "5"; range.max = "9"; range.step = "1";
-    const rangeOut = $el("output"), rl = $el("label"); rl.append(document.createTextNode("Плотность подсказок: 5 — подробнее, 9 — только самое сочное "), rangeOut, range);
+    const rangeOut = $el("output"), rl = $el("label"); rl.append(document.createTextNode("Фильтр показа (из кэша): 5 подробнее — 9 главное "), rangeOut, range);
     const all = $el("button", "ai-mp-all", "Все настройки ИИ…"); all.type = "button";
-    panel.append(head, now, toggle, progress, bar, action, load, rl, all);
-    Object.assign(panel, { toggle, progress, bar: fill, now, action, load, range, rangeOut });
+    const usage = $el("p", "ai-mp-usage", `Сегодня запросов ИИ: ${readUsage().requests}`);
+    panel.append(head, now, toggle, progress, bar, action, load, rl, usage, all);
+    Object.assign(panel, { usage, toggle, progress, bar: fill, now, action, load, range, rangeOut });
     host.append(panel); ui.panel = panel;
     btn.addEventListener("click", () => { if (panel.hidden) openPanel(); else closePanel(); });
     close.addEventListener("click", closePanel);
     toggle.addEventListener("click", () => {
+      if (!store.options.consentAccepted) { ensureConsent(); return; }
       state.userPaused = !state.userPaused;
       if (state.userPaused) queue.abort(); else { schedule(100); pump({ force: true }).catch(() => {}); }
       paintStatus();
     });
     load.addEventListener("click", () => {
+      if (!store.options.consentAccepted) { ensureConsent(); return; }
       state.userPaused = false;
       const live = liveNow();
       if (live.code !== "active") { app.notify("Предзагрузка сейчас спит: " + live.label + "."); paintStatus(); return; }
@@ -1579,8 +1716,7 @@ export function installAiTutor(app) {
     range.addEventListener("input", () => { rangeOut.textContent = range.value; store.options.minPriority = Number(range.value); renderDots(); });
     range.addEventListener("change", () => store.update({ minPriority: Number(range.value) }));
     all.addEventListener("click", () => {
-      closePanel(); document.getElementById("settings-open")?.click();
-      requestAnimationFrame(() => { const g = document.getElementById("settings-group-ai"); if (g) { g.open = true; g.scrollIntoView({ block: "start" }); } });
+      closePanel(); document.dispatchEvent(new CustomEvent("ear:opensettings", { detail: { tab: "system", scroll: "settings-group-ai" } }));
     });
     document.addEventListener("pointerdown", e => { if (!panel.hidden && !panel.contains(e.target) && !btn.contains(e.target)) closePanel(); });
     document.addEventListener("keydown", e => { if (e.key === "Escape") closePanel(); });
@@ -1617,7 +1753,7 @@ export function installAiTutor(app) {
     range.addEventListener("input", () => { out.textContent = range.value; store.options.minPriority = Number(range.value); renderDots(); });
     range.addEventListener("change", () => store.update({ minPriority: Number(range.value) }));
     refreshers.push(() => { range.value = String(Math.min(9, Math.max(5, o().minPriority))); out.textContent = range.value; });
-    const rl = row("Плотность: 5 — подробнее, 9 — только самое сочное ", range); rl.append(out); body.append(rl);
+    const rl = row("Фильтр показа (из кэша): 5 подробнее — 9 главное ", range); rl.append(out); body.append(rl);
     const lang = $el("select");
     for (const [v, t] of [["ru", "Русский (упрощение и каркасы — EN)"], ["en", "Только английский (C1–C2)"]]) { const op = $el("option", undefined, t); op.value = v; lang.append(op); }
     lang.addEventListener("change", () => store.update({ explainLang: lang.value }));
@@ -1629,10 +1765,10 @@ export function installAiTutor(app) {
     refreshers.push(() => { think.value = o().geminiThinking; });
     body.append(row("Рассуждения Gemini", think), $el("p", "muted small", "Если модель не принимает бюджет рассуждений (HTTP 400), приложение само повторит запрос без него и запомнит это до перезапуска."));
     const ahead = $el("select"); ahead.id = "ai-prefetch-ahead";
-    for (const n of PREFETCH_AHEAD_VALUES) { const op = $el("option", undefined, `${n} ${n === 1 ? "блок" : "блока"} вперёд${n === 2 ? " (по умолчанию)" : ""}`); op.value = String(n); ahead.append(op); }
+    for (const n of PREFETCH_AHEAD_VALUES) { const op = $el("option", undefined, `+${n} ${n === 1 ? "блок" : "блока"}${n === 2 ? " (по умолчанию)" : ""}`); op.value = String(n); ahead.append(op); }
     ahead.addEventListener("change", () => store.update({ prefetchAhead: Number(ahead.value) }).then(() => schedule(200)));
     refreshers.push(() => { ahead.value = String(o().prefetchAhead); });
-    body.append(row("Предзагрузка вперёд", ahead));
+    body.append(row("Запас предзагрузки вперёд: +1 / +2 / +3 блока", ahead));
     const keyFields = {};
     for (const [prop, label] of [["geminiKey", "Google Gemini API Key"], ["groqKey", "Groq API Key"], ["openrouterKey", "OpenRouter API Key (опционально)"]]) {
       const wrap = $el("div", "ai-key-row"), input = $el("textarea", "ai-key-input ai-key-masked");
@@ -1642,7 +1778,7 @@ export function installAiTutor(app) {
       const count = $el("p", "muted small ai-key-count"), hint = $el("p", "muted small", "Можно несколько: по одному на строку или через запятую");
       const updateCount = () => { count.textContent = "Ключей: " + parseKeyList(input.value).length; };
       input.addEventListener("input", updateCount);
-      input.addEventListener("change", () => { keys = saveKeys({ ...keys, [prop]: input.value }); applyAll(); updateCount(); });
+      input.addEventListener("change", () => { keys = saveKeys({ ...keys, [prop]: input.value }); applyAll(); updateCount(); if (hasAnyKey(keys) && !store.options.consentAccepted) ensureConsent(); });
       keyFields[prop] = input; refreshers.push(() => { input.value = keys[prop] || ""; updateCount(); });
       const l = $el("label"); l.append(document.createTextNode(label), input); wrap.append(l, eye); body.append(wrap, count, hint);
     }
@@ -1758,7 +1894,7 @@ export function installAiTutor(app) {
       try {
         if (!hasAnyKey(keys)) throw new AiError("Нет API-ключей", 0);
         if (!online()) throw new AiError("Нет сети", 0);
-        const res = await manualRun({ system: buildSystemPrompt({ level: o().level, explainLang: o().explainLang, ignored: [] }), user: buildBlockUserPrompt([chunk], block), validate: text => parseAiJson(text, { allowedIds: new Set([chunk.id]) }) });
+        const res = await manualRun({ system: buildSystemPrompt({ level: o().level, explainLang: o().explainLang, ignored: [] }), user: buildBlockUserPrompt([chunk], block), validate: text => parseAiJson(text, { allowedIds: new Set([chunk.id]), chunkTexts: new Map([[chunk.id, chunk.text]]) }) });
         const sec = ((Date.now() - t0) / 1000).toFixed(1), first = res.result[0];
         const items = [$el("p", "ok", `OK · ${sec} с · ${res.provider} · ${res.model} · заметок: ${res.result.length}`)];
         if (first) { const q = $el("p", "muted small", `«${first.quote}» — ${first.hook}`); q.lang = "ru"; items.push(q); }
@@ -1843,8 +1979,9 @@ export function installAiTutor(app) {
   }
   function lastChunkOf(chapter) { return [...chapter.chunks].reverse().find(c => c.type !== "chapter_header") || null; }
   function ensureRecap() {
-    if (!recapAllowed()) { recap.box?.remove(); recap.box = null; return; }
+    if (!recapAllowed()) { recap.box?._stopDictation?.(); recap.box?.remove(); recap.box = null; return; }
     if (recap.box && recap.chapterId === state.chapter.chapter_id && recap.box.isConnected) { placeRecap(); return; }
+    recap.box?._stopDictation?.();
     recap.box?.remove();
     recap.chapterId = state.chapter.chapter_id;
     recap.box = buildRecapBox(state.chapter, state.bookId);
@@ -1913,7 +2050,10 @@ export function installAiTutor(app) {
       const result = $el("div", "ai-recap-result");
       const check = $el("button", "ai-recap-check", "Проверить ответ"); check.type = "button";
       const retry = $el("button", "ai-recap-retry", "Повторить"); retry.type = "button"; retry.hidden = true;
-      const row = $el("div", "button-row"); row.append(check, retry, counter);
+      const mic = $el("button", "ai-mic", "🎤 Надиктовать (EN)"); mic.type = "button";
+      const dict = attachDictation({ textarea: ta, button: mic, status });
+      box._stopDictation?.(); box._stopDictation = dict.stop;
+      const row = $el("div", "button-row"); row.append(mic, check, retry, counter);
       status.textContent = ""; 
       body.replaceChildren(q, chips, ta, row, status, result);
       if (rec.review) renderReview(result, rec.review);
@@ -1989,7 +2129,7 @@ export function installAiTutor(app) {
         note = res.result;
         await cache.putPhrase({ bookId, chapterId: chapter.chapter_id, chunkId: chunk.id, level: o.level, explainLang: o.explainLang, note });
       }
-      out.replaceChildren(renderNote(app, note, { bookId, chapterId: chapter.chapter_id, chunk }));
+      out.replaceChildren(renderNote(app, note, { bookId, chapterId: chapter.chapter_id, chunk }, practiceOpts));
     } catch (e) { out.textContent = "Не удалось разобрать: " + e.message; }
   }
   /* ---- Connected Speech + 0.80× ---- */
@@ -2092,6 +2232,7 @@ export function installAiTutor(app) {
   };
   app.aiTutor = api;
   store.ready.then(() => {
+    if (!store.options.consentAccepted && hasAnyKey(keys)) { store.update({ consentAccepted: true }).catch(() => {}); app.notify("ИИ отправляет читаемые фрагменты в ваш API (Gemini / Groq / OpenRouter) по вашим ключам; книга целиком не загружается."); }
     buildSettings(); buildQuick(); buildPanel(); applyAll();
     if (reader.chapter) loadChapterCache();
     document.dispatchEvent(new CustomEvent("ear:aitutorready", { detail: api }));
@@ -2102,6 +2243,8 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
+
 
 
 

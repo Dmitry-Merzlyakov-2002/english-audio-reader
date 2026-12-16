@@ -521,8 +521,8 @@ export class ReadingController {
     seek.addEventListener("input", () => { this.seeking = true; });
     seek.addEventListener("change", () => { this.seeking = false; const meta = this.app.meta; if (!meta || !this.app.audio.loaded) return; const c = meta.chapters[this.app.indexAt(this.app.activeTime())]; this.app.audio.seekMs(c.start_ms + Number(seek.value) / 1000 * (c.end_ms - c.start_ms)); this.app.saveProgress(); });
     const controls = this.el("div", "listen-controls");
-    const back = this.button("", "listen-skip", () => this.skip(-15), "Назад 15 секунд"), fwd = this.button("", "listen-skip", () => this.skip(15), "Вперёд 15 секунд");
-    back.append(skipIcon(-1, this.doc), this.el("span", "listen-skip-label", "−15 с")); fwd.append(skipIcon(1, this.doc), this.el("span", "listen-skip-label", "+15 с"));
+    const back = this.button("", "listen-skip", () => this.skip(-this.seekStep()), "Назад 10 секунд"), fwd = this.button("", "listen-skip", () => this.skip(this.seekStep()), "Вперёд 10 секунд");
+    back.append(skipIcon(-1, this.doc), this.lBackLbl = this.el("span", "listen-skip-label", "−10 с")); fwd.append(skipIcon(1, this.doc), this.lFwdLbl = this.el("span", "listen-skip-label", "+10 с")); this.lBack = back; this.lFwd = fwd;
     const play = this.button("", "listen-play", () => this.togglePlay(), "Воспроизвести"); play.append(icon("play", { size: 38 }));
     controls.append(back, play, fwd);
     const cap = this.el("div", "listen-capsule");
@@ -531,7 +531,8 @@ export class ReadingController {
     sleep.append(icon("moon", { size: 18 }), this.el("span", "listen-pill-text", "Сон")); mark.append(icon("bookmark", { size: 18 })); loop.append(icon("loop", { size: 18 })); weather.append(icon("speaker", { size: 18 }));
     cap.append(sleep, speed, mark, loop, weather);
     const hint = this.el("p", "listen-hint", ""); hint.hidden = true;
-    v.append(glow, cover, title, author, bookBox, nav, seekBox, controls, cap, hint);
+    const defer = this.button("🔖 Отложить фразу", "listen-defer", () => this.deferPhrase(), "Отложить текущую фразу в закладки");
+    v.append(glow, cover, title, author, bookBox, nav, seekBox, controls, cap, defer, hint);
     this.view.append(v);
     Object.assign(this, { listen: v, lCover: cover, lTitle: title, lAuthor: author, lSegs: segs, lPct: pct, lLeft: left, lChapterBtn: mid, lPrev: prev, lNext: next, lSeek: seek, lT1: t1, lT2: t2, lPlay: play, lSleep: sleep, lSleepText: sleep.querySelector(".listen-pill-text"), lSpeed: speed, lLoop: loop, lHint: hint });
   }
@@ -540,6 +541,12 @@ export class ReadingController {
     for (const chapter of meta.chapters) { const seg = this.el("i", "listen-seg"); seg.style.flexGrow = String(Math.max(1, chapter.end_ms - chapter.start_ms)); const fill = this.el("b"); seg.append(fill); this.lSegs.append(seg); this.segEls.push(fill); }
   }
   async stepChapter(delta) { const meta = this.app.meta; if (!meta) return; const i = this.app.indexAt(this.app.activeTime()) + delta; if (i < 0 || i >= meta.chapters.length) return; try { await this.app.goChapter(i); } catch (e) { this.app.notify(e.message); } }
+  seekStep() { const n = Number(this.settings?.seekStepSec); return [5, 10, 15].includes(n) ? n : 10; }
+  async deferPhrase() {
+    if (typeof this.app.learning?.bookmark !== "function") return this.app.notify("Закладки ещё загружаются.");
+    try { await this.app.learning.bookmark({ silent: true }); this.app.notify("Фраза отложена — разберёте позже"); try { navigator.vibrate?.(20); } catch {} }
+    catch (e) { this.app.notify(e.message || "Сначала откройте книгу."); }
+  }
   skip(sec) { if (!this.app.audio.loaded) return this.app.notify("Подключите аудио в библиотеке."); this.app.audio.jumpRelativeSec(sec); this.app.saveProgress(); }
   async togglePlay() { if (!this.app.audio.loaded) return this.app.notify("Подключите аудио в библиотеке."); try { await this.app.audio.toggle({ smart: true }); } catch (e) { this.app.notify(e.message); } this.updateListen(true); }
   cycleSleep() { const a = this.app.audio; if (!a.loaded) return this.app.notify("Сначала подключите аудио."); const next = nextSleep(a.sleep.mode); a.setSleep(next); this.updateListen(true); }
@@ -552,6 +559,7 @@ export class ReadingController {
     if (this.mode !== "listen" || this.listen.hidden) return;
     const now = Date.now(); if (!force && now - this.uiAt < 250) return; this.uiAt = now;
     const app = this.app, meta = app.meta, book = app.currentBook, a = app.audio;
+    { const n = this.seekStep(); if (this.lBackLbl && this.lBackLbl.textContent !== "−" + n + " с") { this.lBackLbl.textContent = "−" + n + " с"; this.lFwdLbl.textContent = "+" + n + " с"; this.lBack.setAttribute("aria-label", "Назад " + n + " секунд"); this.lFwd.setAttribute("aria-label", "Вперёд " + n + " секунд"); } }
     this.lTitle.textContent = book?.title || "Книга не открыта"; this.lAuthor.textContent = book?.author || "";
     const cover = app.cover || "./icons/icon.svg"; if (this.lCover.getAttribute("src") !== cover) this.lCover.setAttribute("src", cover);
     this.listen.dataset.playing = String(a.playing);
@@ -638,6 +646,8 @@ export function installReading(app) {
 function boot(app) { try { installReading(app); } catch (error) { app.notify?.("Режимы чтения: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
+
 
 
 

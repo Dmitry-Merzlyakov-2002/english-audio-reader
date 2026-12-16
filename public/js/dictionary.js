@@ -1164,7 +1164,7 @@ export function installDictionary(app) {
         if (!current()) return;
         target.replaceChildren(content);
         const save = await srsButton(s,value,c2,revision);
-        if (current() && target.contains(content)) target.append(save);
+        if (current() && target.contains(content)) target.prepend(save);
       };
       const loadRU = async () => {
         const generation = ++ruGeneration;
@@ -1193,7 +1193,10 @@ export function installDictionary(app) {
         toggle.setAttribute("aria-expanded",String(ruVisible));
         if(ruVisible) loadRU(); else ruGeneration++;
       });
-      s.results.replaceChildren(phrases,mainEN,toggle,ruBox);
+      const actions = element("div",undefined,"dict-actions");
+      actions.append(toggle);
+      if (s.collocation) actions.append(s.collocation);
+      s.results.replaceChildren(phrases,mainEN,actions,ruBox);
       await drawEN(mainEN,result,false);
       if (!current()) return;
       const extend = async (value,target,c2) => {
@@ -1217,7 +1220,7 @@ export function installDictionary(app) {
         if(ruVisible) void loadRU();
       }
     } catch (error) {
-      if(current()) s.results.replaceChildren(element("p","Dictionary unavailable. Try again when online.","dict-warning"));
+      if(current()) s.results.replaceChildren(element("p","Dictionary unavailable. Try again when online.","dict-warning"), ...(s.collocation ? [s.collocation] : []));
     }
   }
 
@@ -1316,7 +1319,8 @@ export function installDictionary(app) {
           chunk: payload.chunk, wordIndex: payload.wordIndex, wordText: payload.wordText, cleanWord: payload.cleanWord });
       } catch (error) { app.notify(error.message); }
     });
-    card.append(quote, toggle, translation, collocation);
+    s.collocation = collocation;
+    card.append(quote, toggle, translation);
     s.results = element("div", undefined, "dict-results");
     s.results.setAttribute("aria-live", "polite");
     card.append(s.results);
@@ -1352,4 +1356,5 @@ if (globalThis.window?.earApp) {
     catch (error) { (event.detail || window.earApp)?.notify(error.message); }
   }, { once: true });
 }
+
 

@@ -1,6 +1,6 @@
 "use strict";
 
-const SHELL_CACHE = "ear-shell-v19-1";
+const SHELL_CACHE = "ear-shell-v20-2";
 const DATA_CACHE = "ear-data-v7b-1";
 const EXT_CACHE = "ear-dict-ext-v7b-1";
 const SHELL_PATHS = [
@@ -46,8 +46,6 @@ const SHELL_PATHS = [
   "./fonts/f16.woff2",
   "./fonts/f17.woff2",
   "./fonts/f18.woff2",
-  "./fonts/f19.woff2",
-  "./fonts/f20.woff2",
   "./js/storage.js",
   "./js/zip.js",
   "./js/audio.js",
@@ -153,6 +151,8 @@ self.addEventListener("fetch", event => {
   }
   if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
 });
+
+
 
 
 

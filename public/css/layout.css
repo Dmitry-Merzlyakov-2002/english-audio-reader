@@ -340,3 +340,29 @@ html:has(#app.has-mini-player) #toast { bottom: calc(var(--nav-h, 84px) + var(--
 /* Зоны нажатия */
 .update-hint { min-height: 40px; }
 .book-card.hero { overflow: visible; }
+
+
+/* ===== Release v2.0: блокировка #night-peek ===== */
+.night-lock-btn{min-height:44px;padding:0 14px;border-radius:12px}
+#night-peek .night-lock{position:absolute;inset:0;z-index:5;display:flex;align-items:flex-end;justify-content:center;padding:0 16px calc(32px + env(safe-area-inset-bottom));background:rgba(0,0,0,.35);touch-action:none}
+#night-peek .night-lock[hidden]{display:none}
+.night-lock-hold{position:relative;overflow:hidden;min-height:56px;width:min(100%,360px);padding:0 18px;border-radius:16px;opacity:.75;touch-action:none}
+.night-lock-hold span{position:relative;z-index:1}
+.night-lock-fill{position:absolute;inset:0 auto 0 0;width:0;background:currentColor;opacity:.25}
+.night-lock-fill.filling{width:100%;transition:width 1s linear}
+.book-ready{margin:4px 0 0;line-height:1.5}
+.book-ready span{white-space:nowrap}
+
+/* ===== Release v2.0: вкладки настроек и «Тренировка фразы» ===== */
+.settings-group[hidden]{display:none}
+.settings-tabs{display:flex;gap:4px;padding:4px;margin:0 0 10px;border-radius:14px;background:rgba(127,127,127,.15)}
+.settings-tab{flex:1 1 0;min-height:44px;padding:0 10px;border:0;border-radius:11px;background:transparent;color:inherit;font:inherit;font-weight:600}
+.settings-tab.active,.settings-tab[aria-selected="true"]{background:var(--accent-fill,var(--accent));color:var(--on-accent,#111)}
+.phrase-training{display:grid;gap:10px;margin:0 0 14px;padding:12px;border-radius:14px;border:1px solid rgba(127,127,127,.3)}
+.phrase-training h3{margin:0;font-size:1rem}
+.phrase-training-btn,.phrase-training-row select{min-height:44px;width:100%;box-sizing:border-box}
+.phrase-training-btn[aria-pressed="true"]{outline:2px solid var(--accent,#c9a45a)}
+.phrase-training-speed{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.phrase-training-speed>span{flex:1 0 100%}
+.phrase-chip{flex:1 1 0;min-height:44px;min-width:0;border-radius:12px}
+.phrase-chip[aria-pressed="true"]{outline:2px solid var(--accent,#c9a45a);font-weight:700}

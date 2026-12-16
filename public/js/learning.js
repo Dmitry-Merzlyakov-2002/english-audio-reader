@@ -232,7 +232,7 @@ export function chapterUnderstanding(chapter,occurrences,tappedWords=[],forms=ne
   const tapped=new Set(tappedWords.flatMap(cleanTokens).map(canonical));
   const unknown=new Set([...active,...tapped].filter(word=>unique.has(word)&&!(archive.has(word)&&!active.has(word))));
   return {total:unique.size,studying:[...active].filter(w=>unique.has(w)).length,archived:[...archive].filter(w=>unique.has(w)).length,
-    unfamiliar:unknown.size,percent:unique.size?Math.round((unique.size-unknown.size)/unique.size*100):null};
+    opened:[...tapped].filter(w=>unique.has(w)).length,unfamiliar:unknown.size,percent:unique.size?Math.round((unique.size-unknown.size)/unique.size*100):null};
 }
 
 export function handleBlurClick(event,container,enabled) {
@@ -337,14 +337,14 @@ export async function installLearning(app){
     ready:store.ready,get options(){return structuredClone(store.options);},
     setOptions:patch=>store.update(patch),recordBackup:(count,time)=>store.recordBackup(count,time),
     async refresh(){await refreshCards();await renderChapter();},
-    async bookmark(){
+    async bookmark(opts){
       const book=app.reader.book;if(!book)throw new Error("Сначала откройте книгу.");
       const timeMs=app.audio.loaded?app.audio.timeMs:app.reader.lastTime;
       const index=app.reader.chapterAt(timeMs),descriptor=app.reader.meta.chapters[index];
       const chapter=app.reader.chapter?.chapter_index===index?app.reader.chapter:await app.reader.loadChapter(index);
       let chunk=null;for(const item of chapter.chunks)if(item.type!=="chapter_header"&&item.start_ms<=timeMs)chunk=item;
       const record=await createBookmark(app.storage,{book,chapter:descriptor,chunk,timeMs});
-      app.notify("Момент сохранён в закладки");return record;
+      if(!opts?.silent)app.notify("Момент сохранён в закладки");return record;
     },
     listBookmarks:()=>listBookmarks(app.storage,app.reader.book?.book_id),
     async removeBookmark(key){await app.storage.remove("bookmarks",key);},
@@ -392,15 +392,15 @@ export async function installLearning(app){
   const shadowSelect=el("select");
   for(const[value,title]of[["off","Выключены"],["auto","Авто — 1.5–4.5 с"],["2","2 секунды"],["3","3 секунды"],["4","4 секунды"]]){const option=el("option",title);option.value=value;shadowSelect.append(option);}
   shadowSelect.addEventListener("change",()=>store.update({shadowingPause:shadowSelect.value}).catch(reportError));
-  const shadowLabel=el("label");shadowLabel.append(document.createTextNode("Shadowing — паузы для повтора"),shadowSelect);settings.append(shadowLabel);
+  const shadowLabel=el("label");shadowLabel.append(document.createTextNode("Повтор после фразы (пауза)"),shadowSelect);settings.append(shadowLabel);
   const rateSelect=el("select");for(const[value,title]of[["0.8","0.80×"],["1","1.00×"]]){const option=el("option",title);option.value=value;rateSelect.append(option);}
   rateSelect.addEventListener("change",()=>store.update({loopRate:Number(rateSelect.value)}).catch(reportError));
   const rateLabel=el("label");rateLabel.append(document.createTextNode("Скорость петли A-B"),rateSelect);settings.append(rateLabel);
-  settings.append(el("p","Петля приоритетнее Shadowing. Для сна оставляйте Shadowing выключенным.","muted small"));
+  settings.append(el("p","Петля приоритетнее режима «Повтор после фразы». Для сна оставляйте его выключенным.","muted small"));
   (document.querySelector("#settings-group-study .settings-body")||document.querySelector("#bottom-sheet-settings .settings-grid")).append(settings);
   if(moreBody){
-    const moreShadow=el("select");for(const[value,title]of[["off","Shadowing: выключен"],["auto","Shadowing: авто"],["2","Shadowing: 2 с"],["3","Shadowing: 3 с"],["4","Shadowing: 4 с"]]){const option=el("option",title);option.value=value;moreShadow.append(option);}
-    moreShadow.setAttribute("aria-label","Пауза для повтора Shadowing");
+    const moreShadow=el("select");for(const[value,title]of[["off","Выкл"],["auto","Авто"],["2","2 с"],["3","3 с"],["4","4 с"]]){const option=el("option",title);option.value=value;moreShadow.append(option);}
+    moreShadow.setAttribute("aria-label","Повтор после фразы (пауза)");
     moreShadow.addEventListener("change",()=>store.update({shadowingPause:moreShadow.value}).catch(reportError));
     const vocabButton=button("Словарь главы",()=>{
       const details=container.querySelector(".learning-chapter-vocab");
@@ -410,7 +410,22 @@ export async function installLearning(app){
     });
     vocabButton.prepend(icon("list",{size:18}));
     const bookmarksButton=button("Закладки",()=>openTocTab("bookmarks"));bookmarksButton.prepend(icon("bookmark",{size:18}));
-    moreBody.append(moreShadow,vocabButton,bookmarksButton);
+    moreBody.querySelectorAll(".phrase-training").forEach(n=>n.remove());
+    const train=el("section",undefined,"phrase-training");train.setAttribute("aria-label","Тренировка фразы");
+    train.append(el("h3","Тренировка фразы"));
+    const loopRow=button("🔁 Петля текущей фразы (зациклить)",()=>loopButton.click(),"phrase-training-btn");loopRow.setAttribute("aria-pressed",String(app.audio.chunkLoop.enabled));
+    app.audio.addEventListener("chunkloopchange",()=>loopRow.setAttribute("aria-pressed",String(app.audio.chunkLoop.enabled)));
+    const shadowRow=el("label",undefined,"phrase-training-row");shadowRow.append(document.createTextNode("Повтор после фразы (пауза)"),moreShadow);
+    const blurRow=el("label",undefined,"check phrase-training-row"),blurInput=el("input");blurInput.type="checkbox";
+    blurInput.addEventListener("change",()=>store.update({blurTextMode:blurInput.checked}).catch(reportError));
+    blurRow.append(blurInput,document.createTextNode("Размытый текст (тренировка слуха)"));api.moreBlurInput=blurInput;blurInput.checked=Boolean(store.options.blurTextMode);
+    const speed=el("div",undefined,"phrase-training-speed");speed.append(el("span","Скорость воспроизведения"));
+    const chipBtns=[];
+    for(const r of[0.8,0.9,1,1.15]){const b=button(r.toFixed(r===1?1:r===1.15?2:1)+"×",()=>app.updateSettings({rate:r}),"phrase-chip");b.dataset.rate=String(r);chipBtns.push(b);speed.append(b);}
+    const paintChips=()=>{const cur=Number(document.getElementById("setting-rate")?.value);for(const b of chipBtns)b.setAttribute("aria-pressed",String(Math.abs(Number(b.dataset.rate)-cur)<0.01));};
+    document.addEventListener("ear:settingschange",paintChips);paintChips();
+    train.append(loopRow,shadowRow,blurRow,speed,el("p","Петля повторяет фразу без конца; «Повтор после фразы» делает одну паузу, чтобы вы проговорили её вслух.","muted small"));
+    moreBody.append(train,vocabButton,bookmarksButton);
     api.moreShadowSelect=moreShadow;
   }
 
@@ -462,7 +477,7 @@ export async function installLearning(app){
   const reminder=el("aside",undefined,"learning-backup-reminder"),reminderText=el("p");
   reminder.append(reminderText,button("Скачать бэкап",async()=>{if(!app.srs)throw new Error("SRS ещё загружается.");const data=await app.srs.exportFullBackup();downloadText(JSON.stringify(data,null,2),`ear_full_backup_${dateKey()}.json`,"application/json;charset=utf-8");}),button("Позже",()=>store.update({backupSnoozeUntil:Date.now()+7*DAY})));
   summary.append(summaryMetric,el("small","Оценка словарного покрытия, не тест понимания содержания.","muted"),summaryTaps,reminder);document.querySelector("#view-srs h1").after(summary);
-  function metricText(metric){return metric?.percent==null?"Недостаточно слов для оценки главы.":`Понимание главы: ~${metric.percent}% знакомых слов · В изучении: ${metric.studying} · Усвоено (архив): ${metric.archived}`;}
+  function metricText(metric){return metric?.percent==null?"Недостаточно слов для оценки главы.":`Словарь главы · Открыто: ${metric.opened??0} · В изучении: ${metric.studying} · Освоено: ${metric.archived}`;}
   function renderSummary(){
     summaryMetric.textContent=state.metric?metricText(state.metric):"Откройте главу для оценки словаря.";
     summaryMetric.title="Приближённое словарное покрытие, а не проверка фактического понимания смысла. Имена исключаются эвристически.";
@@ -579,7 +594,7 @@ export async function installLearning(app){
     state.units=collectChapterVocabulary(chapter,context,state.cards,forms,occurrences);
     for(const injected of container.querySelectorAll(".learning-injected"))injected.remove();
     const top=el("section",undefined,"learning-injected learning-chapter-top");
-    const metric=el("p",metricText(state.metric),"learning-metric");metric.title="Оценка словарного покрытия по SRS и обращениям к словарю, не тест понимания содержания.";
+    const metric=el("p",metricText(state.metric),"learning-metric");metric.title="Открыто — слова главы, на которые вы нажимали в словаре. Это не оценка понимания содержания.";
     const details=el("details",undefined,"learning-chapter-vocab");details.open=open;details.append(el("summary",`Словарь главы · ${state.units.length}`));
     const list=vocabularyList(state.units,chapter,state.expanded);details.append(list);
     if(state.units.length>8)details.append(button(state.expanded?"Свернуть список":"Показать все",()=>{state.expanded=!state.expanded;renderChapter().catch(reportError);}));
@@ -592,7 +607,7 @@ export async function installLearning(app){
   const queueRefresh=()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>api.refresh().catch(reportError),80);};
   const applyOptions=()=>{
     for(const input of settings.querySelectorAll("[data-learning-setting]"))input.checked=store.options[input.dataset.learningSetting];
-    shadowSelect.value=String(store.options.shadowingPause);rateSelect.value=String(store.options.loopRate);if(api.moreShadowSelect)api.moreShadowSelect.value=String(store.options.shadowingPause);
+    if(api.moreBlurInput)api.moreBlurInput.checked=Boolean(store.options.blurTextMode);shadowSelect.value=String(store.options.shadowingPause);rateSelect.value=String(store.options.loopRate);if(api.moreShadowSelect)api.moreShadowSelect.value=String(store.options.shadowingPause);
     if(app.audio.shadowMode!==store.options.shadowingPause)app.audio.setShadowingPause(store.options.shadowingPause);
     if(app.audio.chunkLoop.enabled&&app.audio.chunkLoop.rate!==store.options.loopRate)app.audio.setChunkLoop({enabled:true,rate:store.options.loopRate});
     if(state.occurrences)applySrsHighlight(container,state.occurrences,store.options.highlightSrsWords);
@@ -628,3 +643,5 @@ export async function installLearning(app){
 function boot(app){installLearning(app).catch(error=>app.notify("Учебный слой: "+error.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",event=>boot(event.detail||window.earApp),{once:true});
+
+

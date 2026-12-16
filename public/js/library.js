@@ -9,6 +9,18 @@ const element = (tag, text, className) => {
   return node;
 };
 
+let offlineCache = { at: 0, value: null, task: null };
+function offlineReadiness() {
+  const now = Date.now();
+  if (now - offlineCache.at < 60000 && offlineCache.at) return Promise.resolve(offlineCache.value);
+  if (offlineCache.task) return offlineCache.task;
+  const mgr = globalThis.window?.earApp?.offline;
+  if (!mgr?.getStatus) return Promise.resolve(null);
+  offlineCache.task = mgr.getStatus().then(s => (s?.supported === false ? null : Boolean(s?.filesReady))).catch(() => null)
+    .then(v => { offlineCache = { at: Date.now(), value: v, task: null }; return v; });
+  return offlineCache.task;
+}
+
 export class Library {
   constructor(container, callbacks = {}) {
     this.container = container;
@@ -205,6 +217,13 @@ export class Library {
     const statusText = element("span", badgeText || "Аудио не подключено", badgeText ? "audio-badge audio-status" : "audio-status muted small");
     badges.append(statusText);
     info.append(badges);
+    const ready = element("p", undefined, "book-ready muted small");
+    const textSrc = book.source === "opfs" ? "OPFS" : book.source ? "Сессия" : "Сеть";
+    const audioSt = badgeText ? "Подключено" : "Нет .m4b";
+    const offSpan = element("span", "Офлайн: проверяем…");
+    ready.append(element("span", `Текст: ${textSrc}`), document.createTextNode(" · "), element("span", `Аудио: ${audioSt}`), document.createTextNode(" · "), offSpan);
+    info.append(ready);
+    offlineReadiness().then(v => { offSpan.textContent = v === null ? "Офлайн: —" : v ? "Офлайн: Готово" : "Офлайн: Нужен словарь"; });
     summary.append(cover, info);
     card.append(summary);
     if (isHero) {
@@ -347,4 +366,6 @@ export class Library {
     document.body.append(dialog); dialog.showModal();
   }
 }
+
+
 

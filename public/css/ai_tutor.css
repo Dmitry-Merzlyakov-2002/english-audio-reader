@@ -91,7 +91,7 @@
 .ai-settings button { border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); }
 .ai-models { display: grid; gap: 8px; padding: 6px 0; }
 .ai-check-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font: 13px/1.4 var(--font-ui); }
-.ai-check-list li.ok { color: var(--accent-2); }
+.ai-check-list li.ok { color: var(--ai-ok,#4fd18b); }
 .ai-check-list li.bad { color: var(--danger); }
 .ai-stat { margin: 6px 0 0; font: 13px var(--font-ui); color: var(--muted); }
 .ai-quick { padding: 10px 4px; }
@@ -173,7 +173,7 @@
 .ai-live-status[data-state="nokeys"], .ai-live-status[data-state="offline"] { color: var(--danger); }
 .ai-live-test { min-height: 44px; margin-top: 6px; }
 .ai-live-result { display: grid; gap: 4px; margin-top: 6px; overflow-wrap: anywhere; }
-.ai-live-result .ok { color: var(--accent-2); margin: 0; }
+.ai-live-result .ok { color: var(--ai-ok,#4fd18b); margin: 0; }
 .ai-live-result .bad { color: var(--danger); margin: 0; }
 
 /* ===== Release v1.8: мини-панель ИИ и инфо-блоки ===== */
@@ -198,3 +198,17 @@
 #ai-mini-panel .ai-mp-close { min-height: 40px; min-width: 40px; padding: 6px 12px; }
 #ai-mini-panel { top: calc(env(safe-area-inset-top, 0px) + var(--topbar-h) + var(--modes-h, 42px) + 6px); max-height: calc(100% - var(--topbar-h) - var(--modes-h, 42px) - 24px); }
 .ai-diag-raw { margin: 2px 0 0; font: 12px/1.35 var(--font-mono, ui-monospace, monospace); color: var(--muted); overflow-wrap: anywhere; }
+
+
+/* ===== Release v2.0 ===== */
+.ai-consent{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:60;padding:14px;border-radius:14px;background:var(--surface,#222);color:var(--text,#eee);border:1px solid var(--line,#555);box-shadow:0 8px 28px rgba(0,0,0,.4)}
+.ai-consent p{margin:0 0 10px;font-size:.9rem;line-height:1.4}
+.ai-consent button{min-height:44px;padding:0 16px;margin-right:8px;border-radius:12px}
+.ai-mp-usage{margin:6px 0;font-size:.8rem;opacity:.75}
+.ai-mic,.ai-practice-check{min-height:44px;padding:0 14px;border-radius:12px}
+.ai-practice{margin-top:10px}
+.ai-practice summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600}
+.ai-practice-input{width:100%;box-sizing:border-box;margin:6px 0}
+.ai-practice-verdict{font-weight:600}
+
+:root[data-theme="editorial-light"],:root[data-theme="rusty-parchment"]{--ai-ok:#166534;}
