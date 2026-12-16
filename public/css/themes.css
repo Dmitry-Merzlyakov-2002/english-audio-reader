@@ -260,3 +260,12 @@
 :root[data-font="source-serif"] { --font-book: "Source Serif 4", Georgia, "Times New Roman", serif; --font-heading: var(--font-book); }
 :root[data-font="fira-code"] { --font-book: "Fira Code", ui-monospace, "SFMono-Regular", Menlo, monospace; --font-heading: var(--font-book); }
 :root[data-theme="rammstein"][data-font] { --font-heading: var(--font-ui); }
+
+/* ===== Release v1.8: раздельные токены радиусов. --radius-pill — только однострочные кнопки/чипы/табы; многострочные плашки и карточки — --radius-card / --radius-box. ===== */
+:root[data-theme="rammstein"] { --radius-pill: 6px; --radius-card: 14px; --card-radius: 14px; --radius-box: 12px; --radius-relic: 12px; }
+:root[data-theme="rusty-parchment"] { --radius-pill: 999px; --radius-card: 14px; --card-radius: 14px; --radius-box: 12px; --radius-relic: 12px; }
+:root[data-theme="rusty-lake"] { --radius-pill: 999px; --radius-card: 16px; --card-radius: 16px; --radius-box: 14px; --radius-relic: 14px; }
+:root[data-theme="midnight-glow"] { --radius-pill: 999px; --radius-card: 20px; --card-radius: 20px; --radius-box: 16px; --radius-relic: 18px; }
+:root[data-theme="editorial-light"] { --radius-pill: 999px; --radius-card: 20px; --card-radius: 20px; --radius-box: 16px; --radius-relic: 18px; }
+:root:not([data-theme]) { --radius-card: 14px; --card-radius: 14px; --radius-box: 12px; --radius-relic: 12px; }
+:root { --radius-box: 14px; --radius-relic: 14px; }

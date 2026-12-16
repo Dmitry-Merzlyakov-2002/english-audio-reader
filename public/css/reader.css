@@ -219,3 +219,6 @@
 #app[data-reading-mode="read"] #reader-content .chunk-selected > .chunk-play { display: none !important; }
 #app[data-reading-mode="read"] #reader-content p::before,
 #app[data-reading-mode="read"] #reader-content p::after { border-color: transparent; }
+
+/* ===== Release v1.8 ===== */
+:root[data-theme="editorial-light"] .chapter-eyebrow { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -47,7 +47,7 @@
 .stats-facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; margin: 0 0 8px; }
 .stats-facts dt { color: var(--muted); font-size: 13px; } .stats-facts dd { margin: 0; text-align: right; font-weight: 600; font-size: 14px; }
 .link-button { border: 0; background: transparent; color: var(--accent); text-decoration: underline; padding-inline: 0; }
-.almost-row { display: grid; grid-template-columns: 38px 1fr; gap: 4px 10px; align-items: center; width: 100%; margin-top: 8px; text-align: left; border-radius: var(--radius-control); }
+.almost-row { display: grid; grid-template-columns: 38px 1fr; gap: 4px 10px; align-items: center; width: 100%; margin-top: 8px; text-align: left; border-radius: var(--radius-card); padding: 10px 14px; overflow: hidden; }
 .almost-row progress { grid-column: 2; }
 
 /* ----- the vitrine ----- */
@@ -56,9 +56,9 @@
 .shelf { margin-bottom: 14px; }
 .shelf h3 { margin: 0 4px 8px; color: var(--muted); font: 600 12px var(--font-ui); letter-spacing: .06em; text-transform: uppercase; }
 .shelf-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 8px; padding-bottom: 10px; border-bottom: 5px solid var(--border); }
-.relic-cell { display: grid; justify-items: center; gap: 4px; min-height: 104px; padding: 8px 4px 6px; background: var(--cell-bg); border: 1px solid var(--border); border-radius: var(--radius-control); color: var(--text); }
+.relic-cell { display: grid; justify-items: center; gap: 4px; min-height: 104px; padding: 10px 8px; background: var(--cell-bg); border: 1px solid var(--border); border-radius: var(--radius-relic, 16px); overflow: hidden; min-width: 0; color: var(--text); }
 .relic-cell .relic-art { width: 56px; height: 56px; }
-.relic-name { max-width: 100%; font-size: 10.5px; line-height: 1.25; text-align: center; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.relic-name { max-width: 100%; min-width: 0; font-size: 10.5px; line-height: 1.2; text-align: center; word-break: break-word; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 .relic-cell.is-closed { color: var(--muted); }
 .relic-cell.is-open { border-color: var(--accent); box-shadow: 0 0 14px var(--glow); }
 .tv-hidden-button { margin-top: 10px; min-height: 44px; border-style: dashed; background: transparent; color: var(--muted); font-size: 12px; opacity: .75; }
@@ -110,7 +110,7 @@
 :root[data-theme="rusty-parchment"] .cab-tab:not([aria-selected="true"]), :root[data-theme="rusty-lake"] .cab-tab:not([aria-selected="true"]) { color: var(--r-paper); border-color: rgb(184 138 46 / 55%); background: rgb(0 0 0 / 22%); }
 .shelf-count { color: var(--muted); font-weight: 400; letter-spacing: 0; }
 .relic-cell { position: relative; }
-.relic-cell.tier-major::after { content: ""; position: absolute; top: -1px; right: -1px; width: 16px; height: 16px; border-top-right-radius: inherit; background: linear-gradient(225deg, var(--r-gold) 0 50%, transparent 50%); pointer-events: none; }
+.relic-cell.tier-major::after { content: ""; position: absolute; top: 0; right: 0; width: 16px; height: 16px; background: linear-gradient(225deg, var(--r-gold) 0 50%, transparent 50%); pointer-events: none; }
 .relic-cell.tier-major { border-width: 1.5px; }
 .relic-cell.tier-minor { border-color: color-mix(in srgb, var(--border) 55%, transparent); background: color-mix(in srgb, var(--cell-bg) 82%, transparent); }
 .relic-cell.tier-minor.is-open { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: 0 0 8px var(--glow); }
@@ -156,7 +156,7 @@
 
 /* cases */
 .cases { display: grid; gap: 12px; }
-.case-card { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--cell-bg); }
+.case-card { padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-card); overflow: hidden; background: var(--cell-bg); }
 .case-card.is-solved { border-color: var(--accent); box-shadow: 0 0 14px var(--glow); }
 .case-title { margin: 0 0 8px; font: 700 15px/1.3 var(--font-heading); }
 .case-slots { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -223,7 +223,7 @@
 .profile-dialog .tv-channel { text-align: center; }
 /* Font picker (profile + settings) */
 .font-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
-.font-chip { display: grid; justify-items: center; gap: 2px; min-height: 76px; padding: 8px 6px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--text); text-align: center; min-width: 0; }
+.font-chip { display: grid; justify-items: center; gap: 2px; min-height: 76px; padding: 8px 6px; border: 1px solid var(--border); border-radius: var(--radius-box); overflow: hidden; background: var(--surface); color: var(--text); text-align: center; min-width: 0; }
 .font-chip[aria-checked="true"] { border-color: var(--accent); background: var(--active); box-shadow: 0 0 0 1px var(--accent) inset; }
 .font-sample { font-size: 24px; line-height: 1.1; color: var(--accent); }
 .font-name { font: 700 12px/1.2 var(--font-ui); overflow-wrap: anywhere; }
@@ -267,3 +267,13 @@ details.cab-fold[open] > .cab-fold-summary::after { transform: rotate(-135deg); 
 #settings-mood .mood-strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 #settings-quick-learning { display: grid; gap: 8px; }
 .cabinet-body > #profile-root { margin: 0; }
+
+/* ===== Release v1.8: аудит радиусов и переполнений (360 px, все 5 тем) ===== */
+.relic-cell { border-radius: var(--radius-relic, 16px); overflow: hidden; padding: 10px 8px; min-width: 0; }
+.relic-cell .relic-name { word-break: break-word; overflow-wrap: anywhere; line-height: 1.2; text-align: center; }
+.almost-card { overflow: hidden; }
+.almost-row { border-radius: var(--radius-card); padding: 10px 14px; overflow: hidden; min-width: 0; }
+.almost-row > * { min-width: 0; overflow-wrap: anywhere; }
+.keeper-badge { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cabinet-card, .pocket-card, .rank-card, .case-card { overflow-wrap: anywhere; }
+.cab-fold-summary .cab-fold-title, .shelf h3 { min-width: 0; overflow-wrap: anywhere; }

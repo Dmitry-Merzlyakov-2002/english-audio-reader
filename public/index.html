@@ -37,10 +37,12 @@
       <button id="library-open" class="tb-button tb-shelf" type="button" aria-label="Полка">
         <span class="tb-shelf-icon" data-icon="shelf"></span><span class="tb-shelf-label">Полка</span><span class="tb-dot" hidden aria-hidden="true"></span>
       </button>
-      <div id="chapter-title" class="topbar-title">Аудиоридер</div>
+      <button id="chapter-title" class="topbar-title" type="button" aria-label="Оглавление: название главы">Аудиоридер</button>
+      <div id="topbar-screen-title" class="topbar-screen" aria-live="polite">Полка</div>
       <div class="topbar-actions" id="topbar-actions">
         <button id="toc-open" class="tb-button tb-reader" type="button"
                 data-icon="list" aria-label="Оглавление и закладки"></button>
+        <button id="ai-status-open" class="tb-button tb-reader tb-ai" type="button" data-ai-state="off" aria-label="ИИ-репетитор: статус" aria-haspopup="dialog" aria-expanded="false"><span class="ai-st-glyph" aria-hidden="true">✦</span><span class="ai-st-count"></span></button>
         <button id="library-add" class="tb-button tb-add tb-library" type="button"
                 data-icon="plus" aria-label="Добавить книгу (.zip)"></button>
         <button id="settings-open" class="tb-button" type="button"
@@ -341,5 +343,6 @@
   <noscript>Для работы аудиоридера включите JavaScript.</noscript>
 </body>
 </html>
+
 
 

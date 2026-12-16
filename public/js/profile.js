@@ -679,7 +679,7 @@ Object.assign(ProfileController.prototype, {
     const facts = h("dl", "stats-facts");
     for (const [k, v] of [["Всего наслушано", formatDuration(p.listenSecTotal)], ["За последние 7 дней", formatDuration(m.week)], ["Слов в словаре", `${m.total} / в изучении ${m.active} / освоено ${m.metrics.mastered}`], ["Пройдено глав", p.chaptersCompleted.length], ["Твой ритм", m.rhythm.label]]) facts.append(h("dt", "", k), h("dd", "", v));
     stats.append(facts, btn("Подробнее", "link-button", () => this.openStats()));
-    const almost = h("section", "cabinet-card almost-card"); almost.append(h("p", "cabinet-eyebrow", "Почти открыто"));
+    const almost = h("section", "cabinet-card almost-card"); /* v1.8: радиус --radius-card, не пилюля */ almost.append(h("p", "cabinet-eyebrow", "Почти открыто"));
     if (m.almost.length) for (const { relic: r, ratio } of m.almost) { const row = h("button", "almost-row"); row.type = "button"; const bar2 = h("progress"); bar2.max = 100; bar2.value = Math.round(ratio * 100); bar2.setAttribute("aria-label", "Приближение к реликвии"); row.append(relicSvg(r.id, { silhouette: true, size: 34 }), h("span", "", ratio > 0 ? "Ещё одна загадка рядом" : "Тишина… пока ничего"), bar2); row.addEventListener("click", () => this.openRelic(r.id)); almost.append(row); }
     else almost.append(h("p", "muted small", "Все открытые реликвии собраны. Остались только тайны."));
     const vitrine = h("section", "vitrine"); vitrine.id = "cabinet-vitrine";
@@ -703,8 +703,10 @@ Object.assign(ProfileController.prototype, {
       };
       const row = h("div", "shelf-row"), secrets = list.filter(r => r.secret), plain = list.filter(r => !r.secret);
       row.append(...plain.map(cellFor));
-      const inner = [row];
-      if (secrets.length) {
+      const inner = plain.length ? [row] : [];
+      if (secrets.length && !plain.length) {
+        const secRow = h("div", "shelf-row secret-row"); secRow.append(...secrets.map(cellFor)); inner.push(secRow);
+      } else if (secrets.length) {
         const secOpen = secrets.filter(r => p.unlockedRelics[r.id]).length, secRow = h("div", "shelf-row secret-row"); secRow.append(...secrets.map(cellFor));
         inner.push(this.fold(`secret-${branch}`, `Секретные реликвии ${secOpen}/${secrets.length}`, [secRow], { cls: "secret-fold", fallback: secOpen > 0 }));
       }
@@ -952,5 +954,6 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 

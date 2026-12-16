@@ -214,7 +214,7 @@ summary { min-height: 44px; padding-block: 10px; cursor: pointer; }
 .tb-shelf[data-mode="back"] { color: var(--accent); border-color: var(--accent); }
 .tb-dot { position: absolute; top: 5px; right: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent-fill); box-shadow: 0 0 0 2px var(--bg), 0 0 10px var(--glow); animation: dot-pulse 2.2s ease-in-out infinite; }
 :root[data-theme="editorial-light"] .tb-dot { background: #d4ff00; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #111; }
-.update-hint { position: absolute; z-index: 36; left: 50%; bottom: calc(var(--nav-h) + var(--space-2)); transform: translateX(-50%); min-height: 36px; padding: 6px 14px; font: 600 12.5px var(--font-ui); border-radius: var(--radius-pill); border: 1px solid var(--accent); color: var(--accent); background: color-mix(in srgb, var(--surface-raised) 90%, transparent); backdrop-filter: blur(10px); box-shadow: var(--dock-shadow); }
+.update-hint { position: absolute; z-index: 36; left: 50%; bottom: calc(var(--nav-h) + var(--space-2)); transform: translateX(-50%); min-height: 36px; padding: 6px 14px; font: 600 12.5px var(--font-ui); border-radius: var(--radius-box); max-width: calc(100% - 24px); text-align: center; border: 1px solid var(--accent); color: var(--accent); background: color-mix(in srgb, var(--surface-raised) 90%, transparent); backdrop-filter: blur(10px); box-shadow: var(--dock-shadow); }
 #app[data-screen="reader"] .update-hint { bottom: calc(var(--nav-h) + var(--player-h) + var(--space-2)); }
 
 /* Floating glass dock: three tabs */
@@ -292,3 +292,27 @@ button[data-view="srs"][data-srs-count]::after { top: 4px; left: calc(50% + 8px)
 .topbar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; }
 .topbar-actions { flex-shrink: 0; }
 .tb-moved-to-settings { display: none !important; }
+
+/* ===== Release v1.8: контекстные шапки по экранам ===== */
+.tb-ctx-hidden { display: none !important; }
+.topbar { gap: 4px; }
+.topbar-actions { gap: 4px; }
+#app:not([data-screen="reader"]) #chapter-title { display: none !important; }
+#chapter-title.topbar-title { visibility: visible; position: relative; display: block; appearance: none; min-width: 0; flex: 1 1 0; min-height: 44px; margin: 0; padding: 0 20px 0 6px; border: 0; border-radius: var(--radius-box); background: transparent; box-shadow: none; color: var(--text); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 15px var(--font-heading); -webkit-tap-highlight-color: transparent; }
+#chapter-title.topbar-title::after { content: "\25BE"; position: absolute; right: 4px; top: 50%; transform: translateY(-50%); color: var(--accent); font-size: 13px; opacity: .85; pointer-events: none; }
+#chapter-title.topbar-title:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.topbar-screen { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; font: 600 16px var(--font-heading); color: var(--text); }
+#app[data-screen="reader"] .topbar-screen { display: none; }
+#app[data-screen="reader"] .tb-shelf { padding-inline: 8px; flex: 0 0 auto; white-space: nowrap; }
+#app[data-screen="reader"] .topbar-actions { flex: 0 0 auto; margin-left: 0; }
+.tb-ai { width: auto; min-width: 44px; padding: 0 8px; gap: 3px; font: 600 12px var(--font-ui); white-space: nowrap; color: var(--accent); }
+.tb-ai .ai-st-glyph { font-size: 17px; line-height: 1; }
+.tb-ai .ai-st-count { font-variant-numeric: tabular-nums; }
+.tb-ai[data-ai-state="off"] { color: var(--muted); opacity: .6; }
+.tb-ai[data-ai-state="idle"] { color: var(--text); }
+.tb-ai[data-ai-state="busy"] { color: var(--accent); border-color: var(--accent); }
+.tb-ai[data-ai-state="busy"] .ai-st-glyph { animation: ai-star-pulse 1.3s ease-in-out infinite; }
+.tb-ai[data-ai-state="ready"] { color: var(--accent); }
+@keyframes ai-star-pulse { 0%, 100% { opacity: .45; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .tb-ai[data-ai-state="busy"] .ai-st-glyph { animation: none; } }
+@media (max-width: 380px) { .tb-button { width: 42px; } .tb-ai { width: auto; } .tb-shelf .tb-shelf-label { font-size: 12.5px; } }

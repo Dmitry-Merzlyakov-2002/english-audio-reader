@@ -19,7 +19,7 @@
 #app:not([data-screen="reader"]) .listen-view, #app:not([data-screen="reader"]) .read-progress { display: none; }
 .chapter-end-nav { display: none; }
 #app[data-reading-mode="read"] .chapter-end-nav { display: flex; gap: 10px; margin: 2.2em 0 1em; }
-.chapter-end-button { flex: 1; min-height: 48px; border-radius: var(--radius-control); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 600 14px var(--font-ui); text-indent: 0; }
+.chapter-end-button { flex: 1; min-height: 48px; border-radius: var(--radius-box); border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 600 14px var(--font-ui); text-indent: 0; }
 .chapter-end-button:disabled { opacity: .35; }
 
 /* read progress */
@@ -71,7 +71,7 @@
 .setting-block { display: grid; gap: 8px; }
 .setting-block-title { font-weight: 600; }
 .icon-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; }
-.icon-chip { display: grid; justify-items: center; gap: 4px; padding: 8px 4px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: 600 11.5px/1.2 var(--font-ui); min-width: 0; }
+.icon-chip { display: grid; justify-items: center; gap: 4px; padding: 8px 4px; border: 1px solid var(--border); border-radius: var(--radius-box); overflow: hidden; background: var(--surface); color: var(--text); font: 600 11.5px/1.2 var(--font-ui); min-width: 0; }
 .icon-chip img { width: 48px; height: 48px; border-radius: 12px; display: block; }
 .icon-chip[aria-checked="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: var(--active); }
 
@@ -81,7 +81,7 @@
 .mode-chip.is-pulse { transform: scale(1.08); color: var(--text); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
 .mode-chip.is-active.is-pulse { color: var(--on-accent); background: var(--accent-fill); }
 .read-progress { bottom: calc(var(--nav-h) - var(--space-2)); }
-.chapter-end-button { border-radius: var(--radius-control); background: var(--card-bg); border: var(--card-border); }
+.chapter-end-button { border-radius: var(--radius-box); background: var(--card-bg); border: var(--card-border); }
 @media (prefers-reduced-motion: reduce) { .mode-chip.is-pulse { transform: none; } }
 
 
@@ -130,3 +130,7 @@
 #app[data-reading-mode="read"] #return-current, #app[data-reading-mode="read"] .return-current { display: none !important; }
 #app[data-reading-mode="read"] #view-reader:has(#return-current:not([hidden])) { padding-bottom: var(--player-h); }
 #app[data-reading-mode="read"] #reader-content .chunk-active { background: transparent; }
+
+/* ===== Release v1.8: шапка Чтения — 5 элементов; режимы и контент считают высоту через --topbar-h ===== */
+.listen-chapter-title, .chapter-end-button, .mode-chip { min-width: 0; overflow-wrap: anywhere; }
+#app[data-screen="reader"] .topbar { flex-wrap: nowrap; }

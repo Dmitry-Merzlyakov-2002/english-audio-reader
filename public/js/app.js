@@ -427,6 +427,7 @@ async function start() {
       setTimeout(() => shown.classList.remove("view-enter"), 220);
     }
     updateShelfButton();
+    syncTopbarContext();
     updatePlayerVisibility();
     wake.update();
     if (view === "reader") {
@@ -1289,9 +1290,38 @@ async function start() {
   }
   const QUICK_MATCH = { blur: /blur|размыт|◌/i, loop: /loop|петл|повтор|🔁/i };
   const quickMoved = { blur: null, loop: null };
+  /* v1.8: контекстная шапка. Все кнопки остаются в DOM (ID сохранены), видимость задаётся ролью и текущим экраном. */
+  const SCREEN_TITLES = { library: "Полка", srs: "Слова", profile: "Профиль" };
+  const TB_ALLOWED = {
+    library: ["shelf", "add", "settings"],
+    reader: ["shelf", "title", "search", "ai", "settings"],
+    srs: ["shelf", "settings"],
+    profile: ["shelf", "sound", "settings"]
+  };
+  const TB_ID_ROLES = { "library-open": "shelf", "chapter-title": "title", "toc-open": "toc", "library-add": "add", "settings-open": "settings", "ai-status-open": "ai", "profile-sound-button": "sound" };
+  function topbarRole(b) {
+    if (TB_ID_ROLES[b.id]) return TB_ID_ROLES[b.id];
+    if (b.classList.contains("profile-sound-button")) return "sound";
+    const hay = [b.id, b.className, b.getAttribute("aria-label"), b.title, b.dataset.icon, b.textContent].join(" ");
+    if (/⌕|🔍|search|поиск/i.test(hay)) return "search";
+    if (/добавить книгу|library-add|tb-add/i.test(hay)) return "add";
+    if (/звук|музык|sound|speaker|🔊|🔈/i.test(hay)) return "sound";
+    if (/blur|размыт|◌|loop|петл|повтор|⇄|🔁/i.test(hay)) return "loop";
+    if (/оглавлен|глав[аы]|toc/i.test(hay)) return "toc";
+    return "other";
+  }
+  function syncTopbarContext() {
+    const bar = $("topbar"); if (!bar) return;
+    const screen = view || $("app")?.dataset.screen || "library", allowed = new Set(TB_ALLOWED[screen] || TB_ALLOWED.library);
+    for (const b of bar.querySelectorAll("button")) {
+      const role = topbarRole(b); b.dataset.tbRole = role;
+      b.classList.toggle("tb-ctx-hidden", !allowed.has(role));
+    }
+    const screenTitle = $("topbar-screen-title"); if (screenTitle && screenTitle.textContent !== (SCREEN_TITLES[screen] || "")) screenTitle.textContent = SCREEN_TITLES[screen] || "";
+  }
   function hideHeaderQuick() {
     const bar = $("topbar"); if (!bar) return;
-    const keep = new Set(["library-open", "toc-open", "library-add", "settings-open", "profile-sound-button"]);
+    const keep = new Set(["library-open", "toc-open", "library-add", "settings-open", "profile-sound-button", "ai-status-open", "chapter-title"]);
     for (const b of bar.querySelectorAll("button")) {
       if (keep.has(b.id) || b.classList.contains("tb-moved-to-settings")) continue;
       const hay = [b.id, b.className, b.getAttribute("aria-label"), b.title, b.textContent].join(" ");
@@ -1299,6 +1329,7 @@ async function start() {
         if (QUICK_MATCH[kind].test(hay)) { b.classList.add("tb-moved-to-settings"); b.dataset.movedToSettings = kind; quickMoved[kind] = b; break; }
       }
     }
+    syncTopbarContext();
   }
   function syncQuickToggles() {
     const blur = $("setting-quick-blur"), loop = $("setting-quick-loop");
@@ -1330,6 +1361,7 @@ async function start() {
     syncQuickToggles();
   }
   function initHeaderDeclutter() {
+    $("chapter-title")?.addEventListener("click", () => $("toc-open")?.click());
     hideHeaderQuick(); mountQuickToggles(); renderMood();
     const bar = $("topbar");
     if (bar && globalThis.MutationObserver) new MutationObserver(() => hideHeaderQuick()).observe(bar, { childList: true, subtree: true });
@@ -1340,7 +1372,7 @@ async function start() {
   }
 
   const api = {
-    version: "3.0",
+    version: "3.0", appVersion: "1.8",
     storage,
     audio,
     reader,
@@ -1439,5 +1471,6 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+
 
 

@@ -4347,3 +4347,43 @@ OpenRouter: openrouter/free, z-ai/glm-5.3:free, nvidia/nemotron-3-ultra-550b-a55
 ### 32.5. Проверки
 
 node --check, баланс скобок CSS и автотесты Node выполнены вне архива. Не проверялись: реальные ключи и квоты, доступность моделей через generateContent на конкретном аккаунте, внешний вид на Samsung/Android Chrome, точные селекторы кнопок шапки из learning.js.
+
+
+
+## 33. Релиз v1.8 — Аудит 5 тем и радиусов, контекстные шапки, фикс Gemini thinking, скользящий буфер ИИ и панель статуса ✦
+
+### 33.1. Состав и границы
+
+Обновлены: `ai_tutor.js/.css`, `app.js`, `profile.js/.css`, `themes.css`, `layout.css`, `reader.css`, `reading.css`, `index.html`, `sw.js`, `offline.js`, этот файл. Не менялись: `reading.js` (шапка управляется `app.js` и CSS), storage/audio/reader/zip/dictionary/srs/learning/art/sound, `public/data`, `public/fonts`, `public/icons`, манифесты. `SHELL_CACHE = "ear-shell-v18-1"` одновременно в `sw.js` и `offline.js`; список из 59 путей App Shell и порядок (`./data/library.json` последний) не менялись; `DATA_CACHE = "ear-data-v7b-1"`, `EXT_CACHE = "ear-dict-ext-v7b-1"` не менялись.
+
+### 33.2. Токены радиусов (5 тем)
+
+В каждой теме заданы `--radius-pill`, `--radius-card`, `--radius-box`, `--radius-relic`. Карточки: rammstein 14, rusty-parchment 14, rusty-lake 16, midnight-glow 20, editorial-light 20 px. Box: 12 / 12 / 14 / 16 / 16 px. Relic: card − 2 px. `--radius-pill` (999px; в rammstein сохранён фирменный 6px) — только для однострочных кнопок, чипов, фильтров и табов. Многострочные плашки (`.ai-help`, `.ai-quote`, `.ai-cs-*`, `.almost-row`, `.case-card`, `.font-chip`, `.icon-chip`, `.chapter-end-button`, `.update-hint`) используют `--radius-card` / `--radius-box`. Инфо-блок настроек ИИ: `padding: 12px 14px; overflow: hidden; overflow-wrap: anywhere`.
+
+### 33.3. Реликвии и «Почти открыто»
+
+`.relic-cell`: скруглённый прямоугольник (`--radius-relic`), `overflow: hidden`, `padding: 10px 8px`; подпись `.relic-name`: `word-break: break-word; overflow-wrap: anywhere; line-height: 1.2; text-align: center`. Уголок `tier-major::after` лежит внутри карточки (`top:0; right:0`). `.almost-row`: `--radius-card`, `padding: 10px 14px`. Ветка 4 «Секретные реликвии» целиком секретная, поэтому вложенный аккордеон с тем же заголовком не создаётся (остаётся один заголовок); в смешанных ветках вложенный аккордеон сохранён.
+
+### 33.4. Контекстные шапки
+
+Все кнопки шапки остаются в DOM (ID сохранены). `app.js` назначает каждой кнопке роль (`data-tb-role`) и скрывает неподходящие классом `tb-ctx-hidden`: Полка — `add`, `settings` (+ кнопка возврата к книге, заголовок «Полка»); Чтение — `shelf`, название главы, `search`, `ai` (✦), `settings`; Слова — `shelf`, `settings`; Профиль — `shelf`, `sound`, `settings`. Название главы `#chapter-title` теперь `<button>` с шевроном ▾: тап открывает Оглавление (`#toc-open`, скрыт в Чтении). Петля, размытие, `+` и звук интерфейса из шапки Чтения убраны; управление — в шторке «Ещё» и Настройках. Заголовки других экранов — `#topbar-screen-title`.
+
+### 33.5. Gemini thinking и таймауты
+
+`settings/ai.geminiThinking`: `fast` (`thinkingBudget: 0`), `balanced` (512, по умолчанию), `auto` (поле не передаётся). При HTTP 400 с упоминанием thinking / thinkingConfig / thinkingBudget запрос повторяется с бюджетом 128, затем без `thinkingConfig`; решение запоминается по модели до перезапуска. Пинг диагностики: `thinking: "fast"`, таймаут 30 с (`PING_TIMEOUT_MS`). Реальный разбор и глубокий разбор: основная модель Gemini — 70 с (`MAIN_ANALYSIS_TIMEOUT_MS`), остальные звенья — 28 с. `safetySettings` с `BLOCK_NONE` по 4 категориям — в каждом запросе.
+
+### 33.6. Блоки, контекст и буфер
+
+Нарезка `buildChapterBlocks` и ключ `${bookId}:${chapterId}:b${blockIndex}:${level}` не менялись. Запрос блока: `CONTEXT BEFORE — DO NOT ANNOTATE` (до 4 чанков), `TARGET BLOCK — ANNOTATE ONLY THESE CHUNK IDs`, `CONTEXT AFTER — DO NOT ANNOTATE` (2 чанка). `settings/ai.prefetchAhead` ∈ {1,2,3}, по умолчанию 2: очередь гарантирует `N … N+prefetchAhead`, лишние ждущие задачи вне окна снимаются (`PrefetchQueue.retain`). Сохранены пауза между запросами 3.5 с, debounce 2 с, `AbortController` при смене главы, сон в «Слушать», «Ночном чтении», при `enabled: false`, офлайне и ручной паузе. Ручная пауза — состояние сессии (не сохраняется). `MAX_NOTES_PER_BLOCK` = 6.
+
+### 33.7. Кнопка ✦ и мини-панель
+
+`#ai-status-open` в шапке Чтения: приглушённая (выкл./пауза/офлайн/нет ключей), пульсирующая `✦ k/m` (идёт разбор), акцентная `✦ +N` или `✦ ✓`. Тап открывает несмодальную панель `#ai-mini-panel` «ИИ-репетитор · Глава» (аудио и автопауза не затрагиваются): Запустить/Пауза, прогресс главы и буфера, текущее действие / последняя модель и время / последняя ошибка, «Прогрузить сейчас (+N вперёд)», ползунок плотности 5–9 (без сети), «Все настройки ИИ…».
+
+### 33.8. Промпт «полуучебника»
+
+Системный промпт (блок и глубокий разбор) требует: фразовые глаголы и идиомы, живую грамматику и дискурсивные маркеры, тон/иронию/подтекст, ложных друзей, реалии, `pattern` + 1–2 свежих примера вне книги; запрещает буквальный перевод одиночных слов и школьную грамматику ниже уровня; шкала `priority` 5–9 (8–9 — главное, 6–7 — живые конструкции, 5 — детали).
+
+### 33.9. Проверки
+
+`node --check` изменённых модулей, баланс скобок в CSS, автотесты в Node (не входят в архив).

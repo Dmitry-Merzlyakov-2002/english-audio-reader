@@ -71,12 +71,21 @@ export const LEGACY_MODEL_FIXES = Object.freeze({
 });
 export const DEFAULT_AI = Object.freeze({
   enabled: true, level: "B2", minPriority: 7, nightHide: false, explainLang: "ru",
+  geminiThinking: "balanced", prefetchAhead: 2,
   models: DEFAULT_MODELS, ignoredPatterns: []
 });
 export const BLOCK_MAX_CHUNKS = 12;
 export const BLOCK_MAX_WORDS = 420;
-export const CONTEXT_CHUNKS = 3;
+export const CONTEXT_CHUNKS = 4;
+export const CONTEXT_AFTER_CHUNKS = 2;
 export const REQUEST_TIMEOUT_MS = 28000;
+/* v1.8: reasoning-модели Gemini получают больше времени в фоне; ping диагностики — короткий и отдельный. */
+export const PING_TIMEOUT_MS = 30000;
+export const MAIN_ANALYSIS_TIMEOUT_MS = 70000;
+export const GEMINI_THINKING_MODES = Object.freeze(["fast", "balanced", "auto"]);
+export const THINKING_BUDGETS = Object.freeze({ fast: 0, balanced: 512 });
+export const THINKING_FALLBACK_BUDGET = 128;
+export const PREFETCH_AHEAD_VALUES = Object.freeze([1, 2, 3]);
 export const COOLDOWN_MS = 60000;
 export const COOLDOWN_AUTH_MS = 300000;
 export const MAX_KEYS_PER_PROVIDER = 20;
@@ -85,7 +94,7 @@ export const SCROLL_DEBOUNCE_MS = 2000;
 export const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 export const MAX_IGNORED = 300;
 export const PROMPT_IGNORED = 45;
-export const MAX_NOTES_PER_BLOCK = 4;
+export const MAX_NOTES_PER_BLOCK = 6;
 export const GEMINI_SAFETY = Object.freeze([
   "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
   "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT"
@@ -115,6 +124,8 @@ export function normalizeAiSettings(value = {}) {
     minPriority: Number.isFinite(mp) ? Math.min(10, Math.max(1, mp)) : DEFAULT_AI.minPriority,
     nightHide: v.nightHide === true,
     explainLang: v.explainLang === "en" ? "en" : "ru",
+    geminiThinking: GEMINI_THINKING_MODES.includes(v.geminiThinking) ? v.geminiThinking : DEFAULT_AI.geminiThinking,
+    prefetchAhead: PREFETCH_AHEAD_VALUES.includes(Math.round(Number(v.prefetchAhead))) ? Math.round(Number(v.prefetchAhead)) : DEFAULT_AI.prefetchAhead,
     models,
     ignoredPatterns: ignored.slice(-MAX_IGNORED)
   };
@@ -188,6 +199,14 @@ export function blockContext(chunks, block, n = CONTEXT_CHUNKS) {
   }
   return out;
 }
+export function blockContextAfter(chunks, block, n = CONTEXT_AFTER_CHUNKS) {
+  if (!block?.items?.length) return [];
+  const last = block.items[block.items.length - 1].ci, out = [];
+  for (let i = last + 1; i < chunks.length && out.length < n; i++) {
+    if (chunks[i] && chunks[i].type !== "chapter_header") out.push({ ci: i, id: chunks[i].id, chunk: chunks[i] });
+  }
+  return out;
+}
 export const blockKey = (bookId, chapterId, blockIndex, level) => `${bookId}:${chapterId}:b${blockIndex}:${level}`;
 export const phraseKey = (bookId, chapterId, chunkId, level, lang) => `${bookId}:${chapterId}:${chunkId}:${level}:${lang}`;
 
@@ -208,8 +227,26 @@ export const LEVEL_PROFILES = Object.freeze({
 
 export const CATEGORY_RULES = [
   "TWO SPECIAL CATEGORIES — hunt for them actively at every level:",
-  "type=\"culture\" (editor's cultural footnote): British everyday, education, legal and cultural realia, puns and hidden references (A-levels, car-boot sale, pub quiz, Guy Fawkes, parish council…) when the context does not explain them. Explain in 2–3 lively sentences, no encyclopedic filler.",
-  "type=\"false_friend\" (figurative meaning / false friends): familiar-looking words used in a rare, idiomatic or deceptive sense (settle, charge, eventually, sympathetic, accurate, fabric, trivial…) where a literal translation would distort the scene. Say what the word means HERE and what it does NOT mean."
+  "type=\"culture\" (editor's cultural footnote): British everyday, education, legal and cultural realia, brands and places (Waitrose, cattle grid, A-levels, car-boot sale, pub quiz, Guy Fawkes, parish council…), puns and hidden references when the context does not explain them. Explain in 2–3 lively sentences, no encyclopedic filler.",
+  "type=\"false_friend\" (figurative meaning / false friends): familiar-looking words used in a rare, idiomatic or deceptive sense (actually, eventually, pretty, mean, settle, charge, sympathetic, accurate, fabric, trivial…) where a literal translation would distort the scene. Say what the word means HERE and what it does NOT mean."
+].join("\n");
+
+/* v1.8: «полуучебник» — живые фишки английского вместо дубля словаря. */
+export const TEXTBOOK_RULES = [
+  "ROLE: you are a perceptive native-speaker teacher reading this book with the learner. The built-in dictionary already covers single-word translations, so you add what a dictionary cannot.",
+  "WHAT TO LOOK FOR (only at or above the learner level):",
+  "1) Non-obvious phrasal verbs, idioms and fixed collocations whose meaning is not the sum of the words (stumble upon, come off as, make do with).",
+  "2) Living spoken and written grammar in action: discourse markers (\"now that's usually the hard part\", sentence-final \"though\"), ellipsis, inversion, modal shades (must have / would rather), subtle tense choice.",
+  "3) Tone, irony, British understatement, wordplay and the hidden subtext of dialogue.",
+  "4) Translator's false friends and unexpected contextual meanings of familiar words (actually, eventually, pretty, mean).",
+  "5) Cultural and everyday realia (Waitrose, cattle grid and the like).",
+  "6) A practical speech frame: pattern.template plus 1–2 FRESH everyday examples (pattern.examples_en) that are NOT taken from the book and that the learner can reuse in speech and IELTS.",
+  "ANTI-NOISE: NEVER spend a note on the literal translation of a single word (the tap-to-translate dictionary does that) and NEVER on basic school grammar below the learner level. Skip anything the learner would understand without effort.",
+  "PRIORITY SCALE (honest, 5–9; do not output notes below 5):",
+  "8–9 = the main meaning traps, the most vivid idioms, false friends and critical subtext (only the juiciest).",
+  "6–7 = strong living constructions, grammar shades and useful speech frames.",
+  "5 = subtle stylistic nuances and extra detail (the detailed half-textbook).",
+  "Use the full scale so the reader's density slider (5–9) works on top of one cached result."
 ].join("\n");
 
 export function buildSystemPrompt({ level = "B2", explainLang = "ru", ignored = [], mode = "block" } = {}) {
@@ -218,10 +255,11 @@ export function buildSystemPrompt({ level = "B2", explainLang = "ru", ignored = 
   return [
     "You are an English tutor annotating an audiobook for a learner. Return ONLY one JSON object, no prose, no markdown.",
     `Learner level: ${level}. ${LEVEL_PROFILES[level] || LEVEL_PROFILES.B2}`,
+    TEXTBOOK_RULES,
     mode === "block"
-      ? `Find at most ${MAX_NOTES_PER_BLOCK} genuinely non-obvious items for this level in the TARGET chunks. If there is nothing non-obvious, return {"notes": []}. Never invent items to fill space. Chunks marked CONTEXT ONLY — DO NOT ANNOTATE are only context; every chunk_id in the output MUST be a TARGET chunk id.`
-      : "Analyse the single TARGET chunk in depth and return exactly one note in {\"notes\":[...]}. Always include contrast, xray when the sentence is longer than 18 words, simplify_en and pattern when a reusable frame exists.",
-    "Note schema: {chunk_id, quote (exact words from the chunk), type (grammar|idiom|tone|culture|false_friend), pattern_tag (snake_case id of the construction), priority (1..10, 10 = most valuable), tone_tag? (one or two words), hook (short catchy title), explanation, contrast? (how a different wording would change meaning/tone), simplify_en? (A2/B1 paraphrase), xray?: {core, modifiers: []} (only for sentences longer than 18 words), pattern?: {template, examples_en: [2 everyday examples]}}.",
+      ? `Find at most ${MAX_NOTES_PER_BLOCK} genuinely valuable items for this level in the TARGET BLOCK chunks. If there is nothing worthwhile, return {"notes": []}. Never invent items to fill space. Chunks under CONTEXT BEFORE and CONTEXT AFTER are only context for dialogue, jokes and references that cross block borders; every chunk_id in the output MUST be a chunk id from the TARGET BLOCK.`
+      : "Analyse the single TARGET chunk in depth and return exactly one note in {\"notes\":[...]}. Always include contrast, xray when the sentence is longer than 18 words, simplify_en and pattern when a reusable frame exists. Dig into subtext, register and what a native speaker would feel here.",
+    "Note schema: {chunk_id, quote (exact words from the chunk), type (grammar|idiom|tone|culture|false_friend), pattern_tag (snake_case id of the construction), priority (5..9 per the scale above), tone_tag? (one or two words), hook (short catchy title), explanation, contrast? (how a different wording would change meaning/tone), simplify_en? (A2/B1 paraphrase), xray?: {core, modifiers: []} (only for sentences longer than 18 words), pattern?: {template, examples_en: [1–2 fresh everyday examples, not from the book]}}.",
     ru
       ? "LANGUAGE: simplify_en, pattern.template and pattern.examples_en MUST be in English. hook, explanation, contrast and tone_tag MUST be in Russian."
       : "LANGUAGE: write every field in English (learner is C1–C2).",
@@ -233,10 +271,12 @@ export function buildSystemPrompt({ level = "B2", explainLang = "ru", ignored = 
 const fmtChunk = it => `[${it.id}] (${it.chunk.speaker || "NARRATOR"}): ${it.chunk.text}`;
 
 export function buildBlockUserPrompt(chunks, block) {
-  const ctx = blockContext(chunks, block);
+  const before = blockContext(chunks, block), after = blockContextAfter(chunks, block);
   const parts = [];
-  if (ctx.length) parts.push("CONTEXT ONLY — DO NOT ANNOTATE:", ...ctx.map(fmtChunk), "");
-  parts.push("TARGET CHUNKS (annotate only these):", ...block.items.map(fmtChunk), "", "Return JSON: {\"notes\": [...]}");
+  if (before.length) parts.push("CONTEXT BEFORE — DO NOT ANNOTATE:", ...before.map(fmtChunk), "");
+  parts.push("TARGET BLOCK — ANNOTATE ONLY THESE CHUNK IDs:", ...block.items.map(fmtChunk), "");
+  if (after.length) parts.push("CONTEXT AFTER — DO NOT ANNOTATE:", ...after.map(fmtChunk), "");
+  parts.push("Return JSON: {\"notes\": [...]}");
   return parts.join("\n");
 }
 
@@ -322,8 +362,8 @@ export function filterNotes(notes, minPriority, ignored) {
   return (notes || []).filter(n => n.priority >= minPriority && !skip.has(n.pattern_tag));
 }
 
-export function shouldSleep({ readingMode, enabled, nightHide, view, hasKeys, online, nightPeek = false }) {
-  return readingMode === "listen" || !enabled || nightHide || view !== "reader" || nightPeek || !hasKeys || !online;
+export function shouldSleep({ readingMode, enabled, nightHide, view, hasKeys, online, nightPeek = false, paused = false }) {
+  return paused || readingMode === "listen" || !enabled || nightHide || view !== "reader" || nightPeek || !hasKeys || !online;
 }
 export function markersVisible({ readingMode, enabled, nightHide, nightPeek = false }) {
   return Boolean(enabled) && !nightHide && readingMode !== "listen" && !nightPeek;
@@ -348,14 +388,27 @@ export function buildLinks(keys, models) {
   return links;
 }
 
-export function buildRequest(link, system, user) {
+/* v1.8: thinkingConfig. override: "min" (бюджет 128) или "none" (без поля) — запоминается на сессию после HTTP 400 про thinking. */
+export function resolveThinkingConfig(mode = "balanced", override = null) {
+  if (override === "none") return null;
+  if (override === "min") return { thinkingBudget: THINKING_FALLBACK_BUDGET };
+  if (mode === "fast") return { thinkingBudget: THINKING_BUDGETS.fast };
+  if (mode === "balanced") return { thinkingBudget: THINKING_BUDGETS.balanced };
+  return null;
+}
+export const isThinkingError = text => /thinking(?:config|budget)?/i.test(String(text || ""));
+
+export function buildRequest(link, system, user, opts = {}) {
   if (link.provider === "gemini") {
+    const generationConfig = { responseMimeType: "application/json", temperature: 0.3 };
+    const thinking = resolveThinkingConfig(opts.thinking, opts.thinkingOverride);
+    if (thinking) generationConfig.thinkingConfig = thinking;
     return {
       url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(link.model)}:generateContent?key=${encodeURIComponent(link.key)}`,
       init: { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: "user", parts: [{ text: user }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.3 },
+        generationConfig,
         safetySettings: GEMINI_SAFETY.map(s => ({ ...s }))
       }) }
     };
@@ -381,10 +434,12 @@ export function extractText(link, data) {
 }
 
 export class ProviderChain {
-  constructor({ getKeys, getModels, fetchImpl, now = () => Date.now(), timeoutMs = REQUEST_TIMEOUT_MS, cooldownMs = COOLDOWN_MS, authCooldownMs = COOLDOWN_AUTH_MS }) {
+  constructor({ getKeys, getModels, fetchImpl, now = () => Date.now(), timeoutMs = REQUEST_TIMEOUT_MS, mainTimeoutMs = MAIN_ANALYSIS_TIMEOUT_MS, getThinking = () => DEFAULT_AI.geminiThinking, onAttempt = null, cooldownMs = COOLDOWN_MS, authCooldownMs = COOLDOWN_AUTH_MS }) {
     this.getKeys = getKeys; this.getModels = getModels; this.fetchImpl = fetchImpl || ((...a) => globalThis.fetch(...a));
     this.now = now; this.timeoutMs = timeoutMs; this.cooldownMs = cooldownMs; this.authCooldownMs = authCooldownMs;
     this.cooldown = new Map(); this.rr = new Map();
+    this.mainTimeoutMs = mainTimeoutMs; this.getThinking = getThinking; this.onAttempt = onAttempt;
+    this.thinkingOverride = new Map(); this.current = null;
     this.lastOk = null; this.lastError = null;
   }
   links() { return buildLinks(this.getKeys(), this.getModels()); }
@@ -396,27 +451,42 @@ export class ProviderChain {
     return group.length > 0 && group.every(l => this.isCoolingKey(l.cooldownKey));
   }
 
-  async callLink(link, system, user, signal) {
-    const { url, init } = buildRequest(link, system, user);
+  async callLink(link, system, user, signal, opts = {}) {
+    const timeoutMs = opts.timeoutMs ?? (link.id === "gemini" ? this.mainTimeoutMs : this.timeoutMs);
+    const mode = opts.thinking ?? this.getThinking();
     const controller = new AbortController();
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, this.timeoutMs);
+    const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
     const onAbort = () => controller.abort();
     if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener("abort", onAbort, { once: true }); }
     try {
-      const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
-      if (!response.ok) throw new AiError("HTTP " + response.status, response.status, link.id);
-      return extractText(link, await response.json());
+      let override = link.provider === "gemini" ? (this.thinkingOverride.get(link.model) || null) : null;
+      for (let attempt = 0; ; attempt++) {
+        const { url, init } = buildRequest(link, system, user, { thinking: mode, thinkingOverride: override });
+        const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
+        if (response.ok) return extractText(link, await response.json());
+        if (response.status === 400 && link.provider === "gemini" && attempt < 2) {
+          let detail = ""; try { detail = await response.text(); } catch { /* тело недоступно */ }
+          const had = resolveThinkingConfig(mode, override);
+          if (had && isThinkingError(detail)) {
+            override = had.thinkingBudget === THINKING_FALLBACK_BUDGET ? "none" : "min";
+            this.thinkingOverride.set(link.model, override);
+            continue;
+          }
+          throw Object.assign(new AiError("HTTP 400", 400, link.id), { detail: String(detail).slice(0, 300) });
+        }
+        throw new AiError("HTTP " + response.status, response.status, link.id);
+      }
     } catch (error) {
       if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
-      if (timedOut) throw new AiError("Таймаут", 0, link.id);
+      if (timedOut) throw Object.assign(new AiError("Таймаут", 0, link.id), { timeoutMs });
       if (error instanceof AiError) throw error;
       throw new AiError(String(error?.message || error), 0, link.id);
     } finally { clearTimeout(timer); signal?.removeEventListener?.("abort", onAbort); }
   }
 
   /* Каскад: все ключи Gemini Main → Groq → OpenRouter → Gemini Lite. Cooldown привязан к конкретному ключу. */
-  async run({ system, user, validate, signal }) {
+  async run({ system, user, validate, signal, timeoutMs, thinking }) {
     const links = this.links();
     if (!links.length) throw new AiError("Нет API-ключей", 0);
     let last = null;
@@ -427,15 +497,19 @@ export class ProviderChain {
       for (let n = 0; n < list.length; n++) {
         const idx = (start + n) % list.length, link = list[idx];
         if (this.isCoolingKey(link.cooldownKey)) { last = last || new AiError("429 cooldown", 429, link.id); continue; }
+        const t0 = this.now();
+        this.current = { provider: link.provider, model: link.model, link: link.id, since: t0 };
+        try { this.onAttempt?.(this.current); } catch { /* UI не должен ломать запрос */ }
         try {
-          const text = await this.callLink(link, system, user, signal);
+          const text = await this.callLink(link, system, user, signal, { timeoutMs, thinking });
           const result = validate ? validate(text) : text;
           this.rr.set(group, (idx + 1) % list.length);
-          this.lastOk = { provider: link.provider, model: link.model, link: link.id, at: this.now() };
+          this.current = null; this.lastOk = { provider: link.provider, model: link.model, link: link.id, at: this.now(), ms: this.now() - t0 };
           return { result, provider: link.provider, model: link.model, link: link.id, keyIndex: link.index };
         } catch (error) {
+          this.current = null;
           if (error?.name === "AbortError") throw error;
-          this.lastError = { provider: link.provider, model: link.model, link: link.id, status: error?.status || 0, message: String(error?.message || error).slice(0, 160), at: this.now() };
+          this.lastError = { provider: link.provider, model: link.model, link: link.id, status: error?.status || 0, message: String(error?.message || error).slice(0, 160), timeoutMs: error?.timeoutMs || 0, at: this.now() };
           if (error?.status === 429) this.cooldown.set(link.cooldownKey, this.now() + this.cooldownMs);
           else if (error?.status === 401 || error?.status === 403) this.cooldown.set(link.cooldownKey, this.now() + this.authCooldownMs);
           last = error;
@@ -454,7 +528,7 @@ export function describeAiError(status, message, timeoutMs = REQUEST_TIMEOUT_MS)
   if (status === 401 || status === 403) return { short: `${status} Ключ не принят или нет доступа`, hint: "Проверьте ключ провайдера и права проекта на выбранную модель." };
   if (status === 400) return { short: "400 Запрос отклонён", hint: "Для Gemini это часто неверный ключ или неподдерживаемая модель." };
   if (status >= 500) return { short: `${status} Сбой на стороне провайдера`, hint: "Повторите позже или переключитесь на другую модель." };
-  if (/^Таймаут/i.test(String(message || ""))) return { short: `Таймаут ${sec} с`, hint: "Модель отвечает медленно или долго рассуждает: выберите flash/lite-модель." };
+  if (/^Таймаут/i.test(String(message || ""))) return { short: `Таймаут ${sec} с`, hint: "Модель долго рассуждает: в настройках ИИ выберите «Рассуждения Gemini» → «Быстро» или flash/lite-модель." };
   return { short: String(message || "Ошибка").slice(0, 160), hint: "" };
 }
 
@@ -488,9 +562,10 @@ export async function fetchProviderModels(provider, key, fetchImpl) {
 }
 
 /* ---------------- v1.7: живая диагностика репетитора ---------------- */
-export function describeLiveStatus({ enabled, nightHide, nightPeek = false, readingMode, view, hasKeys, online, cachedBlocks = 0, pending = 0 }) {
+export function describeLiveStatus({ enabled, nightHide, nightPeek = false, readingMode, view, hasKeys, online, cachedBlocks = 0, pending = 0, paused = false }) {
   let code, label;
   if (!enabled) { code = "off"; label = "выключен тумблером"; }
+  else if (paused) { code = "paused"; label = "пауза предзагрузки"; }
   else if (!hasKeys) { code = "nokeys"; label = "нет ключей"; }
   else if (!online) { code = "offline"; label = "офлайн"; }
   else if (nightHide || nightPeek) { code = "night"; label = "скрыто «Ночное чтение»"; }
@@ -499,12 +574,29 @@ export function describeLiveStatus({ enabled, nightHide, nightPeek = false, read
   else { code = "active"; label = "активен"; }
   return { code, label, line: `${label} · кэшировано блоков: ${cachedBlocks}` + (pending ? ` · в очереди: ${pending}` : "") };
 }
+/* v1.8: буфер N..N+ahead и вид кнопки ✦ (чистые функции, без DOM и сети). */
+export function computeBufferStatus({ total = 0, cached = [], n = 0, ahead = DEFAULT_AI.prefetchAhead } = {}) {
+  const have = cached instanceof Set ? cached : new Set(cached);
+  let doneInChapter = 0; for (let i = 0; i < total; i++) if (have.has(i)) doneInChapter++;
+  const windowIdx = []; for (let i = n; i <= n + ahead && i < total; i++) windowIdx.push(i);
+  const windowDone = windowIdx.filter(i => have.has(i)).length;
+  let readyAhead = 0; for (let i = n + 1; i < total && have.has(i); i++) readyAhead++;
+  let allAheadReady = total > 0; for (let i = n; i < total; i++) if (!have.has(i)) { allAheadReady = false; break; }
+  return { total, doneInChapter, windowDone, windowTotal: windowIdx.length, readyAhead, allAheadReady };
+}
+export function buildStatusButtonView({ liveCode = "off", buffer, busy = false } = {}) {
+  if (liveCode !== "active") return { state: "off", count: "", text: "✦" };
+  if (busy) { const c = buffer ? `${buffer.windowDone}/${buffer.windowTotal}` : ""; return { state: "busy", count: c, text: c ? `✦ ${c}` : "✦" }; }
+  if (buffer?.allAheadReady) return { state: "ready", count: "✓", text: "✦ ✓" };
+  if (buffer?.readyAhead > 0) return { state: "ready", count: "+" + buffer.readyAhead, text: "✦ +" + buffer.readyAhead };
+  return { state: "idle", count: "", text: "✦" };
+}
 export function describeLastRun(chain, now = Date.now()) {
   const ago = at => { const s = Math.max(0, Math.round((now - at) / 1000)); return s < 90 ? `${s} с назад` : `${Math.round(s / 60)} мин назад`; };
   const ok = chain?.lastOk, err = chain?.lastError;
   return {
     ok: ok ? `${ok.provider} · ${ok.model} (${ago(ok.at)})` : "ещё не было успешных запросов",
-    error: err ? `${err.provider} · ${err.model}: ${describeAiError(err.status, err.message, chain.timeoutMs).short} (${ago(err.at)})` : "ошибок нет"
+    error: err ? `${err.provider} · ${err.model}: ${describeAiError(err.status, err.message, err.timeoutMs || chain.timeoutMs).short} (${ago(err.at)})` : "ошибок нет"
   };
 }
 export const DIAG_SAMPLE_CHUNK = Object.freeze({ id: "diag_1", speaker: "NARRATOR", type: "narration", text: "She had a lot on her plate, so she decided to call it a day." });
@@ -528,11 +620,11 @@ export async function checkLink(link, chain, fetchImpl, now = () => Date.now()) 
   if (!link.key) return { id: link.id, ok: false, label: "Нет ключа", hint: "" };
   const t0 = now();
   try {
-    await chain.callLink(link, "Reply with the JSON object {\"ok\":true}.", "ping JSON", null);
+    await chain.callLink(link, "Reply with the JSON object {\"ok\":true}.", "ping JSON", null, { timeoutMs: PING_TIMEOUT_MS, thinking: "fast" });
     return { id: link.id, ok: true, label: `OK · ${((now() - t0) / 1000).toFixed(1)} с`, hint: "" };
   } catch (error) {
     const s = error?.status;
-    const info = describeAiError(s === 400 && link.provider === "gemini" ? 401 : s, error?.message, chain.timeoutMs);
+    const info = describeAiError(s === 400 && link.provider === "gemini" ? 401 : s, error?.message, error?.timeoutMs || PING_TIMEOUT_MS);
     const out = { id: link.id, ok: false, status: s || 0, label: info.short, hint: info.hint };
     if (s === 404 && link.provider === "gemini") {
       try {
@@ -953,20 +1045,28 @@ export const delay = (ms, signal) => new Promise((resolve, reject) => {
 });
 
 export class PrefetchQueue {
-  constructor({ isAsleep, gapMs = QUEUE_GAP_MS, sleep = delay }) {
-    this.isAsleep = isAsleep; this.gapMs = gapMs; this.sleep = sleep;
+  constructor({ isAsleep, gapMs = QUEUE_GAP_MS, sleep = delay, onChange = null }) {
+    this.isAsleep = isAsleep; this.gapMs = gapMs; this.sleep = sleep; this.onChange = onChange;
     this.jobs = []; this.keys = new Set(); this.running = false; this.controller = new AbortController();
-    this.idle = Promise.resolve();
+    this.current = null; this.idle = Promise.resolve();
   }
-  enqueue(key, run) {
+  emit() { try { this.onChange?.(); } catch { /* UI не ломает очередь */ } }
+  enqueue(key, run, meta = null) {
     if (this.isAsleep() || this.keys.has(key)) return false;
-    this.keys.add(key); this.jobs.push({ key, run });
+    this.keys.add(key); this.jobs.push({ key, run, meta });
     if (!this.running) this.idle = this.loop();
+    this.emit();
     return true;
+  }
+  /* Оставляет в очереди только ждущие задачи из keep (текущая выполняется до конца). */
+  retain(keep) {
+    this.jobs = this.jobs.filter(j => keep.has(j.key));
+    this.keys = new Set(this.jobs.map(j => j.key)); if (this.current) this.keys.add(this.current.key);
+    this.emit();
   }
   abort() {
     this.controller.abort(); this.controller = new AbortController();
-    this.jobs = []; this.keys.clear();
+    this.jobs = []; this.keys.clear(); this.current = null; this.emit();
   }
   async loop() {
     this.running = true;
@@ -975,14 +1075,15 @@ export class PrefetchQueue {
       while (this.jobs.length) {
         if (this.isAsleep()) { this.jobs = []; this.keys.clear(); break; }
         const job = this.jobs.shift();
+        this.current = job; this.emit();
         let network = false;
         try { network = (await job.run(signal))?.network === true; }
         catch (error) { if (error?.name === "AbortError") break; network = true; }
-        finally { this.keys.delete(job.key); }
+        finally { this.keys.delete(job.key); this.current = null; this.emit(); }
         if (network && this.jobs.length) await this.sleep(this.gapMs, signal);
       }
     } catch { /* abort */ }
-    finally { this.running = false; }
+    finally { this.running = false; this.current = null; this.emit(); }
   }
 }
 
@@ -1112,17 +1213,18 @@ export function installAiTutor(app) {
   const store = new AiStore(app.storage);
   const cache = new AiCache(new IdbBackend());
   let keys = loadKeys();
-  const chain = new ProviderChain({ getKeys: () => keys, getModels: () => store.options.models });
+  const chain = new ProviderChain({ getKeys: () => keys, getModels: () => store.options.models, getThinking: () => store.options.geminiThinking, onAttempt: () => paintStatus() });
   const reader = app.reader;
-  const state = { notes: new Map(), blocks: [], chapter: null, bookId: "", pending: new Set(), lastWord: null, generation: 0 };
+  const state = { notes: new Map(), blocks: [], chapter: null, bookId: "", pending: new Set(), lastWord: null, generation: 0, userPaused: false, cachedIdx: new Set(), lastBlock: 0 };
   const content = document.getElementById("reader-content");
   const scroll = document.getElementById("reader-scroll");
+  const ui = { btn: null, panel: null };
   const online = () => globalThis.navigator?.onLine !== false;
   const mode = () => app.settings.readingMode;
   const nightPeek = () => { const n = document.getElementById("night-peek"); return Boolean(n && !n.hidden); };
-  const sleepInput = () => ({ readingMode: mode(), enabled: store.options.enabled, nightHide: store.options.nightHide, view: app.view, hasKeys: hasAnyKey(keys), online: online(), nightPeek: nightPeek() });
+  const sleepInput = () => ({ readingMode: mode(), enabled: store.options.enabled, nightHide: store.options.nightHide, view: app.view, hasKeys: hasAnyKey(keys), online: online(), nightPeek: nightPeek(), paused: state.userPaused });
   const isAsleep = () => shouldSleep(sleepInput());
-  const queue = new PrefetchQueue({ isAsleep });
+  const queue = new PrefetchQueue({ isAsleep, onChange: () => paintStatus() });
 
   /* ---- точки ---- */
   function visibleByChunk() {
@@ -1226,15 +1328,15 @@ export function installAiTutor(app) {
   async function loadChapterCache() {
     const chapter = reader.chapter, book = reader.book;
     if (!chapter || !book) return;
-    state.notes = new Map(); state.chapter = chapter; state.bookId = book.book_id;
+    state.notes = new Map(); state.chapter = chapter; state.bookId = book.book_id; state.cachedIdx = new Set();
     state.blocks = buildChapterBlocks(chapter.chunks);
     const gen = ++state.generation;
     try {
       const rows = await cache.chapterBlocks(state.bookId, chapter.chapter_id, store.options.level);
       if (gen !== state.generation) return;
-      for (const r of rows) for (const n of r.notes) { const a = state.notes.get(n.chunk_id) || []; a.push(n); state.notes.set(n.chunk_id, a); }
+      for (const r of rows) { if (Number.isInteger(r.block_index)) state.cachedIdx.add(r.block_index); for (const n of r.notes) { const a = state.notes.get(n.chunk_id) || []; a.push(n); state.notes.set(n.chunk_id, a); } }
     } catch { /* кэш недоступен */ }
-    renderDots(); refreshSettings(); ensureRecap(); schedule(400);
+    renderDots(); refreshSettings(); ensureRecap(); paintStatus(); schedule(400);
   }
   function addNotes(notes) {
     for (const n of notes) { const a = state.notes.get(n.chunk_id) || []; if (!a.some(x => x.pattern_tag === n.pattern_tag && x.quote === n.quote)) a.push(n); state.notes.set(n.chunk_id, a); }
@@ -1242,7 +1344,7 @@ export function installAiTutor(app) {
   async function analyseBlock(block, gen, signal) {
     const chapter = state.chapter, bookId = state.bookId, level = store.options.level, lang = store.options.explainLang;
     const key = blockKey(bookId, chapter.chapter_id, block.index, level);
-    if (await cache.getBlock(key)) return { network: false };
+    if (await cache.getBlock(key)) { state.cachedIdx.add(block.index); return { network: false }; }
     if (gen !== state.generation || isAsleep()) return { network: false };
     const allowed = new Set(block.items.map(i => i.id));
     const out = await chain.run({
@@ -1252,7 +1354,8 @@ export function installAiTutor(app) {
     });
     if (gen !== state.generation) return { network: true };
     await cache.putBlock({ bookId, chapterId: chapter.chapter_id, blockIndex: block.index, level, notes: out.result, provider: out.provider, model: out.model });
-    addNotes(out.result); renderDots(); refreshSettings();
+    state.cachedIdx.add(block.index); state.lastBlockDone = block.index;
+    addNotes(out.result); renderDots(); refreshSettings(); paintStatus();
     return { network: true };
   }
   function currentChunkIndex() {
@@ -1266,16 +1369,24 @@ export function installAiTutor(app) {
     }
     return els.length - 1;
   }
-  async function pump() {
+  /* v1.8: скользящий буфер — гарантирует N, N+1 … N+prefetchAhead; ушёл вперёд — догружается следующий. */
+  async function pump({ force = false } = {}) {
     if (isAsleep() || !state.chapter) return;
     const ci = currentChunkIndex(); if (ci < 0) return;
     const n = blockIndexForChunk(state.blocks, ci), gen = state.generation;
-    for (const idx of [n, n + 1]) {
+    state.lastBlock = n;
+    const ahead = store.options.prefetchAhead, keep = new Set(), wanted = [];
+    for (let idx = n; idx <= n + ahead; idx++) {
       const block = state.blocks[idx]; if (!block) continue;
       const key = blockKey(state.bookId, state.chapter.chapter_id, idx, store.options.level);
-      if (await cache.getBlock(key).catch(() => null)) continue;
-      queue.enqueue(key, signal => analyseBlock(block, gen, signal));
+      keep.add(key);
+      if (state.cachedIdx.has(idx)) continue;
+      if (await cache.getBlock(key).catch(() => null)) { state.cachedIdx.add(idx); continue; }
+      wanted.push({ idx, block, key });
     }
+    queue.retain(keep);
+    for (const w of wanted) queue.enqueue(w.key, signal => analyseBlock(w.block, gen, signal), { index: w.idx });
+    paintStatus();
   }
   let timer = 0;
   function schedule(ms = SCROLL_DEBOUNCE_MS) { clearTimeout(timer); timer = setTimeout(() => { pump().catch(() => {}); }, ms); }
@@ -1283,9 +1394,10 @@ export function installAiTutor(app) {
   setInterval(() => { if (!isAsleep() && mode() === "sync" && app.audio?.playing) schedule(300); }, 5000);
   const resetQueue = () => { queue.abort(); state.generation++; };
   document.addEventListener("ear:chapterchange", () => { resetQueue(); loadChapterCache(); });
-  document.addEventListener("ear:bookchange", () => { resetQueue(); state.chapter = null; state.notes = new Map(); clearDots(); });
+  document.addEventListener("ear:bookchange", () => { resetQueue(); state.chapter = null; state.notes = new Map(); state.cachedIdx = new Set(); state.blocks = []; clearDots(); paintStatus(); });
   document.addEventListener("ear:navigate", event => {
-    if (event.detail?.view !== "reader") { queue.abort(); clearDots(); } else { renderDots(); schedule(600); }
+    if (event.detail?.view !== "reader") { queue.abort(); clearDots(); closePanel(); } else { renderDots(); schedule(600); }
+    paintStatus();
   });
   document.addEventListener("ear:settingschange", () => { applyAll(); });
   window.addEventListener("online", () => schedule(500));
@@ -1302,7 +1414,7 @@ export function installAiTutor(app) {
     ensureRecap();
     renderDots();
     if (!isAsleep()) schedule(600);
-    syncQuick();
+    syncQuick(); paintStatus();
   }
   store.subscribe(() => { applyAll(); refreshSettings(); });
   document.addEventListener("ear:settingschange", () => refreshSettings());
@@ -1314,6 +1426,97 @@ export function installAiTutor(app) {
     const idx = (app.meta?.chapters || []).findIndex(c => c.chapter_id === chapterId);
     if (idx < 0) return null;
     try { return (await reader.loadChapter(idx))?.chunks || null; } catch { return null; }
+  }
+
+  /* ---- v1.8: живая кнопка ✦ и мини-панель ---- */
+  const PROVIDER_NAMES = { gemini: "Gemini", groq: "Groq", openrouter: "OpenRouter" };
+  const runLabel = r => `${PROVIDER_NAMES[r?.provider] || r?.provider || "ИИ"} (${r?.model || "?"})`;
+  function bufferNow() {
+    return computeBufferStatus({ total: state.blocks.length, cached: state.cachedIdx, n: Math.max(0, state.lastBlock || 0), ahead: store.options.prefetchAhead });
+  }
+  function liveNow() {
+    return describeLiveStatus({ enabled: store.options.enabled, nightHide: store.options.nightHide, nightPeek: nightPeek(), readingMode: mode(), view: app.view, hasKeys: hasAnyKey(keys), online: online(), paused: state.userPaused, pending: queue.jobs.length });
+  }
+  function paintStatus() {
+    const btn = ui.btn; if (!btn) return;
+    const live = liveNow(), buffer = bufferNow(), busy = Boolean(queue.current) || (queue.running && queue.jobs.length > 0);
+    const v = buildStatusButtonView({ liveCode: live.code, buffer, busy });
+    btn.dataset.aiState = v.state;
+    const count = btn.querySelector(".ai-st-count"); if (count && count.textContent !== v.count) count.textContent = v.count;
+    const label = `ИИ-репетитор: ${live.label}` + (v.count ? ` (${v.count})` : "");
+    if (btn.getAttribute("aria-label") !== label) btn.setAttribute("aria-label", label);
+    if (ui.panel && !ui.panel.hidden) paintPanel(live, buffer, busy);
+  }
+  function paintPanel(live, buffer, busy) {
+    const p = ui.panel;
+    p.toggle.textContent = state.userPaused ? "Запустить предзагрузку" : "Пауза предзагрузки";
+    p.toggle.setAttribute("aria-pressed", String(state.userPaused));
+    p.progress.textContent = `Готово в главе: ${buffer.doneInChapter} из ${buffer.total} блоков · буфер впереди: +${buffer.readyAhead}`;
+    p.bar.style.width = (buffer.total ? Math.round(buffer.doneInChapter / buffer.total * 100) : 0) + "%";
+    const ahead = store.options.prefetchAhead;
+    p.now.textContent = `Сейчас ${live.label}.`;
+    if (busy && queue.current) {
+      const idx = queue.current.meta?.index, via = chain.current ? ` через ${runLabel(chain.current)}` : "";
+      p.action.textContent = `Анализирую блок ${Number.isInteger(idx) ? idx + 1 : "…"}${via}…`; p.action.className = "ai-mp-line";
+    } else if (chain.lastError && (!chain.lastOk || chain.lastError.at > chain.lastOk.at)) {
+      const e = chain.lastError; p.action.textContent = `Последняя ошибка: ${runLabel(e)}: ${describeAiError(e.status, e.message, e.timeoutMs || chain.timeoutMs).short}`; p.action.className = "ai-mp-line ai-mp-err";
+    } else if (chain.lastOk) {
+      p.action.textContent = `Последний ответ: ${runLabel(chain.lastOk)}${Number.isFinite(chain.lastOk.ms) ? " · " + (chain.lastOk.ms / 1000).toFixed(1) + " с" : ""}`; p.action.className = "ai-mp-line";
+    } else { p.action.textContent = "Запросов в этой сессии ещё не было."; p.action.className = "ai-mp-line"; }
+    p.load.textContent = `Прогрузить сейчас (+${ahead} вперёд)`;
+    if (document.activeElement !== p.range) { p.range.value = String(Math.min(9, Math.max(5, store.options.minPriority))); p.rangeOut.textContent = p.range.value; }
+  }
+  let paintTimer = 0;
+  function openPanel() {
+    if (!ui.panel) return;
+    ui.panel.hidden = false; ui.btn?.setAttribute("aria-expanded", "true");
+    clearInterval(paintTimer); paintTimer = setInterval(paintStatus, 1000);
+    paintStatus(); pump().catch(() => {});
+  }
+  function closePanel() {
+    if (!ui.panel || ui.panel.hidden) return;
+    ui.panel.hidden = true; ui.btn?.setAttribute("aria-expanded", "false"); clearInterval(paintTimer);
+  }
+  function buildPanel() {
+    const btn = document.getElementById("ai-status-open"), host = document.getElementById("app");
+    if (!btn || !host || document.getElementById("ai-mini-panel")) return;
+    ui.btn = btn;
+    const panel = $el("section", undefined); panel.id = "ai-mini-panel"; panel.hidden = true; panel.setAttribute("role", "dialog"); panel.setAttribute("aria-label", "ИИ-репетитор · Глава");
+    const head = $el("div", "ai-mp-head"), close = $el("button", "ai-mp-close", "Закрыть"); close.type = "button";
+    head.append($el("h2", undefined, "ИИ-репетитор · Глава"), close);
+    const now = $el("p", "ai-mp-line");
+    const toggle = $el("button", "ai-mp-toggle"); toggle.type = "button";
+    const progress = $el("p", "ai-mp-line"), bar = $el("div", "ai-mp-bar"), fill = $el("i"); bar.append(fill);
+    const action = $el("p", "ai-mp-line");
+    const load = $el("button", "ai-mp-load"); load.type = "button";
+    const range = $el("input"); range.type = "range"; range.min = "5"; range.max = "9"; range.step = "1";
+    const rangeOut = $el("output"), rl = $el("label"); rl.append(document.createTextNode("Плотность подсказок: 5 — подробнее, 9 — только самое сочное "), rangeOut, range);
+    const all = $el("button", "ai-mp-all", "Все настройки ИИ…"); all.type = "button";
+    panel.append(head, now, toggle, progress, bar, action, load, rl, all);
+    Object.assign(panel, { toggle, progress, bar: fill, now, action, load, range, rangeOut });
+    host.append(panel); ui.panel = panel;
+    btn.addEventListener("click", () => { if (panel.hidden) openPanel(); else closePanel(); });
+    close.addEventListener("click", closePanel);
+    toggle.addEventListener("click", () => {
+      state.userPaused = !state.userPaused;
+      if (state.userPaused) queue.abort(); else { schedule(100); pump({ force: true }).catch(() => {}); }
+      paintStatus();
+    });
+    load.addEventListener("click", () => {
+      state.userPaused = false;
+      const live = liveNow();
+      if (live.code !== "active") { app.notify("Предзагрузка сейчас спит: " + live.label + "."); paintStatus(); return; }
+      pump({ force: true }).catch(() => {}); paintStatus();
+    });
+    range.addEventListener("input", () => { rangeOut.textContent = range.value; store.options.minPriority = Number(range.value); renderDots(); });
+    range.addEventListener("change", () => store.update({ minPriority: Number(range.value) }));
+    all.addEventListener("click", () => {
+      closePanel(); document.getElementById("settings-open")?.click();
+      requestAnimationFrame(() => { const g = document.getElementById("settings-group-ai"); if (g) { g.open = true; g.scrollIntoView({ block: "start" }); } });
+    });
+    document.addEventListener("pointerdown", e => { if (!panel.hidden && !panel.contains(e.target) && !btn.contains(e.target)) closePanel(); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") closePanel(); });
+    paintStatus();
   }
 
   /* ---- настройки ---- */
@@ -1352,6 +1555,16 @@ export function installAiTutor(app) {
     lang.addEventListener("change", () => store.update({ explainLang: lang.value }));
     refreshers.push(() => { lang.value = o().explainLang; });
     body.append(row("Язык объяснений", lang));
+    const think = $el("select"); think.id = "ai-gemini-thinking";
+    for (const [v, t] of [["fast", "Быстро — без рассуждений (budget 0)"], ["balanced", "Сбалансированно — budget 512 (по умолчанию)"], ["auto", "Авто — решает модель"]]) { const op = $el("option", undefined, t); op.value = v; think.append(op); }
+    think.addEventListener("change", () => store.update({ geminiThinking: think.value }));
+    refreshers.push(() => { think.value = o().geminiThinking; });
+    body.append(row("Рассуждения Gemini", think), $el("p", "muted small", "Если модель не принимает бюджет рассуждений (HTTP 400), приложение само повторит запрос без него и запомнит это до перезапуска."));
+    const ahead = $el("select"); ahead.id = "ai-prefetch-ahead";
+    for (const n of PREFETCH_AHEAD_VALUES) { const op = $el("option", undefined, `${n} ${n === 1 ? "блок" : "блока"} вперёд${n === 2 ? " (по умолчанию)" : ""}`); op.value = String(n); ahead.append(op); }
+    ahead.addEventListener("change", () => store.update({ prefetchAhead: Number(ahead.value) }).then(() => schedule(200)));
+    refreshers.push(() => { ahead.value = String(o().prefetchAhead); });
+    body.append(row("Предзагрузка вперёд", ahead));
     const keyFields = {};
     for (const [prop, label] of [["geminiKey", "Google Gemini API Key"], ["groqKey", "Groq API Key"], ["openrouterKey", "OpenRouter API Key (опционально)"]]) {
       const wrap = $el("div", "ai-key-row"), input = $el("textarea", "ai-key-input ai-key-masked");
@@ -1451,7 +1664,7 @@ export function installAiTutor(app) {
       }
       try { modelStatus.textContent = await refreshModels(); } catch { /* список моделей необязателен */ }
       result.replaceChildren(...items);
-      if (report.length) { lastReport = buildDiagnosticReport(report, { timeoutMs: chain.timeoutMs }); copyBtn.hidden = false; }
+      if (report.length) { lastReport = buildDiagnosticReport(report, { timeoutMs: PING_TIMEOUT_MS }); copyBtn.hidden = false; }
       test.disabled = false;
     });
     diag.append(test, result, copyBtn); body.append(diag);
@@ -1483,7 +1696,7 @@ export function installAiTutor(app) {
         else items.push($el("p", "muted small", "Модель ответила корректным JSON без заметок — разбор работает."));
         liveOut.replaceChildren(...items);
       } catch (error) {
-        const info = describeAiError(error?.status, error?.message, chain.timeoutMs);
+        const info = describeAiError(error?.status, error?.message, error?.timeoutMs || chain.timeoutMs);
         liveOut.replaceChildren($el("p", "bad", `Ошибка · ${((Date.now() - t0) / 1000).toFixed(1)} с · ${info.short}`), $el("p", "muted small", info.hint || String(error?.message || "")));
       }
       paintLive(); liveTest.disabled = false;
@@ -1810,7 +2023,7 @@ export function installAiTutor(app) {
   };
   app.aiTutor = api;
   store.ready.then(() => {
-    buildSettings(); buildQuick(); applyAll();
+    buildSettings(); buildQuick(); buildPanel(); applyAll();
     if (reader.chapter) loadChapterCache();
     document.dispatchEvent(new CustomEvent("ear:aitutorready", { detail: api }));
   });
@@ -1820,5 +2033,6 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 
