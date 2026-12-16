@@ -14,12 +14,17 @@ export const FONT_STYLES = Object.freeze([
   { id: "serif", name: "Книжный" },
   { id: "sans", name: "Современный" }
 ]);
+export const FONT_GRID_COLUMNS = "repeat(3, minmax(0, 1fr))";
 export const FONT_FAMILIES = Object.freeze([
   { id: "literata", name: "Literata", note: "Книжный", css: "'Literata', Georgia, serif" },
   { id: "lora", name: "Lora", note: "Винтажный · Rusty Lake", css: "'Lora', Georgia, serif" },
   { id: "merriweather", name: "Merriweather", note: "Плотный · OLED", css: "'Merriweather', Georgia, serif" },
   { id: "inter", name: "Inter", note: "Современный", css: "'Inter', system-ui, sans-serif" },
-  { id: "jetbrains", name: "JetBrains Mono", note: "Печатная машинка · Paradox", css: "'JetBrains Mono', ui-monospace, monospace" }
+  { id: "jetbrains", name: "JetBrains Mono", note: "Печатная машинка · Paradox", css: "'JetBrains Mono', ui-monospace, monospace" },
+  { id: "eb-garamond", name: "EB Garamond", note: "Классика · Гарамон", css: "'EB Garamond', Georgia, serif" },
+  { id: "pt-serif", name: "PT Serif", note: "Чёткий · Кириллица", css: "'PT Serif', Georgia, serif" },
+  { id: "source-serif", name: "Source Serif 4", note: "Редакторский", css: "'Source Serif 4', Georgia, serif" },
+  { id: "fira-code", name: "Fira Code", note: "Моно · Лигатуры", css: "'Fira Code', ui-monospace, monospace" }
 ]);
 export const APP_ICONS = Object.freeze([
   { id: "default", name: "Исходная", icon: "./icons/icon.svg", manifest: "./manifest.webmanifest" },
@@ -31,7 +36,7 @@ export const APP_ICONS = Object.freeze([
 ]);
 /* Builds a labelled radio-style picker. onPick(id) is called on tap. Text only (textContent). */
 export function fontPicker(doc, current, onPick, compact = false) {
-  const row = doc.createElement("div"); row.className = "font-picker" + (compact ? " is-compact" : ""); row.setAttribute("role", "radiogroup"); row.setAttribute("aria-label", "Шрифт книги");
+  const row = doc.createElement("div"); row.className = "font-picker" + (compact ? " is-compact" : ""); row.setAttribute("role", "radiogroup"); row.setAttribute("aria-label", "Шрифт книги"); row.style.gridTemplateColumns = FONT_GRID_COLUMNS;
   for (const font of FONT_FAMILIES) {
     const b = doc.createElement("button"); b.type = "button"; b.className = "font-chip"; b.dataset.fontPick = font.id; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(current === font.id)); b.setAttribute("aria-pressed", String(current === font.id));
     const sample = doc.createElement("span"); sample.className = "font-sample"; sample.textContent = "Aa"; sample.style.fontFamily = font.css;
@@ -54,7 +59,7 @@ export const ICONS = Object.freeze({
   reader: [P("M3 5.5c3-1 6-1 9 1 3-2 6-2 9-1V19c-3-1-6-1-9 1-3-2-6-2-9-1z"), P("M12 6.5V20")],
   words: [R(4, 8, 12, 12, 2), P("M8 4.5h11a1 1 0 0 1 1 1V16")],
   profile: [C(12, 8.2, 3.7), P("M5 20c0-3.700 3.100-6 7-6s7 2.300 7 6")],
-  settings: [P("M10.300 3.500h3.400l.5 2.300 1.600.9 2.200-.8 1.700 2.900-1.700 1.500v1.800l1.700 1.500-1.700 2.900-2.200-.8-1.600.9-.5 2.300h-3.400l-.5-2.300-1.600-.9-2.200.8-1.700-2.900 1.700-1.500v-1.800L4.300 9.500l1.700-2.900 2.200.8 1.600-.9z"), C(12, 12, 3)],
+  settings: [P("M10.3 3.5h3.4l.5 2.3 1.6.9 2.2-.8 1.700 2.900-1.700 1.500v3.400l1.700 1.500-1.700 2.900-2.200-.8-1.600.9-.5 2.300h-3.400l-.5-2.300-1.600-.9-2.200.8-1.700-2.900 1.700-1.500v-3.400l-1.700-1.500 1.700-2.900 2.200.8 1.600-.9z"), C(12, 12, 3)],
   plus: [P("M12 5v14M5 12h14")],
   more: [C(5.500, 12, 1.200, FILL), C(12, 12, 1.200, FILL), C(18.500, 12, 1.200, FILL)],
   "more-vertical": [C(12, 5.500, 1.200, FILL), C(12, 12, 1.200, FILL), C(12, 18.500, 1.200, FILL)],
@@ -268,3 +273,4 @@ if (globalThis.document?.readyState) {
   const start = () => mountStaticIcons(document);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true }); else start();
 }
+

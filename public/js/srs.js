@@ -602,14 +602,25 @@ export function mountSRS(container,app,service){
       const c=service.cards.find(x=>x.key===session.queue[0]);if(c&&isSrsVisible())void audioCard(c);
     });
   }
+  const manageOpen=new Map([["activity",true]]);
+  function manageFold(key,title,children,cls=""){
+    const d=node("details",undefined,("srs-fold "+cls).trim());d.dataset.fold=key;d.open=manageOpen.get(key)===true;
+    const sum=node("summary",title,"srs-fold-summary"),body=node("div",undefined,"srs-fold-body");body.append(...children);d.append(sum,body);
+    d.addEventListener("toggle",()=>manageOpen.set(key,d.open));return d;
+  }
   function showManage(){
     showPage("Управление");
     const o=service.options,list=node("div",undefined,"srs-manage");
-    list.append(button("Полный список слов и поиск",()=>showList(),"srs-manage-item"),button("Обогатить слова из словаря v2",showEnrichment,"srs-manage-item"),
-      button("Настройки тренажёра (FSRS)",showSettings,"srs-manage-item"),button("Полный JSON-бэкап / импорт и CSV для Anki",showBackup,"srs-manage-item"));
-    const calendar=node("details",undefined,"srs-calendar"),grid=node("div",undefined,"srs-heatmap");calendar.open=true;calendar.append(node("summary","Активность за 30 дней"));
+    const calendar=node("div",undefined,"srs-calendar"),grid=node("div",undefined,"srs-heatmap");
     for(let i=29;i>=0;i--){const d=new Date();d.setDate(d.getDate()-i);const key=dayKey(d),n=o.history[key]||0,sq=node("span",n?String(n):"·","srs-day");sq.dataset.level=String(n?Math.min(4,Math.ceil(n/5)):0);sq.title=`${key}: ${n}`;sq.setAttribute("aria-label",sq.title);grid.append(sq);}
-    calendar.append(grid);page.append(list,calendar);
+    calendar.append(grid);
+    list.append(
+      manageFold("activity","Активность и календарь 30 дн.",[calendar]),
+      manageFold("dictionary","Словарь и поиск",[button("Полный список слов и поиск",()=>showList(),"srs-manage-item")]),
+      manageFold("enrich","Словарь v2 и обогащение",[button("Обогатить слова из словаря v2",showEnrichment,"srs-manage-item")]),
+      manageFold("backup","Резервные копии и экспорт",[button("Полный JSON-бэкап / импорт и CSV для Anki",showBackup,"srs-manage-item")]),
+      manageFold("fsrs","Интервалы и FSRS",[button("Настройки тренажёра (FSRS)",showSettings,"srs-manage-item")]));
+    page.append(list);
   }
   async function audioCard(card,{onlyWord=false,rate=null}={}){
     const token=++audioToken;return playAudioFirst(card,{excerpt,dictionary:app.dictionary,storage:app.storage,mainAudio:app.audio,onlyWord,rate,isCurrent:()=>alive&&token===audioToken&&!!session&&study.open&&isSrsVisible()});
@@ -1005,3 +1016,4 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+

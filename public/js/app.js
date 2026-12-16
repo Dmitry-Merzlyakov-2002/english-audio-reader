@@ -11,6 +11,14 @@ import {
   miniPlayerVisible, extractDominantColors, applyAmbient, streakFromHistory, FALLBACK_AMBIENT
 } from "./icons.js";
 
+/* v1.6: 9 шрифтов, сетка 3×3. Новые id дублируются в localStorage, если normalizeSettings (storage.js) их не знает. */
+const EXT_FONT_LS = "ear_font_ext_v1";
+const EXT_FONT_IDS = new Set(["eb-garamond", "pt-serif", "source-serif", "fira-code"]);
+const FONT_GRID_COLUMNS = "repeat(3, minmax(0, 1fr))";
+const readExtFont = () => { try { const v = localStorage.getItem(EXT_FONT_LS); return EXT_FONT_IDS.has(v) ? v : null; } catch { return null; } };
+const writeExtFont = id => { try { if (EXT_FONT_IDS.has(id)) localStorage.setItem(EXT_FONT_LS, id); else localStorage.removeItem(EXT_FONT_LS); } catch { /* хранилище недоступно */ } };
+const fontGrid = (picker) => { picker.style.gridTemplateColumns = FONT_GRID_COLUMNS; return picker; };
+
 
 export class OverlayHistory {
   constructor({ win = window, getLayers, closeLayer }) {
@@ -580,7 +588,9 @@ async function start() {
   document.addEventListener("ear:srsready", () => updateBadge());
   document.addEventListener("ear:srschange", () => updateBadge());
   function applySettings() {
+    const wantedFont = EXT_FONT_IDS.has(settings.fontFamily) ? settings.fontFamily : readExtFont();
     settings = normalizeSettings(settings);
+    if (wantedFont) settings.fontFamily = wantedFont;
     const root = document.documentElement;
     root.dataset.theme = settings.theme;
     root.dataset.font = settings.fontFamily;
@@ -605,7 +615,7 @@ async function start() {
     }
 
     $("setting-theme").value = settings.theme;
-    $("setting-font-family").replaceChildren(fontPicker(document, settings.fontFamily, id => setAppearance({ fontFamily: id })));
+    $("setting-font-family").replaceChildren(fontGrid(fontPicker(document, settings.fontFamily, id => setAppearance({ fontFamily: id }))));
     $("setting-text-align").value = settings.textAlign;
     $("setting-text-margins").value = settings.textMargins;
     $("setting-paragraph-style").value = settings.paragraphStyle;
@@ -1245,7 +1255,7 @@ async function start() {
     const streak = streakFromHistory(srsRecord?.value?.history || {});
     return { total: cards.length, active: active.length, mastered, chapters, streak };
   }
-  function setAppearance(patch) { Object.assign(settings, patch); applySettings(); persistSettings(); }
+  function setAppearance(patch) { if (patch && "fontFamily" in patch) writeExtFont(patch.fontFamily); Object.assign(settings, patch); applySettings(); persistSettings(); }
   async function renderProfile() {
     const stats = await profileStats();
     const card = make("section", undefined, "profile-card");
@@ -1270,7 +1280,7 @@ async function start() {
       swatch.addEventListener("click", () => setAppearance({ theme: theme.id }));
       strip.append(swatch);
     }
-    const toggle = fontPicker(document, settings.fontFamily, id => setAppearance({ fontFamily: id }), true);
+    const toggle = fontGrid(fontPicker(document, settings.fontFamily, id => setAppearance({ fontFamily: id }), true));
     mood.append(strip, toggle);
     profileRoot.replaceChildren(card, mood);
   }
@@ -1374,3 +1384,4 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+

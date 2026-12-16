@@ -110,3 +110,18 @@
   #ear-daily-thread.goal-complete { animation: none; box-shadow: none; }
   #reader-content .w.word-quick-saved, .ear-catchup-card { animation: none; }
 }
+
+/* ===== Release v1.6: unified luxury mode switch (Слушать · Вместе · Читать) ===== */
+.mode-capsule { display: flex; align-items: stretch; gap: 3px; width: min(100%, 360px); padding: 3px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-sizing: border-box; }
+.mode-capsule .mode-chip, .mode-capsule .mode-chip:first-child, .mode-capsule .mode-chip:last-child, .mode-capsule .mode-chip + .mode-chip { flex: 1 1 0; max-width: none; min-height: 34px; margin-left: 0; border: 0; border-radius: 10px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+.mode-capsule .mode-chip.is-active { color: var(--on-accent); background: var(--accent-fill); box-shadow: 0 1px 0 rgb(255 255 255 / 18%) inset, 0 2px 8px color-mix(in srgb, var(--accent-fill) 35%, transparent); }
+:root[data-theme="rammstein"] .mode-capsule { background: #0b0d11; border-color: #2f343d; }
+:root[data-theme="rammstein"] .mode-capsule .mode-chip.is-active { box-shadow: 0 0 14px rgb(255 90 31 / 40%); }
+:root[data-theme="rusty-parchment"] .mode-capsule { background: #f8f1e2; border-color: #bfae8c; box-shadow: inset 0 0 0 2px #f8f1e2, inset 0 0 0 3px #bfae8c; }
+:root[data-theme="rusty-parchment"] .mode-capsule .mode-chip.is-active { box-shadow: inset 0 0 0 1px rgb(248 241 226 / 55%); }
+:root[data-theme="rusty-lake"] .mode-capsule { background: rgb(18 28 25 / 70%); border-color: rgb(200 157 84 / 55%); }
+:root[data-theme="rusty-lake"] .mode-capsule .mode-chip.is-active { box-shadow: 0 0 12px rgb(200 157 84 / 30%); }
+:root[data-theme="midnight-glow"] .mode-capsule { background: rgb(28 31 41 / 58%); border-color: rgb(255 255 255 / 12%); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+:root[data-theme="midnight-glow"] .mode-capsule .mode-chip.is-active { box-shadow: 0 0 16px color-mix(in srgb, var(--ambient-1) 45%, transparent); }
+:root[data-theme="editorial-light"] .mode-capsule { background: #fff; border-color: #e4e4e8; }
+:root[data-theme="editorial-light"] .mode-capsule .mode-chip.is-active { color: #111; background: #d4ff00; box-shadow: none; }

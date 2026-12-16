@@ -253,3 +253,10 @@
   --dock-active-bg: #d4ff00; --dock-active-fg: #111111; --chapter-divider-color: #111111;
   --fw-screen: 800; --ls-screen: -0.03em;
 }
+
+/* ===== Release v1.6: 9 fonts (3x3 grid). --font-ui stays system; book/heading follow the chosen font ===== */
+:root[data-font="eb-garamond"] { --font-book: "EB Garamond", Georgia, "Times New Roman", serif; --font-heading: var(--font-book); }
+:root[data-font="pt-serif"] { --font-book: "PT Serif", Georgia, "Times New Roman", serif; --font-heading: var(--font-book); }
+:root[data-font="source-serif"] { --font-book: "Source Serif 4", Georgia, "Times New Roman", serif; --font-heading: var(--font-book); }
+:root[data-font="fira-code"] { --font-book: "Fira Code", ui-monospace, "SFMono-Regular", Menlo, monospace; --font-heading: var(--font-book); }
+:root[data-theme="rammstein"][data-font] { --font-heading: var(--font-ui); }

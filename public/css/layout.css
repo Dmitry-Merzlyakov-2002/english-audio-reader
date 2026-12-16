@@ -281,3 +281,7 @@ button[data-view="srs"][data-srs-count]::after { top: 4px; left: calc(50% + 8px)
   .eq i { height: 8px; }
 }
 @media (min-width: 760px) { .bottom-nav { width: 380px; } }
+
+/* ===== Release v1.6: top bar icon centering (gear ring fix) ===== */
+.icon-btn, .tb-button { display: inline-flex; align-items: center; justify-content: center; }
+.icon-btn > svg, .icon-btn > .ui-icon, .tb-button > svg, .tb-button > .ui-icon { width: 20px; height: 20px; flex-shrink: 0; display: block; overflow: visible; }

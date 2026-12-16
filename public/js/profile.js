@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS } from "./art.js";
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "1.5";
+export const APP_VERSION = "1.6";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -475,13 +475,18 @@ const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) 
 const btn = (text, cls, onClick) => { const b = h("button", cls, text); b.type = "button"; if (onClick) b.addEventListener("click", onClick); return b; };
 const iconBtn = (name, label, cls, onClick) => { const b = btn("", cls, onClick); b.append(icon(name, { size: 20 })); b.setAttribute("aria-label", label); return b; };
 
+export const FONT_GRID_COLUMNS = "repeat(3, minmax(0, 1fr))";
+export function applyFontGrid(root) {
+  for (const grid of root?.querySelectorAll?.(".font-picker") || []) grid.style.gridTemplateColumns = FONT_GRID_COLUMNS;
+}
+
 export class ProfileController {
   constructor(app, { sound, now = () => new Date(), win = globalThis, doc = globalThis.document, perf = () => performance.now() } = {}) {
     this.app = app; this.sound = sound; this.now = now; this.win = win; this.doc = doc; this.perf = perf;
     this.store = new ProfileStore(app.storage); this.tracker = new ListenTracker();
     this.chapterListen = new Map(); this.nightRun = 0; this.nightCounted = false; this.prevCards = new Map();
     this.flags = { date: "", listen: false, detail: false }; this.warmup = { armed: 0, ratings: 0 }; this.shadowActive = false; this.hfTimer = null;
-    this.evalChain = Promise.resolve(); this.evalTimer = null; this.renderTimer = null; this.tvChannel = 0; this.filter = "all"; this.pathTrack = "totalCards"; this.revealing = false; this.revealState = null; this.pocket = null; this.shelfFx = null; this.revealTimer = null; this.ready = null; this.lastEvents = null; this.metrics = null; this.streak = 0; this.view = "library";
+    this.evalChain = Promise.resolve(); this.evalTimer = null; this.renderTimer = null; this.tvChannel = 0; this.filter = "all"; this.pathTrack = "totalCards"; this.revealing = false; this.revealState = null; this.pocket = null; this.shelfFx = null; this.revealTimer = null; this.ready = null; this.lastEvents = null; this.metrics = null; this.streak = 0; this.view = "library"; this.folds = new Map();
     this.currentBookId = () => app.reader?.book?.book_id || app.library?.books?.[0]?.book_id || "unknown";
   }
   /* ----- tracker ----- */
@@ -686,22 +691,32 @@ Object.assign(ProfileController.prototype, {
       tab.setAttribute("aria-selected", String(this.filter === value)); tab.addEventListener("click", () => { this.filter = value; this.render(); const active = this.body.querySelector('.cab-tab[aria-selected="true"]'); active?.focus?.({ preventScroll: true }); active?.scrollIntoView?.({ block: "nearest" }); }); tabs.append(tab);
     }
     vitrine.append(tabs);
-    if (this.filter === "cases") vitrine.append(this.casesView(p));
+    if (this.filter === "cases") vitrine.append(this.fold("cases", `Дела Дейла (${solvedCases(p.unlockedRelics).length}/${CASES.length})`, [this.casesView(p)], { cls: "cases-fold" }));
     for (const branch of BRANCH_ORDER) {
       if (this.filter !== "all" && this.filter !== branch) continue;
       const list = branchRelics(branch), shelf = h("div", "shelf"); shelf.dataset.branch = String(branch);
-      const head = h("h3", "", BRANCHES[branch]); head.append(h("span", "shelf-count", ` ${list.filter(r => p.unlockedRelics[r.id]).length}/${list.length}`)); shelf.append(head);
-      const row = h("div", "shelf-row");
-      for (const r of list) {
+      const head = h("h3", "", BRANCHES[branch]); head.append(h("span", "shelf-count", ` ${list.filter(r => p.unlockedRelics[r.id]).length}/${list.length}`));
+      const cellFor = r => {
         const open = Boolean(p.unlockedRelics[r.id]), cell = h("button", `relic-cell ${open ? "is-open" : "is-closed"}${r.secret ? " is-secret" : ""} tier-${r.tier}`); cell.type = "button"; cell.dataset.relic = r.id; cell.dataset.state = open ? "open" : "closed"; cell.dataset.tier = r.tier;
         cell.append(relicSvg(r.id, { silhouette: !open, size: 56 }), h("span", "relic-name", open ? r.name : r.secret ? "???" : "Закрыто"));
-        cell.setAttribute("aria-label", open ? `${r.name} (${TIERS[r.tier]})` : "Закрытая реликвия"); cell.addEventListener("click", () => this.openRelic(r.id)); row.append(cell);
+        cell.setAttribute("aria-label", open ? `${r.name} (${TIERS[r.tier]})` : "Закрытая реликвия"); cell.addEventListener("click", () => this.openRelic(r.id)); return cell;
+      };
+      const row = h("div", "shelf-row"), secrets = list.filter(r => r.secret), plain = list.filter(r => !r.secret);
+      row.append(...plain.map(cellFor));
+      const inner = [row];
+      if (secrets.length) {
+        const secOpen = secrets.filter(r => p.unlockedRelics[r.id]).length, secRow = h("div", "shelf-row secret-row"); secRow.append(...secrets.map(cellFor));
+        inner.push(this.fold(`secret-${branch}`, `Секретные реликвии ${secOpen}/${secrets.length}`, [secRow], { cls: "secret-fold", fallback: secOpen > 0 }));
       }
-      shelf.append(row);
-      if (branch === 4) { const tv = btn("Старый телевизор", "tv-hidden-button", () => this.openTV()); tv.id = "profile-tv-open"; shelf.append(tv); }
+      if (branch === 4) { const tv = btn("Старый телевизор", "tv-hidden-button", () => this.openTV()); tv.id = "profile-tv-open"; inner.push(tv); }
+      shelf.append(this.fold(`branch-${branch}`, "", inner, { cls: "branch-fold" }));
+      const sum = shelf.querySelector(":scope > details > summary"); sum.replaceChildren(head);
       vitrine.append(shelf);
     }
-    body.replaceChildren(dossier, rank, this.pocketEntry(), almost, this.pathCard(m), vitrine, stats);
+    this.foldAllButton = btn("Свернуть все", "link-button cab-fold-all", () => this.toggleAllFolds());
+    const toolbar = h("div", "cab-toolbar"); toolbar.append(this.foldAllButton);
+    body.replaceChildren(dossier, rank, this.pocketEntry(), almost, toolbar, this.pathCard(m), vitrine, stats);
+    this.syncFoldAll(); applyFontGrid(body);
     const trackScroller = body.querySelector(".path-scroll"), sparkEl = body.querySelector(".path-spark"); if (trackScroller && sparkEl) trackScroller.scrollLeft = Math.max(0, sparkEl.getBoundingClientRect().left - trackScroller.getBoundingClientRect().left + trackScroller.scrollLeft - trackScroller.clientWidth / 2);
   },
   openRelic(id) {
@@ -745,6 +760,24 @@ Object.assign(ProfileController.prototype, {
 
 /* ---------- Block 10 UI ---------- */
 Object.assign(ProfileController.prototype, {
+  isFoldOpen(key, fallback = true) { return this.folds.has(key) ? this.folds.get(key) : fallback; },
+  fold(key, title, children, { cls = "", fallback = true, tag = "details", eyebrow = false } = {}) {
+    const d = h(tag, `cab-fold ${cls}`.trim()); d.dataset.fold = key; d.open = this.isFoldOpen(key, fallback);
+    const sum = h("summary", "cab-fold-summary"); sum.append(eyebrow ? h("span", "cabinet-eyebrow", title) : h("span", "cab-fold-title", title));
+    const body = h("div", "cab-fold-body"); body.append(...children); d.append(sum, body);
+    d.addEventListener("toggle", () => { this.folds.set(key, d.open); this.syncFoldAll(); });
+    return d;
+  },
+  syncFoldAll() {
+    const b = this.foldAllButton, root = this.body; if (!b || !root) return;
+    b.textContent = root.querySelector("details.cab-fold[open]") ? "Свернуть все" : "Развернуть все";
+  },
+  toggleAllFolds() {
+    const root = this.body; if (!root) return;
+    const all = [...root.querySelectorAll("details.cab-fold")], open = !all.some(d => d.open);
+    for (const d of all) { this.folds.set(d.dataset.fold, open); d.open = open; }
+    this.syncFoldAll();
+  },
   rankHead(m) {
     const head = h("div", "rank-head"), recent = recentRelics(m.profile.unlockedRelics, 3), medals = h("div", "rank-recent"); medals.setAttribute("aria-label", "Последние реликвии");
     for (let i = 0; i < 3; i++) {
@@ -775,7 +808,7 @@ Object.assign(ProfileController.prototype, {
     card.append(h("p", "muted small", "Чистый чёрный экран с большой кнопкой паузы — для прогулки и сна."), deck, go, sound); return card;
   },
   pathCard(m) {
-    const card = h("section", "cabinet-card path-card"); card.append(h("p", "cabinet-eyebrow", "Карта пути"));
+    const card = h("section", "cabinet-card path-card");
     const chips = h("div", "path-tracks"); chips.setAttribute("role", "tablist");
     for (const [key, label] of PATH_TRACKS) { const b = btn(label, "path-track", () => { this.pathTrack = key; this.render(); }); b.setAttribute("role", "tab"); b.dataset.track = key; b.setAttribute("aria-selected", String(this.pathTrack === key)); chips.append(b); }
     const value = this.pathTrack === "listenSecTotal" ? m.profile.listenSecTotal : m.metrics[this.pathTrack], pos = pathPosition(this.pathTrack, value);
@@ -787,7 +820,7 @@ Object.assign(ProfileController.prototype, {
       const open = Boolean(m.profile.unlockedRelics[r.id]), node = h("button", `path-node tier-${r.tier} ${open ? "is-open" : "is-closed"}`); node.type = "button"; node.dataset.relic = r.id; node.setAttribute("aria-label", open ? r.name : "Закрытая реликвия");
       node.append(relicSvg(r.id, { silhouette: !open, size: r.tier === "major" ? 30 : 20 })); node.addEventListener("click", () => this.openRelic(r.id)); line.append(node);
     });
-    scroller.append(line); card.append(chips, scroller, h("p", "path-caption", pathCaption(this.pathTrack, value))); return card;
+    scroller.append(line); card.append(this.fold("path", "Карта пути", [chips, scroller, h("p", "path-caption", pathCaption(this.pathTrack, value))], { eyebrow: true })); return card;
   },
   casesView(p) {
     const wrap = h("div", "cases");
@@ -918,3 +951,4 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+

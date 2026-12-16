@@ -4271,3 +4271,45 @@ profile.js экспортирует APP_VERSION = "1.5", APP_AUTHOR, APP_COPYRIG
 
 node --check, разбор CSS и автотесты Node (parseKeyList, ротация/cooldown, секретность ключей, подвал, 51 путь, разделы 1–29) выполнены вне архива.
 Не проверялись: реальные ключи и квоты провайдеров, внешний вид textarea и подвала на Samsung/Android Chrome во всех пяти темах.
+
+
+### 31. Релиз v1.6 — Выпадающие списки моделей ИИ, диагностика ошибок, сетка шрифтов 3×3, сворачиваемые блоки и фиксы вёрстки
+
+### 31.1. Границы
+
+Обновлены: ai_tutor.js/.css, srs.js/.css, profile.js/.css, app.js, reading.js, icons.js, themes.css, layout.css, reading.css, index.html (id сохранены, у #setting-font-family добавлен data-font-grid="3x3"),
+offline.js, sw.js, DATA_CONTRACT.md. Не менялись: storage.js, audio.js, reader.js, zip.js, dictionary.js, srs.js-ядро расписания (только экран «Управление»), learning.js, art.js, sound.js, public/data/, public/icons/, manifest*.
+Бинарные .woff2 в архив не входят. SHELL_CACHE = "ear-shell-v16-1" одновременно в sw.js и offline.js; DATA_CACHE = "ear-data-v7b-1" и EXT_CACHE = "ear-dict-ext-v7b-1" не менялись. Разделы 1–30 сохранены побайтно.
+
+### 31.2. Модели ИИ
+
+Для каждого слота (geminiMain, groqMain, openrouterMain, geminiLite) рядом с полем ввода (#ai-model-input-<слот>) стоит <select> (#ai-model-select-<слот>) с MODEL_PRESETS и пунктом «Своё имя модели...».
+Выбор из списка подставляет ID в поле и сразу сохраняет в settings/ai.models; ручной ввод остаётся доступным и синхронизирует select. Gemini Main и Lite делят один список из 22 моделей, Groq — 8, OpenRouter — 8 (только текстовые/reasoning, без toolcall-only).
+Значения по умолчанию: geminiMain gemini-2.5-flash, geminiLite gemini-2.5-flash-lite, groqMain openai/gpt-oss-20b (было llama-3.3-70b-versatile; сохранённые настройки не перезаписываются), openrouterMain openrouter/free.
+Кнопка «Обновить модели из API» и «Проверить ключи и модели» запрашивают GET /v1beta/models?key=... (Gemini, только generateContent) и GET https://api.groq.com/openai/v1/models (Groq, без whisper/tts/guard) и подмешивают id в select; список хранится только в памяти.
+
+### 31.3. Диагностика
+
+REQUEST_TIMEOUT_MS = 28000. describeAiError(status, message, timeoutMs) возвращает { short, hint } для 404 (нет доступа/модели), 429 (лимит/квота), 401/403 (ключ/доступ), 400, 5xx и таймаута («Таймаут 28 с»).
+Проверка показывает «Провайдер #N · модель: результат» и подсказку; кнопка «Копировать отчёт» копирует buildDiagnosticReport (без ключей). Каскад, cooldown (429 — 60 с, 401/403 — 300 с) и ротация ключей без изменений.
+
+### 31.4. Шрифты 3×3
+
+settings/app.fontFamily: literata | lora | merriweather | inter | jetbrains | eb-garamond | pt-serif | source-serif | fira-code. Файлы: EB Garamond f11–f12, PT Serif f13–f14, Source Serif 4 f15–f16, Fira Code f17–f18 (первый — cyrillic, второй — latin).
+themes.css задаёт --font-book/--font-heading для всех 9 шрифтов. fontPicker и контейнеры в Профиле и Настройках используют grid-template-columns: repeat(3, minmax(0, 1fr)), ровно 9 карточек «Aa».
+Если normalizeSettings (storage.js) не знает новых id, app.js дублирует выбор в localStorage["ear_font_ext_v1"]; выбор одного из прежних пяти шрифтов очищает ключ. Заглушка #setting-font-style сохранена.
+App Shell: 59 путей (51 + f11–f18), ./data/library.json последний.
+
+### 31.5. Сворачиваемые блоки
+
+Кабинет памяти: «Карта пути», «Дела Дейла», каждая ветка витрины и секретные реликвии (по умолчанию свёрнуты, пока нет открытых) — details.cab-fold; кнопка «Свернуть все / Развернуть все». Состояние хранится в памяти контроллера. Зазор витрины реликвий — 10px.
+«Управление» вкладки «Слова»: секции «Активность и календарь 30 дн.» (открыта), «Словарь и поиск», «Словарь v2 и обогащение», «Резервные копии и экспорт», «Интервалы и FSRS» — details.srs-fold.
+
+### 31.6. Фиксы вёрстки (Samsung)
+
+Строка счётчиков колод — margin-top: 10px. Иконки в .icon-btn/.tb-button — 20×20, flex-shrink: 0, display: block, центрирование inline-flex; контур шестерёнки в icons.js симметричен относительно (12, 12).
+Переключатель режимов чтения: .mode-capsule (radius 14px) внутри #mode-strip, кнопки .mode-chip radius 10px, подсветка активного режима для 5 тем. APP_VERSION = "1.6".
+
+### 31.7. Проверки
+
+node --check, баланс скобок CSS и автотесты Node выполнены вне архива. Не проверялись: реальные ключи и квоты, загрузка .woff2 и внешний вид на Samsung/Android Chrome.

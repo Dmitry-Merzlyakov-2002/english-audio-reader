@@ -233,3 +233,14 @@
 :root[data-theme="editorial-light"] .srs-root button.srs-seg.is-active { background: #d4ff00; color: #111; }
 :root[data-theme="rammstein"] .srs-hero { border-left: 3px solid #ff5a1f; }
 @media (prefers-reduced-motion: reduce) { .srs-ring-bar { transition: none; } }
+
+/* ===== Release v1.6: deck counters spacing + collapsible Manage sections ===== */
+.srs-deck-counts { margin-top: 10px; }
+.srs-fold { border: var(--card-border); border-radius: var(--card-radius); background: var(--card-bg); overflow: hidden; }
+.srs-fold-summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; padding: var(--space-3) var(--card-pad); font: 600 15px var(--font-ui); color: var(--text); cursor: pointer; list-style: none; }
+.srs-fold-summary::-webkit-details-marker { display: none; }
+.srs-fold-summary::after { content: ""; flex: 0 0 8px; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform 160ms ease; }
+.srs-fold[open] > .srs-fold-summary::after { transform: rotate(-135deg); }
+.srs-fold-body { display: grid; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); }
+.srs-fold .srs-calendar { margin-block: 4px; }
+@media (prefers-reduced-motion: reduce) { .srs-fold-summary::after { transition: none; } }

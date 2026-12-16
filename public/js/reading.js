@@ -454,15 +454,17 @@ export class ReadingController {
   /* ---- mode strip ---- */
   buildStrip() {
     const strip = this.el("div", "mode-strip"); strip.id = "mode-strip"; strip.setAttribute("role", "radiogroup"); strip.setAttribute("aria-label", "Режим чтения");
+    const capsule = this.el("div", "mode-capsule");
     for (const [id, label] of READING_MODES) {
-      const b = this.button(label, "mode-chip", () => this.setMode(id)); b.dataset.mode = id; b.setAttribute("role", "radio"); strip.append(b);
+      const b = this.button(label, "mode-chip", () => this.setMode(id)); b.dataset.mode = id; b.setAttribute("role", "radio"); capsule.append(b);
     }
+    strip.append(capsule);
     this.view.prepend(strip); this.strip = strip;
   }
   setMode(mode) { if (mode === this.mode) return; return this.app.updateSettings({ readingMode: mode }); }
   applyMode(initial = false) {
     const mode = this.mode;
-    for (const b of this.strip.children) { const on = b.dataset.mode === mode; b.setAttribute("aria-checked", String(on)); b.classList.toggle("is-active", on); }
+    for (const b of this.strip.querySelectorAll(".mode-chip")) { const on = b.dataset.mode === mode; b.setAttribute("aria-checked", String(on)); b.classList.toggle("is-active", on); }
     this.listen.hidden = mode !== "listen"; this.readBar.hidden = mode !== "read";
     if (mode === "read" && this.app.audio.playing && !initial) { this.app.audio.pause(); this.app.notify("Аудио приостановлено: режим «Только читать»."); }
     if (mode === "read" && !initial) this.app.reader?.returnToCurrent?.();
@@ -567,7 +569,7 @@ export class ReadingController {
   }
   /* Повторный тап по «Книга»: по кругу подсвечиваем Слушать · Вместе · Читать. */
   pulseModes() {
-    const chips = [...(this.strip?.children || [])]; if (!chips.length) return;
+    const chips = [...(this.strip?.querySelectorAll?.(".mode-chip") || [])]; if (!chips.length) return;
     chips.forEach((chip, i) => {
       this.timers.setTimeout(() => chip.classList.add("is-pulse"), i * 260);
       this.timers.setTimeout(() => chip.classList.remove("is-pulse"), i * 260 + 520);
@@ -612,3 +614,4 @@ export function installReading(app) {
 function boot(app) { try { installReading(app); } catch (error) { app.notify?.("Режимы чтения: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+

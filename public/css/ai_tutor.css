@@ -152,3 +152,13 @@
 .ai-key-row textarea.ai-key-masked { -webkit-text-security: disc; text-security: disc; }
 .ai-key-count { margin: 2px 0 0; }
 .ai-key-count + .muted { margin: 0 0 8px; }
+
+/* ===== v1.6: выпадающие списки моделей и диагностика ===== */
+.ai-model-row { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.ai-model-label { font: 600 13px var(--font-ui); color: var(--text); }
+.ai-model-select, .ai-model-input { width: 100%; min-width: 0; box-sizing: border-box; min-height: 44px; }
+.ai-model-input { font: 13px/1.3 ui-monospace, Menlo, Consolas, monospace; }
+.ai-model-status { margin: 4px 0; overflow-wrap: anywhere; }
+.ai-refresh-models, .ai-copy-report { min-height: 44px; margin-top: 6px; }
+.ai-diag { display: grid; gap: 8px; padding: 6px 0; }
+.ai-check-list li { overflow-wrap: anywhere; }
