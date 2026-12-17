@@ -1,19 +1,19 @@
 /* Release v1.2 — ИИ-репетитор на полях. Использует переменные тем themes.css. */
 :root, :root[data-theme="rammstein"] {
-  --ai-grammar: #ff8a4c; --ai-idiom: #e0b84a; --ai-tone: #c58bd6; --ai-culture: #5fc9b4; --ai-false_friend: #ff7f8a;
+  --ai-grammar: #ff8a4c; --ai-collocation: #6ec8ff; --ai-idiom: #e0b84a; --ai-punctuation: #f2a6ff; --ai-tone: #c58bd6; --ai-culture: #5fc9b4; --ai-false_friend: #ff7f8a;
   --ai-dot-opacity: .78;
 }
 :root[data-theme="rusty-parchment"] {
-  --ai-grammar: #8f3a2a; --ai-idiom: #8a6a1c; --ai-tone: #6e4a78; --ai-culture: #2c5a4a; --ai-false_friend: #962f3a;
+  --ai-grammar: #8f3a2a; --ai-collocation: #175a7a; --ai-idiom: #8a6a1c; --ai-punctuation: #7b2f6b; --ai-tone: #6e4a78; --ai-culture: #2c5a4a; --ai-false_friend: #962f3a;
 }
 :root[data-theme="rusty-lake"] {
-  --ai-grammar: #d6894f; --ai-idiom: #cdb35c; --ai-tone: #a58bc4; --ai-culture: #74c2ae; --ai-false_friend: #e58a7c;
+  --ai-grammar: #d6894f; --ai-collocation: #8fd4ff; --ai-idiom: #cdb35c; --ai-punctuation: #d9a7e8; --ai-tone: #a58bc4; --ai-culture: #74c2ae; --ai-false_friend: #e58a7c;
 }
 :root[data-theme="midnight-glow"] {
-  --ai-grammar: #ff9a5a; --ai-idiom: #ffd25a; --ai-tone: #c49bff; --ai-culture: #64e6c8; --ai-false_friend: #ff8696;
+  --ai-grammar: #ff9a5a; --ai-collocation: #72d4ff; --ai-idiom: #ffd25a; --ai-punctuation: #f0a6ff; --ai-tone: #c49bff; --ai-culture: #64e6c8; --ai-false_friend: #ff8696;
 }
 :root[data-theme="editorial-light"] {
-  --ai-grammar: #b4421f; --ai-idiom: #8a6a00; --ai-tone: #6c3fa0; --ai-culture: #0b6b58; --ai-false_friend: #b02a3a;
+  --ai-grammar: #b4421f; --ai-collocation: #085a78; --ai-idiom: #8a6a00; --ai-punctuation: #7a2a68; --ai-tone: #6c3fa0; --ai-culture: #0b6b58; --ai-false_friend: #b02a3a;
   --ai-dot-opacity: .85;
 }
 
@@ -37,7 +37,9 @@
   font: 700 9px/1 var(--font-ui); color: var(--bg);
 }
 .ai-margin-dot[data-type="grammar"] { --dot: var(--ai-grammar); }
+.ai-margin-dot[data-type="collocation"] { --dot: var(--ai-collocation); }
 .ai-margin-dot[data-type="idiom"] { --dot: var(--ai-idiom); }
+.ai-margin-dot[data-type="punctuation"] { --dot: var(--ai-punctuation); }
 .ai-margin-dot[data-type="tone"] { --dot: var(--ai-tone); }
 .ai-margin-dot[data-type="culture"] { --dot: var(--ai-culture); }
 .ai-margin-dot[data-type="false_friend"] { --dot: var(--ai-false_friend); }
@@ -53,7 +55,9 @@
   padding: 2px 10px; border-radius: var(--radius-pill); font: 600 12px/1.6 var(--font-ui);
   background: color-mix(in srgb, var(--ai-grammar) 18%, transparent); color: var(--ai-grammar);
 }
+.ai-note-card[data-type="collocation"] .ai-badge { background: color-mix(in srgb, var(--ai-collocation) 18%, transparent); color: var(--ai-collocation); }
 .ai-note-card[data-type="idiom"] .ai-badge { background: color-mix(in srgb, var(--ai-idiom) 18%, transparent); color: var(--ai-idiom); }
+.ai-note-card[data-type="punctuation"] .ai-badge { background: color-mix(in srgb, var(--ai-punctuation) 18%, transparent); color: var(--ai-punctuation); }
 .ai-note-card[data-type="tone"] .ai-badge { background: color-mix(in srgb, var(--ai-tone) 18%, transparent); color: var(--ai-tone); }
 .ai-note-card[data-type="culture"] .ai-badge { background: color-mix(in srgb, var(--ai-culture) 18%, transparent); color: var(--ai-culture); }
 .ai-note-card[data-type="false_friend"] .ai-badge { background: color-mix(in srgb, var(--ai-false_friend) 18%, transparent); color: var(--ai-false_friend); }
@@ -244,3 +248,19 @@
 .ai-cs-stress { margin: 6px 0; font: 500 14px/1.45 var(--font-ui); color: var(--text); overflow-wrap: anywhere; }
 .ai-cs-stress-label { color: var(--muted); font-weight: 600; }
 
+
+/* ===== Release v2.9: A1–C2, статистика панели и прогрузка на дорогу ===== */
+#ai-mini-panel .ai-mp-chapter-model { margin: 0; color: var(--text); font-size: 13px; }
+#ai-mini-panel .ai-mp-filter-stat { margin: 0; color: var(--muted); font-size: 12.5px; }
+#ai-mini-panel .ai-mp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#ai-mini-panel .ai-mp-actions button { flex: 1 1 150px; }
+#ai-mini-panel .ai-mp-reanalyse { background: var(--surface); color: var(--accent); border: 1px solid var(--accent); }
+#ai-mini-panel .ai-mp-road { display: grid; gap: 8px; padding: 8px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+#ai-mini-panel .ai-mp-road > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; color: var(--text); }
+#ai-mini-panel .ai-mp-road-body { display: grid; gap: 8px; padding-top: 4px; }
+#ai-mini-panel .ai-mp-road-count { width: 100%; min-height: 40px; box-sizing: border-box; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-raised); color: var(--text); font: 14px var(--font-ui); padding: 6px 10px; }
+#ai-mini-panel .ai-mp-road-start { background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); border: 1px solid transparent; }
+#ai-mini-panel .ai-mp-road-start:disabled { opacity: .55; cursor: default; }
+#ai-mini-panel .ai-mp-road-cancel { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+#ai-mini-panel .ai-mp-road-progress { margin: 0; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#ai-mini-panel .ai-mp-road-progress:empty { display: none; }

@@ -139,10 +139,16 @@ jobs:
           if not m_paths or int(m_paths.group(1)) != len(sw_paths):
               errors.append(f"CURRENT_SPEC.md: число путей не совпадает с SHELL_PATHS ({len(sw_paths)})")
           prof = (pub / "js/profile.js").read_text(encoding="utf-8")
+          offline_js = (pub / "js/offline.js").read_text(encoding="utf-8")
           m_ver = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', prof)
+          m_release = re.search(r'APP_RELEASE\s*=\s*"([^"]+)"', offline_js)
           m_head = re.match(r"#\s*CURRENT_SPEC\s*—\s*earApp\s*v([\d.]+)", spec)
+          if not m_ver or not m_release or m_ver.group(1) != m_release.group(1):
+              errors.append("APP_RELEASE в offline.js не совпадает с APP_VERSION в profile.js")
           if not m_ver or not m_head or m_ver.group(1) != m_head.group(1):
               errors.append("APP_VERSION в profile.js не совпадает с версией в заголовке CURRENT_SPEC.md")
+          if m_release and f"APP_RELEASE={m_release.group(1)}" not in spec.replace(" ", ""):
+              errors.append("CURRENT_SPEC.md: нет APP_RELEASE, равного APP_RELEASE из offline.js")
 
           if errors:
               print("Sanity Check FAILED:")
@@ -217,5 +223,3 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
-
-

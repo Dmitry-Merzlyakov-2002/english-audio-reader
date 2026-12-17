@@ -2,6 +2,8 @@
    Release v1.2 — «ИИ-репетитор на полях». Изолированный ES-модуль: BYOK, фиксированные блоки, кэш ear_ai_cache_db.
    Работает только через публичный window.earApp. Весь текст ИИ вставляется через createElement/textContent. */
 
+import { resolvePath, fetchJSON } from "./storage.js";
+
 export const AI_KEYS_LS = "ear_ai_keys_v1";
 export const AI_DB_NAME = "ear_ai_cache_db";
 export const AI_DB_VERSION = 3;
@@ -10,12 +12,12 @@ export const DRILL_TYPES = Object.freeze(["collocation_cloze", "paraphrase_match
 export const CS_TYPES = Object.freeze(["linking", "elision", "assimilation", "weak_form"]);
 export const SLOW_RATE = 0.8;
 export const SLOW_TAIL_MS = 80;
-export const LEVELS = Object.freeze(["B1", "B2", "C1", "C2"]);
-export const NOTE_TYPES = Object.freeze(["grammar", "idiom", "tone", "culture", "false_friend"]);
+export const LEVELS = Object.freeze(["A1", "A2", "B1", "B2", "C1", "C2"]);
+export const NOTE_TYPES = Object.freeze(["grammar", "collocation", "idiom", "punctuation", "tone", "culture", "false_friend"]);
 export const REGISTER_TAGS = Object.freeze(["academic", "neutral", "spoken", "literary", "slang"]);
 export const REGISTER_LABELS = Object.freeze({ academic: "академ.", neutral: "нейтр.", spoken: "разг.", literary: "книжн.", slang: "сленг" });
 export const DEFAULT_MODELS = Object.freeze({
-  geminiDeep: "gemini-4-neon", geminiMain: "gemini-4-hydrogen", groqMain: "openai/gpt-oss-120b",
+  geminiDeep: "gemini-4-hydrogen", geminiMain: "gemini-3.8-flash", groqMain: "openai/gpt-oss-120b",
   openrouterMain: "openrouter/free", geminiLite: "gemini-3.5-flash-lite"
 });
 /* v1.6: проверенные модели провайдеров для выпадающих списков (id + короткая пометка). */
@@ -56,8 +58,8 @@ export const MODEL_PRESETS = Object.freeze({
   ].map(Object.freeze)),
   openrouterMain: Object.freeze([
     { id: "openrouter/free", note: "по умолчанию, авто-выбор" },
+    { id: "nvidia/nemotron-3-ultra-550b-a55b:free", note: "Nemotron 3 Ultra 550B — топ качество" },
     { id: "z-ai/glm-5.3:free", note: "GLM 5.3, reasoning" },
-    { id: "nvidia/nemotron-3-ultra-550b-a55b:free", note: "Nemotron 3 Ultra" },
     { id: "nvidia/nemotron-3.5-lightning:free", note: "Nemotron 3.5 Lightning" },
     { id: "recursive/flint-v1.1:free", note: "Flint 1.1" },
     { id: "meta/muse-ember-1.1:free", note: "Muse Ember 1.1" },
@@ -101,9 +103,10 @@ export function effectiveThinking(profile = "fast", userMode = "balanced") {
   return profile === "deep" ? "deep" : "balanced";
 }
 export const THINKING_FALLBACK_BUDGET = 128;
-export const PREFETCH_AHEAD_VALUES = Object.freeze([1, 2, 3]);
+export const PREFETCH_AHEAD_VALUES = Object.freeze([1, 2, 3, 5, "all"]);
 export const COOLDOWN_MS = 60000;
 export const COOLDOWN_AUTH_MS = 300000;
+export const OVERLOAD_COOLDOWN_MS = 180000;
 export const MAX_KEYS_PER_PROVIDER = 20;
 export const QUEUE_GAP_MS = 3500;
 export const SCROLL_DEBOUNCE_MS = 2000;
@@ -160,6 +163,12 @@ export function normalizeAiSettings(value = {}) {
   const v = isObj(value) ? value : {};
   const models = {};
   for (const k of Object.keys(DEFAULT_MODELS)) { const raw = str(v.models?.[k], 120) || DEFAULT_MODELS[k]; models[k] = LEGACY_MODEL_FIXES[k]?.[raw] ?? raw; }
+  /* v2.9: одноразовая мягкая миграция. После флага ручной выбор любой модели (включая neon) сохраняется. */
+  const modelsMigratedV29 = v.modelsMigratedV29 === true;
+  if (!modelsMigratedV29) {
+    if (models.geminiDeep === "gemini-4-neon") models.geminiDeep = "gemini-4-hydrogen";
+    if (models.geminiMain === "gemini-4-hydrogen") models.geminiMain = "gemini-3.8-flash";
+  }
   const seen = new Set(), ignored = [];
   for (const raw of Array.isArray(v.ignoredPatterns) ? v.ignoredPatterns : []) {
     const tag = normalizeTag(raw);
@@ -167,6 +176,8 @@ export function normalizeAiSettings(value = {}) {
   }
   const mp = Math.round(Number(v.minPriority));
   const consentState = CONSENT_STATES.includes(v.consentState) ? v.consentState : (v.consentAccepted === true ? "accepted" : "unset");
+  const aheadNum = Math.round(Number(v.prefetchAhead));
+  const prefetchAhead = v.prefetchAhead === "all" ? "all" : PREFETCH_AHEAD_VALUES.includes(aheadNum) ? aheadNum : DEFAULT_AI.prefetchAhead;
   return {
     enabled: typeof v.enabled === "boolean" ? v.enabled : DEFAULT_AI.enabled,
     consentAccepted: consentState === "accepted",
@@ -176,8 +187,9 @@ export function normalizeAiSettings(value = {}) {
     nightHide: v.nightHide === true,
     explainLang: v.explainLang === "en" ? "en" : "ru",
     geminiThinking: GEMINI_THINKING_MODES.includes(v.geminiThinking) ? v.geminiThinking : DEFAULT_AI.geminiThinking,
-    prefetchAhead: PREFETCH_AHEAD_VALUES.includes(Math.round(Number(v.prefetchAhead))) ? Math.round(Number(v.prefetchAhead)) : DEFAULT_AI.prefetchAhead,
+    prefetchAhead,
     models,
+    modelsMigratedV29: true,
     ignoredPatterns: ignored.slice(-MAX_IGNORED)
   };
 }
@@ -285,12 +297,13 @@ export function blockIndexForChunk(blocks, ci) {
 
 /* ---------------- промпт ---------------- */
 export const LEVEL_PROFILES = Object.freeze({
-  B1: "CATCH: tense choice (Present Perfect vs Past Simple, past continuous vs simple), modal verbs in the past (should have, must have, could have), frequent phrasal verbs, ellipsis. IGNORE: basic vocabulary, simple tenses, obvious word order.",
-  B2: "CATCH: shades of modality and politeness, stable collocations and sentence frames, figurative meanings, inversion, complex participle clauses. IGNORE: everything a B1 learner already knows, literal vocabulary, plain phrasal verbs.",
-  C1: "CATCH: pragmatics and implicature, British sarcasm and understatement, register shifts, rare idioms, cultural references and realia. IGNORE: standard B2 grammar, common idioms and collocations.",
-  C2: "CATCH: wordplay and puns, archaisms, authorial syntax, the finest synonym distinctions and connotations. IGNORE: anything a fluent C1 reader would understand without effort."
+  A1: "CATCH: SVO word order; be / have got / there is; Present Simple vs Present Continuous; basic Past Simple; can; basic articles a/an/the and prepositions of time/place; high-frequency everyday collocations (make breakfast, do homework); literal phrasal verbs (sit down, come in); basic contractions and sentence punctuation. IGNORE: rare idioms and literary syntax.",
+  A2: "CATCH: Past Continuous vs Past Simple; will vs going to; introductory Present Perfect (ever/never/just/yet); comparatives and superlatives; must / have to / should; countable and uncountable nouns; easily confused core verbs (say/tell, borrow/lend); frequent everyday phrasal verbs (look for, find out, turn off); possessive apostrophe (Tom's vs friends'); basic connectors (because, so, although). IGNORE: A1 basics.",
+  B1: "CATCH: Present Perfect vs Past Simple/Continuous; Past Perfect; Conditionals 0/1/2; core Passive; Reported Speech; used to; Gerund vs Infinitive (stop doing/to do); relative clauses; common verb-noun collocations (make a decision, take advantage); frequent figurative phrasal verbs (give up, run out of, put up with); commas in introductory clauses and direct speech quotes; discourse connectors (however, in fact, by the way). IGNORE: A1–A2 basics.",
+  B2: "CATCH: Past modals (must have / should have / can't have); 3rd and Mixed Conditionals; passive with modals/reporting (is said to); wish / if only / would rather; participle clauses; precise academic and book collocations and preposition patterns; idiomatic phrasal verbs (come off as, make do with, stumble upon); meaning-changing punctuation (restrictive vs non-restrictive commas, colon vs semicolon, em-dash); discourse markers (whereas, nonetheless, mind you, sentence-final though); register contrasts and false friends. IGNORE: B1 and below.",
+  C1: "CATCH: negative inversion (Rarely have…, Not only…); cleft sentences (What strikes me is…); formal conditionals (Were they to…, Had it not been for…); subjunctive; ellipsis and substitution (does so); hedging (tend to, arguably, is liable to, may well); fine synonym distinctions; rare idioms and figurative senses of common words (settle, charge, mean, fabric); semicolon for contrast and rhetorical dash; pragmatics, indirect politeness, irony and register shifts (IELTS 7.5–8.5 core). IGNORE: standard B2 grammar and everyday idioms.",
+  C2: "CATCH: authorial syntax; fronting; complex appositions; historic present and distancing past; archaisms and dialect/literary lexis; wordplay, puns and double irony; literary allusions; stylistic punctuation (ironic quotes, rhythmic pacing); deep implicature (what is left unsaid); British understatement and subtle cultural realia. IGNORE: anything a fluent C1 reader processes effortlessly."
 });
-
 export const CATEGORY_RULES = [
   "TWO SPECIAL CATEGORIES — hunt for them actively at every level:",
   "type=\"culture\" (editor's cultural footnote): British everyday, education, legal and cultural realia, brands and places (Waitrose, cattle grid, A-levels, car-boot sale, pub quiz, Guy Fawkes, parish council…), puns and hidden references when the context does not explain them. Explain in 2–3 lively sentences (up to ~340 characters), no encyclopedic filler.",
@@ -302,16 +315,18 @@ export const TEXTBOOK_RULES = [
   "ROLE: you are a perceptive native-speaker teacher reading this book with the learner. The built-in dictionary already covers single-word translations, so you add what a dictionary cannot.",
   "WHAT TO LOOK FOR (only at or above the learner level):",
   "1) Non-obvious phrasal verbs, idioms and fixed collocations whose meaning is not the sum of the words (stumble upon, come off as, make do with).",
-  "2) Living spoken and written grammar in action: discourse markers (\"now that's usually the hard part\", sentence-final \"though\"), ellipsis, inversion, modal shades (must have / would rather), subtle tense choice.",
-  "3) Tone, irony, British understatement, wordplay and the hidden subtext of dialogue.",
-  "4) Translator's false friends and unexpected contextual meanings of familiar words (actually, eventually, pretty, mean).",
-  "5) Cultural and everyday realia (Waitrose, cattle grid and the like).",
-  "6) A practical speech frame: pattern.template plus 1–2 FRESH everyday examples (pattern.examples_en) that are NOT taken from the book and that the learner can reuse in speech and IELTS.",
+  "2) collocation — stable word partnerships and governed prepositions that matter for natural English and IELTS (make a decision, take advantage of, depend on, a heavy responsibility). Give the whole pattern, not a lone synonym.",
+  "3) Living spoken and written grammar in action: discourse markers (\"now that's usually the hard part\", sentence-final \"though\"), ellipsis, inversion, modal shades (must have / would rather), subtle tense choice.",
+  "4) punctuation — ONLY meaningful or stylistic punctuation: commas that change meaning (restrictive vs non-restrictive), semicolon vs colon, rhetorical dashes, British quotation marks. NEVER spend a note on an ordinary full stop or basic capitalisation.",
+  "5) Tone, irony, British understatement, wordplay and the hidden subtext of dialogue.",
+  "6) Translator's false friends and unexpected contextual meanings of familiar words (actually, eventually, pretty, mean).",
+  "7) Cultural and everyday realia (Waitrose, cattle grid and the like).",
+  "8) A practical speech frame: pattern.template plus 1–2 FRESH everyday examples (pattern.examples_en) that are NOT taken from the book and that the learner can reuse in speech and IELTS.",
   "ANTI-NOISE: NEVER spend a note on the literal translation of a single word (the tap-to-translate dictionary does that) and NEVER on basic school grammar below the learner level. Skip anything the learner would understand without effort.",
   "PRIORITY SCALE (honest, 5–9; do not output notes below 5):",
-  "8–9 = the main meaning traps, the most vivid idioms, false friends and critical subtext (only the juiciest).",
-  "6–7 = strong living constructions, grammar shades and useful speech frames.",
-  "5 = subtle stylistic nuances and extra detail (the detailed half-textbook).",
+  "9 = a critical meaning trap, false friend or idiom that changes the scene (usually only 0–1 per block).",
+  "7–8 = the main useful constructions of this level: key grammar shades, strong collocations and speech frames.",
+  "5–6 = subtle details and meaningful punctuation; useful polish, never filler.",
   "Use the full scale so the reader's density slider (5–9) works on top of one cached result."
 ].join("\n");
 
@@ -327,7 +342,7 @@ export function buildSystemPrompt({ level = "B2", explainLang = "ru", ignored = 
       : "Analyse the single TARGET chunk in depth and return exactly one note in {\"notes\":[...]}. Always include contrast, xray when the sentence is longer than 18 words, simplify_en and pattern when a reusable frame exists. Dig into subtext, register and what a native speaker would feel here.",
     (mode === "block" ? "BREVITY (background mode): hook ≤ 90 characters, explanation ≤ 220 characters (type=culture may use up to 340 characters), contrast ≤ 140 characters. No filler: exact quote → what it does in this line → what not to confuse it with → a short frame. Full X-ray, simplify and extended examples are only for the on-demand deep dive." : ""),
     "QUOTE RULE: quote MUST be a verbatim, continuous substring of the TARGET chunk text — copy it character by character; never paraphrase, never join words from different chunks, never repair punctuation or spelling.",
-    "Note schema: {chunk_id, quote (verbatim continuous substring of the chunk), type (grammar|idiom|tone|culture|false_friend), pattern_tag (snake_case id of the construction), priority (5..9 per the scale above), tone_tag? (one or two words), hook (short catchy title), explanation, contrast? (how a different wording would change meaning/tone), simplify_en? (A2/B1 paraphrase), xray?: {core, modifiers: []} (only for sentences longer than 18 words), pattern?: {template, examples_en: [2 fresh examples that are NOT from the book: 1 natural spoken + 1 neutral/academic usable in IELTS]}, register_tag? (academic|neutral|spoken|literary|slang — the register of the quoted item itself; use literary for archaic or bookish wording and slang for informal slang, so the learner does not carry them into IELTS Writing)}.",
+    "Note schema: {chunk_id, quote (verbatim continuous substring of the chunk), type (grammar|collocation|idiom|punctuation|tone|culture|false_friend), pattern_tag (snake_case id of the construction), priority (5..9 per the scale above), tone_tag? (one or two words), hook (short catchy title), explanation, contrast? (how a different wording would change meaning/tone), simplify_en? (A2/B1 paraphrase), xray?: {core, modifiers: []} (only for sentences longer than 18 words), pattern?: {template, examples_en: [2 fresh examples that are NOT from the book: 1 natural spoken + 1 neutral/academic usable in IELTS]}, register_tag? (academic|neutral|spoken|literary|slang — the register of the quoted item itself; use literary for archaic or bookish wording and slang for informal slang, so the learner does not carry them into IELTS Writing)}.",
     ru
       ? "LANGUAGE: simplify_en, pattern.template and pattern.examples_en MUST be in English. hook, explanation, contrast and tone_tag MUST be in Russian."
       : "LANGUAGE: write every field in English (learner is C1–C2).",
@@ -682,6 +697,11 @@ export class ProviderChain {
           if (error?.name === "AbortError") throw error;
           this.lastError = { provider: link.provider, model: link.model, link: link.id, status: error?.status || 0, message: String(error?.message || error).slice(0, 160), raw: error?.raw || "", timeoutMs: error?.timeoutMs || 0, at: this.now() };
           if (error?.status === 429) { const c = classify429(error.detail || error.raw, error.retryAfter, this.now(), link.provider); this.setCooldown(link.cooldownKey, this.now() + c.ms, c.kind); }
+          else if (error?.status === 503 && link.id === "geminiDeep") {
+            /* v2.9: перегрузка deep-модели — короткая пауза только для этого ключа и сразу основная Gemini. */
+            this.setCooldown(link.cooldownKey, this.now() + OVERLOAD_COOLDOWN_MS, "overload");
+            break;
+          }
           else if (link.id === "geminiDeep" && (error?.status === 404 || (error?.status === 403 && error?.authKey !== true))) this.setCooldown(link.cooldownKey, this.now() + MODEL_COOLDOWN_MS, "model");
           else if (error?.status === 401 || error?.status === 403 || error?.authKey === true) this.setCooldown(link.cooldownKey, this.now() + this.authCooldownMs, "auth");
           last = error;
@@ -750,7 +770,9 @@ export function describeLiveStatus({ enabled, nightHide, nightPeek = false, read
 export function computeBufferStatus({ total = 0, cached = [], n = 0, ahead = DEFAULT_AI.prefetchAhead } = {}) {
   const have = cached instanceof Set ? cached : new Set(cached);
   let doneInChapter = 0; for (let i = 0; i < total; i++) if (have.has(i)) doneInChapter++;
-  const windowIdx = []; for (let i = n; i <= n + ahead && i < total; i++) windowIdx.push(i);
+  const windowIdx = [];
+  if (ahead === "all") { for (let i = 0; i < total; i++) windowIdx.push(i); }
+  else { for (let i = n; i <= n + ahead && i < total; i++) windowIdx.push(i); }
   const windowDone = windowIdx.filter(i => have.has(i)).length;
   let readyAhead = 0; for (let i = n + 1; i < total && have.has(i); i++) readyAhead++;
   let allAheadReady = total > 0; for (let i = n; i < total; i++) if (!have.has(i)) { allAheadReady = false; break; }
@@ -876,7 +898,7 @@ export class IdbBackend {
 
 export function sanitizeBlockRecord(r) {
   if (!isObj(r) || typeof r.key !== "string" || r.key.length > 300) return null;
-  const m = r.key.match(/^(.+):([^:]+):b(\d+):(B1|B2|C1|C2)$/);
+  const m = r.key.match(/^(.+):([^:]+):b(\d+):(A1|A2|B1|B2|C1|C2)$/);
   if (!m || !Array.isArray(r.notes)) return null;
   const notes = r.notes.map(n => sanitizeNote(n)).filter(Boolean).slice(0, 12);
   return { key: r.key, book_id: m[1], chapter_id: m[2], block_index: Number(m[3]), level: m[4], notes,
@@ -894,7 +916,7 @@ export function sanitizePhraseRecord(r) {
     if (!m || !cs) return null;
     return { key: r.key, book_id: m[1], chapter_id: m[2], chunk_id: m[3], explain_lang: m[4], cs, created_at: Number.isFinite(r.created_at) ? r.created_at : Date.now() };
   }
-  const m = r.key.match(/^(.+):([^:]+):([^:]+):(B1|B2|C1|C2):(ru|en)$/);
+  const m = r.key.match(/^(.+):([^:]+):([^:]+):(A1|A2|B1|B2|C1|C2):(ru|en)$/);
   const note = sanitizeNote(r.note);
   if (!m || !note) return null;
   return { key: r.key, book_id: m[1], chapter_id: m[2], chunk_id: m[3], level: m[4], note, created_at: Number.isFinite(r.created_at) ? r.created_at : Date.now() };
@@ -1092,7 +1114,7 @@ export function parseRecapReview(text, answer = null) {
 }
 export function sanitizeRecapRecord(r) {
   if (!isObj(r) || typeof r.key !== "string" || r.key.length > 300) return null;
-  const m = r.key.match(/^(.+):([^:]+):(B1|B2|C1|C2)$/);
+  const m = r.key.match(/^(.+):([^:]+):(A1|A2|B1|B2|C1|C2)$/);
   const task = sanitizeRecapTask(r.task);
   if (!m || !task) return null;
   const rec = { key: r.key, book_id: m[1], chapter_id: m[2], level: m[3], task, answer: str(r.answer, 1200),
@@ -1223,6 +1245,12 @@ export class AiCache {
   async chapterBlocks(bookId, chapterId, level) {
     const rows = await this.backend.range("blocks", `${bookId}:${chapterId}:b`);
     return rows.filter(r => r.level === level);
+  }
+  /* v2.9: точечно удаляет блоки только этой книги/главы/уровня; phrases, recaps и IELTS не затрагивает. */
+  async deleteChapterBlocks(bookId, chapterId, level) {
+    const rows = await this.chapterBlocks(bookId, chapterId, level);
+    for (const r of rows) await this.backend.del("blocks", r.key);
+    return rows.length;
   }
   getCs(key) { return this.backend.get("phrases", key); }
   async putCs({ bookId, chapterId, chunkId, explainLang, cs }) {
@@ -1403,7 +1431,11 @@ const $el = (tag, cls, text) => {
   if (text !== undefined) e.textContent = text;
   return e;
 };
-const TYPE_LABELS = { grammar: "Грамматика", idiom: "Идиома", tone: "Тон", culture: "Культура", false_friend: "Ложный друг" };
+const TYPE_LABELS = { grammar: "Грамматика", collocation: "Сочетаемость", idiom: "Идиома", punctuation: "Пунктуация", tone: "Тон", culture: "Культура", false_friend: "Ложный друг" };
+const LEVEL_LABELS = {
+  A1: "A1 — Начальный", A2: "A2 — Элементарный", B1: "B1 — Средний",
+  B2: "B2 — Выше среднего", C1: "C1 — Продвинутый (IELTS 7.5–8.5)", C2: "C2 — Мастер / Литература"
+};
 
 
 /* ---------------- v2.0: голосовой микро-Output ---------------- */
@@ -1668,7 +1700,7 @@ export function installAiTutor(app) {
   let keys = loadKeys();
   const chain = new ProviderChain({ getKeys: () => keys, getModels: () => store.options.models, getThinking: () => store.options.geminiThinking, onAttempt: () => paintStatus() });
   const reader = app.reader;
-  const state = { notes: new Map(), blocks: [], chapter: null, bookId: "", pending: new Set(), lastWord: null, generation: 0, userPaused: false, cachedIdx: new Set(), lastBlock: 0 };
+  const state = { notes: new Map(), blocks: [], chapter: null, bookId: "", pending: new Set(), lastWord: null, generation: 0, userPaused: false, cachedIdx: new Set(), lastBlock: 0, chapterModel: "", chapterLite: false };
   const content = document.getElementById("reader-content");
   const scroll = document.getElementById("reader-scroll");
   const ui = { btn: null, panel: null };
@@ -1858,13 +1890,21 @@ export function installAiTutor(app) {
     const chapter = reader.chapter, book = reader.book;
     if (!chapter || !book) return;
     state.notes = new Map(); state.chapter = chapter; state.bookId = book.book_id; state.cachedIdx = new Set();
+    state.chapterModel = ""; state.chapterLite = false;
     state.blocks = buildChapterBlocks(chapter.chunks);
     state.revision = chapterRevision(chapter); state.chunkIds = new Set(chapter.chunks.map(c => c.id));
     const gen = ++state.generation, revision = state.revision, chunkIds = state.chunkIds;
     try {
       const rows = await cache.chapterBlocks(state.bookId, chapter.chapter_id, store.options.level);
       if (gen !== state.generation) return;
-      for (const r of rows) { if (!isFreshBlock(r, revision, chunkIds)) continue; if (Number.isInteger(r.block_index)) state.cachedIdx.add(r.block_index); for (const n of r.notes) { const a = state.notes.get(n.chunk_id) || []; a.push(n); state.notes.set(n.chunk_id, a); } }
+      const models = new Map();
+      for (const r of rows) {
+        if (!isFreshBlock(r, revision, chunkIds)) continue;
+        if (Number.isInteger(r.block_index)) state.cachedIdx.add(r.block_index);
+        if (r.model) { models.set(r.model, (models.get(r.model) || 0) + 1); if (/lite/i.test(r.model)) state.chapterLite = true; }
+        for (const n of r.notes) { const a = state.notes.get(n.chunk_id) || []; a.push(n); state.notes.set(n.chunk_id, a); }
+      }
+      state.chapterModel = [...models.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
     } catch { /* кэш недоступен */ }
     renderDots(); refreshSettings(); ensureRecap(); paintStatus(); schedule(400);
   }
@@ -1903,14 +1943,20 @@ export function installAiTutor(app) {
     }
     return els.length - 1;
   }
-  /* v1.8: скользящий буфер — гарантирует N, N+1 … N+prefetchAhead; ушёл вперёд — догружается следующий. */
+  /* v2.9: буфер N…N+ahead или вся глава; «вся» идёт от текущего блока вперёд, затем добирает пропущенное позади. */
   async function pump({ force = false } = {}) {
     if (isAsleep() || !state.chapter) return;
     const ci = currentChunkIndex(); if (ci < 0) return;
     const n = blockIndexForChunk(state.blocks, ci), gen = state.generation;
     state.lastBlock = n;
-    const ahead = store.options.prefetchAhead, keep = new Set(), wanted = [];
-    for (let idx = n; idx <= n + ahead; idx++) {
+    const ahead = store.options.prefetchAhead, keep = new Set(), wanted = [], indices = [];
+    if (ahead === "all") {
+      for (let idx = n; idx < state.blocks.length; idx++) indices.push(idx);
+      for (let idx = 0; idx < n; idx++) indices.push(idx);
+    } else {
+      for (let idx = n; idx <= n + ahead; idx++) indices.push(idx);
+    }
+    for (const idx of indices) {
       const block = state.blocks[idx]; if (!block) continue;
       const key = blockKey(state.bookId, state.chapter.chapter_id, idx, store.options.level);
       keep.add(key);
@@ -2002,7 +2048,12 @@ export function installAiTutor(app) {
     } else if (chain.lastOk) {
       p.action.textContent = `Последний ответ: ${runLabel(chain.lastOk)}${Number.isFinite(chain.lastOk.ms) ? " · " + (chain.lastOk.ms / 1000).toFixed(1) + " с" : ""}`; p.action.className = "ai-mp-line";
     } else { p.action.textContent = "Запросов в этой сессии ещё не было."; p.action.className = "ai-mp-line"; }
-    p.load.textContent = `Прогрузить сейчас (+${ahead} вперёд)`;
+    p.load.textContent = ahead === "all" ? "Прогрузить всю главу" : `Прогрузить сейчас (+${ahead} вперёд)`;
+    const allNotes = [...state.notes.values()].flat();
+    const shownNotes = filterNotes(allNotes, store.options.minPriority, store.options.ignoredPatterns).length;
+    p.filterStat.textContent = `Показано в главе: ${shownNotes} из ${allNotes.length} заметок (в кэше)` + (allNotes.length > 0 && shownNotes === 0 ? ` · все заметки ниже порога ${store.options.minPriority}, сдвиньте фильтр влево` : "");
+    p.chapterModel.textContent = state.chapterModel ? `Модель главы: ${state.chapterModel}${state.chapterLite ? " (можно улучшить)" : ""}` : "";
+    p.chapterModel.hidden = !state.chapterModel;
     if (document.activeElement !== p.range) { p.range.value = String(Math.min(9, Math.max(5, store.options.minPriority))); p.rangeOut.textContent = p.range.value; }
   }
   let paintTimer = 0;
@@ -2020,6 +2071,101 @@ export function installAiTutor(app) {
     if (!ui.panel || ui.panel.hidden) return;
     ui.panel.hidden = true; ui.btn?.setAttribute("aria-expanded", "false"); clearInterval(paintTimer);
   }
+  async function reanalyseChapter() {
+    if (!state.chapter || !state.bookId) throw new Error("Сначала откройте главу.");
+    if (state.cachedIdx.size > 0 && !globalThis.confirm("Удалить кэш блоков этой главы для текущего уровня и разобрать её заново?")) return { cancelled: true };
+    const bookId = state.bookId, chapterId = state.chapter.chapter_id, level = store.options.level;
+    const deleted = await cache.deleteChapterBlocks(bookId, chapterId, level);
+    state.notes = new Map(); state.cachedIdx = new Set(); state.chapterModel = ""; state.chapterLite = false;
+    renderDots(); paintStatus();
+    await loadChapterCache();
+    await pump({ force: true });
+    app.notify(`Глава переразобрана: удалено блоков ${deleted}, запущен новый разбор.`);
+    return { deleted };
+  }
+  const road = { ctl: null, running: false, progress: null, start: null, cancel: null };
+  function roadProgress(text) { if (road.progress) road.progress.textContent = text; }
+  function setRoadBusy(busy) {
+    road.running = busy;
+    if (road.start) road.start.disabled = busy;
+    if (road.cancel) road.cancel.hidden = !busy;
+  }
+  function abortRoad(show = true) {
+    if (road.ctl) { road.ctl.abort(); road.ctl = null; }
+    if (road.running && show) roadProgress("Прогрузка отменена.");
+    setRoadBusy(false);
+  }
+  async function preloadChapters(count = 3) {
+    const n = count === 5 ? 5 : 3;
+    if (road.running) throw new Error("Прогрузка уже идёт.");
+    if (!await ensureConsent()) return { cancelled: true, blocks: 0, chapters: 0 };
+    if (!online()) throw new Error("Нет сети для прогрузки глав.");
+    const current = app.currentBook || reader.book;
+    const bookId = current?.book_id || reader.book?.book_id;
+    const catalog = Array.isArray(app.meta?.chapters) ? app.meta.chapters : [];
+    const currentId = reader.chapter?.chapter_id;
+    let idx = catalog.findIndex(c => c.chapter_id === currentId);
+    if (idx < 0 && Number.isInteger(reader.chapter?.chapter_index)) idx = reader.chapter.chapter_index;
+    if (!bookId || idx < 0) throw new Error("Не удалось определить текущую книгу и главу.");
+    const planned = catalog.slice(idx + 1, idx + 1 + n).filter(c => c?.file);
+    if (!planned.length) throw new Error("В этой книге нет следующих глав для прогрузки.");
+    const metaUrl = app.currentBook?.meta_url || reader.book?.meta_url || current?.meta_url;
+    if (!metaUrl) throw new Error("Не найден адрес метаданных книги.");
+    const level = store.options.level, lang = store.options.explainLang;
+    road.ctl = new AbortController();
+    const signal = road.ctl.signal;
+    setRoadBusy(true);
+    let newBlocks = 0, cached = 0, chaptersWithNew = 0, lastNetwork = false;
+    try {
+      for (let ci = 0; ci < planned.length; ci++) {
+        if (signal.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+        if (!online()) throw new Error("Сеть пропала: прогрузка остановлена.");
+        const ch = planned[ci];
+        if (lastNetwork) { await delay(QUEUE_GAP_MS, signal); lastNetwork = false; }
+        roadProgress(`Глава ${ci + 1} из ${planned.length} · блок 0 из … (кэшировано: ${cached})`);
+        const raw = await fetchJSON(resolvePath(ch.file, metaUrl));
+        lastNetwork = true;
+        if (signal.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+        const chapterData = raw?.chapter && Array.isArray(raw.chapter.chunks) ? raw.chapter : raw;
+        if (!chapterData?.chunks?.length) continue;
+        const chapterId = chapterData.chapter_id || ch.chapter_id;
+        if (!chapterId) continue;
+        const blocks = buildChapterBlocks(chapterData.chunks);
+        const revision = chapterRevision(chapterData), chunkIds = new Set(chapterData.chunks.map(c => c.id));
+        let chapterNew = 0;
+        for (let bi = 0; bi < blocks.length; bi++) {
+          if (signal.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
+          if (!online()) throw new Error("Сеть пропала: прогрузка остановлена.");
+          const block = blocks[bi], key = blockKey(bookId, chapterId, block.index, level);
+          roadProgress(`Глава ${ci + 1} из ${planned.length} · блок ${bi + 1} из ${blocks.length} (кэшировано: ${cached})`);
+          if (isFreshBlock(await cache.getBlock(key).catch(() => null), revision, chunkIds)) { cached++; continue; }
+          if (lastNetwork) { await delay(QUEUE_GAP_MS, signal); lastNetwork = false; }
+          const allowed = new Set(block.items.map(i => i.id));
+          const out = await manualRun({
+            system: buildSystemPrompt({ level, explainLang: lang, ignored: store.options.ignoredPatterns }),
+            user: buildBlockUserPrompt(chapterData.chunks, block), signal, profile: "fast",
+            validate: text => parseAiJson(text, { allowedIds: allowed, chunkTexts: new Map(block.items.map(i => [i.id, i.chunk.text])) })
+          });
+          lastNetwork = true;
+          await cache.putBlock({ bookId, chapterId, blockIndex: block.index, level, notes: out.result, provider: out.provider, model: out.model, revision });
+          newBlocks++; chapterNew++; cached++;
+        }
+        if (chapterNew > 0) chaptersWithNew++;
+      }
+      const result = { blocks: newBlocks, chapters: chaptersWithNew };
+      roadProgress(`Готово для офлайна: прогружено ${newBlocks} новых блоков в ${chaptersWithNew} главах`);
+      app.notify(`Готово для офлайна: прогружено ${newBlocks} новых блоков в ${chaptersWithNew} главах`);
+      return result;
+    } catch (error) {
+      if (error?.name !== "AbortError") { app.notify("Прогрузка на дорогу: " + (error.message || error)); throw error; }
+      return { cancelled: true, blocks: newBlocks, chapters: chaptersWithNew };
+    } finally {
+      road.ctl = null; setRoadBusy(false);
+    }
+  }
+  window.addEventListener("pagehide", () => abortRoad(false));
+  window.addEventListener("offline", () => abortRoad(false));
+  document.addEventListener("ear:bookchange", () => abortRoad(false));
   function buildPanel() {
     const btn = document.getElementById("ai-status-open"), host = document.getElementById("app");
     if (!btn || !host || document.getElementById("ai-mini-panel")) return;
@@ -2030,17 +2176,30 @@ export function installAiTutor(app) {
     const now = $el("p", "ai-mp-line");
     const toggle = $el("button", "ai-mp-toggle"); toggle.type = "button";
     const progress = $el("p", "ai-mp-line"), bar = $el("div", "ai-mp-bar"), fill = $el("i"); bar.append(fill);
+    const chapterModel = $el("p", "ai-mp-chapter-model"); chapterModel.hidden = true;
     const action = $el("p", "ai-mp-line");
     const load = $el("button", "ai-mp-load"); load.type = "button";
+    const reanalyse = $el("button", "ai-mp-reanalyse", "↻ Переразобрать главу"); reanalyse.type = "button";
+    const actions = $el("div", "ai-mp-actions"); actions.append(load, reanalyse);
     const range = $el("input"); range.type = "range"; range.min = "5"; range.max = "9"; range.step = "1";
     const rangeOut = $el("output"), rl = $el("label"); rl.append(document.createTextNode("Фильтр показа (из кэша): 5 подробнее — 9 главное "), rangeOut, range);
+    const filterStat = $el("p", "ai-mp-filter-stat");
+    const roadBox = $el("details", "ai-mp-road"), roadSum = $el("summary", undefined, "📦 Прогрузить главы на дорогу");
+    const roadBody = $el("div", "ai-mp-road-body"), roadCount = $el("select", "ai-mp-road-count");
+    for (const n of [3, 5]) { const op = $el("option", undefined, `+${n} главы`); op.value = String(n); roadCount.append(op); }
+    const roadStart = $el("button", "ai-mp-road-start", "Начать прогрузку"); roadStart.type = "button";
+    const roadCancel = $el("button", "ai-mp-road-cancel", "Отменить"); roadCancel.type = "button"; roadCancel.hidden = true;
+    const roadActions = $el("div", "button-row"); roadActions.append(roadStart, roadCancel);
+    const roadProgressEl = $el("p", "ai-mp-road-progress");
+    roadBody.append(roadCount, roadActions, roadProgressEl); roadBox.append(roadSum, roadBody);
+    road.progress = roadProgressEl; road.start = roadStart; road.cancel = roadCancel;
     const all = $el("button", "ai-mp-all", "Все настройки ИИ…"); all.type = "button";
     const usage = $el("p", "ai-mp-usage", `Сегодня запросов ИИ: ${readUsage().requests}`);
     const wait = $el("p", "ai-mp-line ai-mp-wait"); wait.hidden = true; wait.setAttribute("aria-live", "polite");
     const cancel = $el("button", "ai-mp-cancel", "Отменить"); cancel.type = "button"; cancel.hidden = true;
     cancel.addEventListener("click", () => cancelCurrent());
-    panel.append(head, now, toggle, progress, bar, action, wait, cancel, load, rl, usage, all);
-    Object.assign(panel, { wait, cancel, usage, toggle, progress, bar: fill, now, action, load, range, rangeOut });
+    panel.append(head, now, toggle, progress, bar, chapterModel, action, wait, cancel, actions, rl, filterStat, roadBox, usage, all);
+    Object.assign(panel, { wait, cancel, usage, toggle, progress, bar: fill, now, action, load, range, rangeOut, filterStat, chapterModel, reanalyse });
     host.append(panel); ui.panel = panel;
     btn.addEventListener("click", () => { if (panel.hidden) openPanel(); else closePanel(); });
     close.addEventListener("click", closePanel);
@@ -2057,6 +2216,9 @@ export function installAiTutor(app) {
       if (live.code !== "active") { app.notify("Предзагрузка сейчас спит: " + live.label + "."); paintStatus(); return; }
       pump({ force: true }).catch(() => {}); paintStatus();
     });
+    reanalyse.addEventListener("click", () => { reanalyseChapter().catch(e => app.notify("Переразбор: " + e.message)); });
+    roadStart.addEventListener("click", () => { preloadChapters(Number(roadCount.value)).catch(() => {}); });
+    roadCancel.addEventListener("click", () => abortRoad());
     range.addEventListener("input", () => { rangeOut.textContent = range.value; store.options.minPriority = Number(range.value); renderDots(); });
     range.addEventListener("change", () => store.update({ minPriority: Number(range.value) }));
     all.addEventListener("click", () => {
@@ -2088,7 +2250,7 @@ export function installAiTutor(app) {
       check("Включить ИИ-репетитора", () => o().enabled, v => store.update({ enabled: v })),
       check("Ночное чтение (скрыть маркеры)", () => o().nightHide, v => store.update({ nightHide: v }))
     );
-    const level = $el("select"); for (const l of LEVELS) { const op = $el("option", undefined, l); op.value = l; level.append(op); }
+    const level = $el("select"); for (const l of LEVELS) { const op = $el("option", undefined, LEVEL_LABELS[l] || l); op.value = l; level.append(op); }
     level.addEventListener("change", () => store.update({ level: level.value }).then(() => loadChapterCache()));
     refreshers.push(() => { level.value = o().level; });
     body.append(row("Уровень английского", level));
@@ -2109,10 +2271,13 @@ export function installAiTutor(app) {
     refreshers.push(() => { think.value = o().geminiThinking; });
     body.append(row("Рассуждения Gemini", think), $el("p", "muted small", "Если модель не принимает бюджет рассуждений (HTTP 400), приложение само повторит запрос без него и запомнит это до перезапуска."));
     const ahead = $el("select"); ahead.id = "ai-prefetch-ahead";
-    for (const n of PREFETCH_AHEAD_VALUES) { const op = $el("option", undefined, `+${n} ${n === 1 ? "блок" : "блока"}${n === 2 ? " (по умолчанию)" : ""}`); op.value = String(n); ahead.append(op); }
-    ahead.addEventListener("change", () => store.update({ prefetchAhead: Number(ahead.value) }).then(() => schedule(200)));
+    for (const n of PREFETCH_AHEAD_VALUES) {
+      const op = $el("option", undefined, n === "all" ? "Вся глава" : `+${n} ${n === 1 ? "блок" : "блока"}${n === 2 ? " (по умолчанию)" : ""}`);
+      op.value = String(n); ahead.append(op);
+    }
+    ahead.addEventListener("change", () => store.update({ prefetchAhead: ahead.value === "all" ? "all" : Number(ahead.value) }).then(() => schedule(200)));
     refreshers.push(() => { ahead.value = String(o().prefetchAhead); });
-    body.append(row("Запас предзагрузки вперёд: +1 / +2 / +3 блока", ahead));
+    body.append(row("Запас предзагрузки вперёд: +1 / +2 / +3 / +5 / вся глава", ahead));
     const keyFields = {};
     for (const [prop, label] of [["geminiKey", "Google Gemini API Key"], ["groqKey", "Groq API Key"], ["openrouterKey", "OpenRouter API Key (опционально)"]]) {
       const wrap = $el("div", "ai-key-row"), input = $el("textarea", "ai-key-input ai-key-masked");
@@ -2598,6 +2763,7 @@ export function installAiTutor(app) {
     setOptions: patch => store.update(patch), getKeys: () => keysView(keys),
     setKeys: next => { keys = saveKeys({ ...keys, ...next }); applyAll(); return keysView(keys); },
     isAsleep, refresh: () => { renderDots(); ensureRecap(); schedule(300); },
+    reanalyseChapter, preloadChapters,
     importNotes: (obj, opts = {}) => cache.importNotes(obj, { resolveChunks, defaultLevel: store.options.level, ...opts }), slowPlayback: slow,
     hasKeys: () => hasAnyKey(keys), attachDictation,
     ieltsCache: { listDrills: () => cache.listDrills(), putDrills: items => cache.putDrills(items), deleteDrill: key => cache.deleteDrill(key), clearDrills: () => cache.clearDrills() },
@@ -2679,17 +2845,3 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
-
-
-
-
-
-
-
-
-
-
-
-
-
-

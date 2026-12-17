@@ -1,4 +1,4 @@
-// Автотесты ядра earApp (v2.8). Только node:test и node:assert/strict, без внешних зависимостей.
+// Автотесты ядра earApp (v2.9). Только node:test и node:assert/strict, без внешних зависимостей.
 // Запуск: node --test tests/core.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -277,4 +277,88 @@ test("v2.8.1: themes.css содержит --ai-ok во всех 5 темах", (
   const css = readFileSync(new URL("../public/css/themes.css", import.meta.url), "utf8");
   for (const th of ["rammstein", "rusty-lake", "midnight-glow"]) assert.match(css, new RegExp(`\\[data-theme="${th}"\\] \\{\\s*color-scheme: dark;\\s*--ai-ok: #4fd18b;`));
   for (const th of ["rusty-parchment", "editorial-light"]) assert.match(css, new RegExp(`\\[data-theme="${th}"\\] \\{\\s*color-scheme: light;\\s*--ai-ok: #166534;`));
+});
+
+// ===== v2.9: A1–C2, модели, переразбор и прогрузка на дорогу =====
+test("v2.9: LEVELS A1–C2 и LEVEL_PROFILES задают все шесть уровней", () => {
+  assert.deepEqual([...aiTutor.LEVELS], ["A1", "A2", "B1", "B2", "C1", "C2"]);
+  for (const level of aiTutor.LEVELS) {
+    assert.equal(typeof aiTutor.LEVEL_PROFILES[level], "string", level);
+    assert.ok(aiTutor.LEVEL_PROFILES[level].length > 80, level);
+  }
+});
+test("v2.9: новые типы collocation и punctuation проходят sanitizeNote", () => {
+  const base = { chunk_id: "c1", quote: "q", hook: "hook", explanation: "explanation", pattern_tag: "tag", priority: 7 };
+  assert.equal(aiTutor.sanitizeNote({ ...base, type: "collocation" })?.type, "collocation");
+  assert.equal(aiTutor.sanitizeNote({ ...base, type: "punctuation" })?.type, "punctuation");
+  assert.deepEqual([...aiTutor.NOTE_TYPES], ["grammar", "collocation", "idiom", "punctuation", "tone", "culture", "false_friend"]);
+});
+test("v2.9: санитайзеры блоков, фраз и пересказов принимают A1/A2", () => {
+  for (const level of ["A1", "A2"]) {
+    const block = aiTutor.sanitizeBlockRecord({ key: `book:ch:b1:${level}`, notes: [] });
+    assert.equal(block?.level, level);
+    const note = { chunk_id: "c1", type: "grammar", hook: "h", explanation: "e", pattern_tag: "p", priority: 7 };
+    const phrase = aiTutor.sanitizePhraseRecord({ key: `book:ch:c1:${level}:ru`, note });
+    assert.equal(phrase?.level, level);
+    const recap = aiTutor.sanitizeRecapRecord({ key: `book:ch:${level}`, task: { question: "Q?", target_words: ["one"] } });
+    assert.equal(recap?.level, level);
+  }
+});
+test("v2.9: одноразовая миграция моделей сохраняет ручной neon после флага", () => {
+  const old = aiTutor.normalizeAiSettings({ models: { geminiDeep: "gemini-4-neon", geminiMain: "gemini-4-hydrogen" } });
+  assert.equal(old.models.geminiDeep, "gemini-4-hydrogen"); assert.equal(old.models.geminiMain, "gemini-3.8-flash");
+  assert.equal(old.modelsMigratedV29, true);
+  const manual = aiTutor.normalizeAiSettings({ modelsMigratedV29: true, models: { geminiDeep: "gemini-4-neon", geminiMain: "gemini-4-hydrogen" } });
+  assert.equal(manual.models.geminiDeep, "gemini-4-neon"); assert.equal(manual.models.geminiMain, "gemini-4-hydrogen");
+  assert.equal(aiTutor.DEFAULT_MODELS.geminiDeep, "gemini-4-hydrogen");
+  assert.equal(aiTutor.DEFAULT_MODELS.geminiMain, "gemini-3.8-flash");
+});
+test("v2.9: prefetch 5/all и computeBufferStatus для всей главы", () => {
+  assert.deepEqual([...aiTutor.PREFETCH_AHEAD_VALUES], [1, 2, 3, 5, "all"]);
+  assert.equal(aiTutor.normalizeAiSettings({ prefetchAhead: "all" }).prefetchAhead, "all");
+  assert.equal(aiTutor.normalizeAiSettings({ prefetchAhead: 5 }).prefetchAhead, 5);
+  const five = aiTutor.computeBufferStatus({ total: 10, cached: [2, 3], n: 2, ahead: 5 });
+  assert.equal(five.windowTotal, 6);
+  const all = aiTutor.computeBufferStatus({ total: 10, cached: [0, 9], n: 5, ahead: "all" });
+  assert.equal(all.windowTotal, 10); assert.equal(all.windowDone, 2);
+});
+test("v2.9: HTTP 503 на geminiDeep даёт короткий overload-cooldown и переход на main", async () => {
+  const now = 1_000_000, keys = { geminiKey: "AIzaFakeKey000000000000000000000001" };
+  const models = { geminiDeep: "m-deep", geminiMain: "m-main", groqMain: "g", openrouterMain: "o", geminiLite: "l" };
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls++;
+    if (calls === 1) return { ok: false, status: 503, text: async () => "overloaded", headers: { get: () => null } };
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "ok" }] } }] }) };
+  };
+  const chain = new aiTutor.ProviderChain({ getKeys: () => keys, getModels: () => models, fetchImpl, now: () => now });
+  const deep = aiTutor.buildLinks(keys, models).find(l => l.id === "geminiDeep");
+  const out = await chain.run({ system: "s", user: "u", profile: "deep" });
+  assert.equal(out.link, "gemini"); assert.equal(calls, 2);
+  assert.equal(chain.cooldown.get(deep.cooldownKey), now + 180000);
+  assert.equal(chain.cooldownKinds.get(deep.cooldownKey), "overload");
+  assert.equal([...chain.cooldown.keys()].filter(k => k !== deep.cooldownKey).length, 0);
+});
+test("v2.9: deleteChapterBlocks изолирует книгу/главу/уровень", async () => {
+  const rows = [
+    { key: "b1:ch1:b1:B2", level: "B2" }, { key: "b1:ch1:b2:B2", level: "B2" }, { key: "b1:ch1:b3:B1", level: "B1" },
+    { key: "b1:ch2:b1:B2", level: "B2" }, { key: "b2:ch1:b1:B2", level: "B2" }
+  ];
+  const deleted = [];
+  const backend = {
+    range: async (store, prefix) => store === "blocks" ? rows.filter(r => r.key.startsWith(prefix)) : [],
+    del: async (store, key) => { deleted.push(`${store}:${key}`); }
+  };
+  const cache = new aiTutor.AiCache(backend);
+  const count = await cache.deleteChapterBlocks("b1", "ch1", "B2");
+  assert.equal(count, 2);
+  assert.deepEqual(deleted.sort(), ["blocks:b1:ch1:b1:B2", "blocks:b1:ch1:b2:B2"]);
+  assert.ok(!deleted.some(x => x.includes("phrases") || x.includes("recaps") || x.includes("ielts_drills")));
+});
+test("v2.9: APP_RELEASE offline.js равен APP_VERSION profile.js", () => {
+  const offline = readFileSync(new URL("../public/js/offline.js", import.meta.url), "utf8");
+  const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
+  const release = offline.match(/APP_RELEASE\s*=\s*"([^"]+)"/)?.[1];
+  const version = profile.match(/APP_VERSION\s*=\s*"([^"]+)"/)?.[1];
+  assert.equal(release, version); assert.equal(release, "2.9");
 });
