@@ -27,9 +27,9 @@ test("checkMeaningAnswer: other_sense побеждает fuzzy close", () => {
   const card = { lemma: "issue", translation: "издавать", senses: [{ meaning_ru: "сдавать" }, { meaning_ru: "издавать" }] };
   assert.equal(checkMeaningAnswer("сдавать", card).status, "other_sense");
 });
-test("checkMeaningAnswer: сдавать vs издавать → close, не exact", () => {
+test("checkMeaningAnswer: сдавать vs издавать → miss (v2.8.1: общий суффикс не даёт close)", () => {
   const r = checkMeaningAnswer("сдавать", { lemma: "issue", translation: "издавать" });
-  assert.equal(r.status, "close"); assert.notEqual(r.status, "exact");
+  assert.equal(r.status, "miss"); assert.notEqual(r.status, "exact");
 });
 test("checkMeaningAnswer: пустой и короткий ответ → miss", () => {
   assert.equal(checkMeaningAnswer("", { lemma: "issue", translation: "издавать" }).status, "miss");
@@ -240,4 +240,41 @@ test("v2.8: FluencyCore — защита < 20 с, WPM, cancel → повторн
   assert.equal(r.words, 200); assert.equal(r.sec, 60); assert.equal(r.wpm, 200); assert.equal(calcWpm(200, 60), 200);
   const c2 = mkCore(); t = 0; pos = 0; assert.ok(c2.start()); c2.destroy(); assert.equal(c2.state, "cancelled"); assert.equal(c2.start(), false);
   const c3 = mkCore(); assert.ok(c3.start()); assert.equal(c3.state, "running");
+});
+
+// ===== v2.8.1 =====
+const aiTutor281 = await import("../public/js/ai_tutor.js");
+import { readFileSync } from "node:fs";
+test("v2.8.1: selectTargets отсеивает literary/slang по типам", () => {
+  const pool = [{ key: "card:a", lemma: "alpha", translation: "а", register_tag: "literary" }, { key: "card:b", lemma: "beta", translation: "б", tags: ["Сленг"] },
+    { key: "card:c", lemma: "gamma", translation: "в", register_tag: "spoken" }, { key: "card:d", lemma: "delta", translation: "г", tags: ["register_slang"] }];
+  const keys = type => ielts.selectTargets(pool, type, 8).map(x => x.cardKey).sort();
+  assert.deepEqual(keys("register_upgrade"), ["card:c"]);
+  assert.deepEqual(keys("speaking_prompt"), ["card:b", "card:c", "card:d"]);
+});
+test("v2.8.1: checkMeaningAnswer RU — длинный суффикс не даёт close, опечатка даёт close", () => {
+  const card = { lemma: "underline", translation: "подчёркивать" };
+  assert.equal(checkMeaningAnswer("зачёркивать", card).status, "miss");
+  assert.equal(checkMeaningAnswer("подчеркивть", card).status, "close");
+  assert.equal(checkMeaningAnswer("выходить", { lemma: "exit", translation: "входить" }).status, "miss");
+});
+test("v2.8.1: ProviderChain повторяет запрос при MAX_TOKENS с пониженным thinking", async () => {
+  const budgets = [];
+  const fetchImpl = async (url, init) => {
+    const cfg = JSON.parse(init.body).generationConfig; budgets.push(cfg.thinkingConfig?.thinkingBudget ?? null);
+    const finishReason = budgets.length === 1 ? "MAX_TOKENS" : "STOP";
+    return { ok: true, status: 200, json: async () => ({ candidates: [{ finishReason, content: { parts: [{ text: "{\"ok\":true}" }] } }] }) };
+  };
+  const keys = { geminiKey: "AIzaFakeKey000000000000000000000001" };
+  const models = { geminiDeep: "m-deep", geminiMain: "m-main", groqMain: "g", openrouterMain: "o", geminiLite: "l" };
+  const chain = new aiTutor281.ProviderChain({ getKeys: () => keys, getModels: () => models, fetchImpl });
+  const link = aiTutor281.buildLinks(keys, models).find(l => l.id === "gemini");
+  const text = await chain.callLink(link, "s", "u", null, { thinking: "deep", maxOutputTokens: 1000, profile: "deep" });
+  assert.equal(text, "{\"ok\":true}");
+  assert.equal(budgets.length, 2); assert.equal(budgets[0], 2048); assert.equal(budgets[1], 128);
+});
+test("v2.8.1: themes.css содержит --ai-ok во всех 5 темах", () => {
+  const css = readFileSync(new URL("../public/css/themes.css", import.meta.url), "utf8");
+  for (const th of ["rammstein", "rusty-lake", "midnight-glow"]) assert.match(css, new RegExp(`\\[data-theme="${th}"\\] \\{\\s*color-scheme: dark;\\s*--ai-ok: #4fd18b;`));
+  for (const th of ["rusty-parchment", "editorial-light"]) assert.match(css, new RegExp(`\\[data-theme="${th}"\\] \\{\\s*color-scheme: light;\\s*--ai-ok: #166534;`));
 });

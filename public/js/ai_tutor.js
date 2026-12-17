@@ -569,11 +569,12 @@ export function buildRequest(link, system, user, opts = {}) {
   };
 }
 
+export const isMaxTokens = (link, data) => link?.provider === "gemini" && data?.candidates?.[0]?.finishReason === "MAX_TOKENS";
 export function extractText(link, data) {
   if (link.provider === "gemini") {
     const parts = data?.candidates?.[0]?.content?.parts;
     const text = Array.isArray(parts) ? parts.map(p => p?.text || "").join("") : "";
-    if (!text) throw new AiError("Пустой ответ Gemini" + (data?.promptFeedback?.blockReason ? ": " + data.promptFeedback.blockReason : ""), 0, link.id);
+    if (!text) throw new AiError("Пустой ответ Gemini" + (isMaxTokens(link, data) ? ": MAX_TOKENS" : data?.promptFeedback?.blockReason ? ": " + data.promptFeedback.blockReason : ""), 0, link.id);
     return text;
   }
   const text = data?.choices?.[0]?.message?.content;
@@ -620,7 +621,7 @@ export class ProviderChain {
     if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener("abort", onAbort, { once: true }); }
     try {
       let override = link.provider === "gemini" ? (this.noThinkingModels.has(link.model) ? "none" : (this.thinkingOverride.get(link.model) || null)) : null;
-      let probing = false;
+      let probing = false, truncRetried = false;
       for (let attempt = 0; ; attempt++) {
         const { url, init } = buildRequest(link, system, user, { thinking: mode, thinkingOverride: override, maxOutputTokens: opts.maxOutputTokens, temperature: opts.temperature });
         const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
@@ -629,7 +630,14 @@ export class ProviderChain {
           probing = false;
           if (response.status !== 400) { this.noThinkingModels.add(link.model); this.thinkingOverride.set(link.model, "none"); }
         }
-        if (response.ok) return extractText(link, await response.json());
+        if (response.ok) {
+          const data = await response.json();
+          /* v2.8.1: обрезка по MAX_TOKENS при включённом thinking — один повтор на той же модели с меньшим бюджетом. */
+          if (!truncRetried && isMaxTokens(link, data) && (resolveThinkingConfig(mode, override, link.model)?.thinkingBudget || 0) > 0) {
+            truncRetried = true; override = override === "min" ? "none" : "min"; continue;
+          }
+          return extractText(link, data);
+        }
         let detail = ""; try { detail = await response.text(); } catch { /* тело недоступно */ }
         const raw = rawApiError(response.status, detail);
         const authKey = response.status === 400 && link.provider === "gemini" && isAuthKeyError(detail + " " + raw);
@@ -2671,6 +2679,7 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 
 

@@ -1,7 +1,7 @@
-# CURRENT_SPEC — earApp v2.8
+# CURRENT_SPEC — earApp v2.8.1
 
 ## Кэши и SW
-`SHELL_CACHE=ear-shell-v28-1` (61 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
+`SHELL_CACHE=ear-shell-v281-1` (61 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
 `forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")` с точной сверкой `reg.scope === new URL("./", location.href).href`; `reg.update()`, при появлении `reg.installing` — ожидание `installed`/`redundant` (15 с), затем `SKIP_WAITING` (ошибка `postMessage` → статус `false`); оболочка пересобирается и чужие `ear-shell-*` удаляются только если нет активного `reg.installing`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
 
 ## Хранилища
@@ -93,3 +93,9 @@
 
 ## CI (pages.yml, Sanity Check)
 Оболочка sw.js ≡ offline.js; fonts.css; Zero-XSS guard (`js/*.js`, `sw.js`); CSS semantic guard (нет `--accent-2` в правилах успеха ai_tutor.css, нет `accent-contrast` и голого `background: var(--accent)` у кнопок/вкладок вне themes/fonts); Spec & Version sync (`SHELL_CACHE`, число путей, `APP_VERSION` ↔ заголовок спецификации); `node --check` для JS.
+
+## Микропатч v2.8.1
+- IELTS: `selectTargets` определяет регистр карточки (`register_tag` или теги `literary`/`slang`/«Книжное»/«Сленг», в т.ч. `register_*`); `register_upgrade` пропускает `slang` и `literary`, `speaking_prompt` — `literary`.
+- ИИ: Gemini с `finishReason === "MAX_TOKENS"` и `thinkingBudget > 0` — один повтор на той же модели с `thinkingOverride = "min"` (128), затем `"none"`, прежде чем отдать задачу следующему звену каскада.
+- SRS: `ruClose` без срабатывания по общему суффиксу; `close` — только Левенштейн ≤ 1 при длине ≥ 5 либо ≤ 2 при длине ≥ 9 и общем префиксе ≥ 3 букв.
+- Темы: токен `--ai-ok` задан в `themes.css` для всех 5 тем (тёмные `#4fd18b`, светлые `#166534`); из `ai_tutor.css` переопределение убрано, в правилах сохранён `var(--ai-ok, #4fd18b)`.

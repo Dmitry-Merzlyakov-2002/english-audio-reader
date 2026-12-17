@@ -25,6 +25,12 @@ export function shuffle(list, rng = Math.random) {
 }
 
 /* ---------------- отбор целевых слов ---------------- */
+export function cardRegister(card) {
+  const raw = [card?.register_tag, ...(Array.isArray(card?.tags) ? card.tags : [])].map(x => norm(x).replace(/^register[_:\s-]*/, ""));
+  if (raw.some(x => x === "slang" || x === "сленг")) return "slang";
+  if (raw.some(x => x === "literary" || x === "книжное")) return "literary";
+  return "";
+}
 const TEMPLATE_LEMMA_RE = /\.\.\.|…|\[|\]|\bsomeone\b|\bsomebody\b|\bone's\b|\bsth\b|\bsb\b/i;
 const longestRun = (a, b) => {
   let best = 0; const prev = new Array(b.length + 1).fill(0);
@@ -37,6 +43,10 @@ export function selectTargets(pool, type, limit = 8, { drills = [], now = Date.n
   for (const c of Array.isArray(pool) ? pool : []) {
     if (!c || c.status === "known" || !c.key || !c.lemma) continue;
     if (type === "collocation_cloze" && TEMPLATE_LEMMA_RE.test(String(c.lemma))) continue;
+    if (type === "register_upgrade" || type === "speaking_prompt") {
+      const reg = cardRegister(c);
+      if (reg === "literary" || (type === "register_upgrade" && reg === "slang")) continue;
+    }
     const base = { cardKey: c.key, lemma: String(c.lemma), pos: strOf(c.pos, 20), en_def: strOf(c.en_def, 300) };
     const hint = strOf(c.en_example, 140);
     const variants = [{ senseId: "", meaning_ru: strOf(c.translation, 200) }];
@@ -969,6 +979,7 @@ export function installIelts(app) {
 function boot(app) { try { installIelts(app); } catch (error) { app?.notify?.("IELTS Lab: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 
 

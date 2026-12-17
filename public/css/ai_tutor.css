@@ -208,7 +208,6 @@
 .ai-practice-input{width:100%;box-sizing:border-box;margin:6px 0}
 .ai-practice-verdict{font-weight:600}
 
-:root[data-theme="editorial-light"],:root[data-theme="rusty-parchment"]{--ai-ok:#166534;}
 
 
 /* ===== Release v2.1: ожидание ответа, отмена, паузы ключей ===== */
@@ -244,3 +243,4 @@
 .ai-register[data-register="literary"], .ai-register[data-register="slang"] { border-color: var(--ai-false_friend); color: var(--ai-false_friend); }
 .ai-cs-stress { margin: 6px 0; font: 500 14px/1.45 var(--font-ui); color: var(--text); overflow-wrap: anywhere; }
 .ai-cs-stress-label { color: var(--muted); font-weight: 600; }
+

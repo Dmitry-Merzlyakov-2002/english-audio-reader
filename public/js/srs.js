@@ -147,8 +147,8 @@ export function splitMeanings(text){return String(text||"").split(/[,;\/]/).map(
 export function extractAltMeanings(ruCore,limit=12){const out=[];for(const m of splitMeanings(ruCore)){if(m.length<2||m.length>40||out.includes(m))continue;out.push(m);if(out.length>=limit)break;}return out;}
 function lev(a,b){const n=a.length,m=b.length;if(!n)return m;if(!m)return n;let p=Array.from({length:m+1},(_,j)=>j);for(let i=1;i<=n;i++){const c=[i];for(let j=1;j<=m;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]!==b[j-1]));p=c;}return p[m];}
 const ruMatch=(x,y)=>x===y||(Math.min(x.length,y.length)>=5&&lev(x,y)<=1);
-const commonSuffix=(x,y)=>{let n=0;while(n<x.length&&n<y.length&&x[x.length-1-n]===y[y.length-1-n])n++;return n;};
-const ruClose=(x,y)=>x!==y&&(ruMatch(x,y)||(Math.min(x.length,y.length)>=7&&lev(x,y)<=2&&commonSuffix(x,y)>=6));
+const commonPrefix=(x,y)=>{let n=0;while(n<x.length&&n<y.length&&x[n]===y[n])n++;return n;};
+const ruClose=(x,y)=>x!==y&&((ruMatch(x,y)&&!(x.length!==y.length&&commonPrefix(x,y)<2))||(Math.min(x.length,y.length)>=9&&lev(x,y)<=2&&commonPrefix(x,y)>=3));
 const UKUS_KEEP=new Set(["four","hour","tour","pour","sour","your","flour","rise","wise","prise","guise","raise","praise","noise","poise","arise","precise","promise","bruise","cruise","revise","expertise"]);
 const normEnWord=w=>{if(w.length<5||UKUS_KEEP.has(w))return w;
   if(w.length>=6&&/ising$/.test(w))return w.replace(/ising$/,"izing");
@@ -1428,6 +1428,7 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
 
 
 
