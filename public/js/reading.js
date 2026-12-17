@@ -675,7 +675,7 @@ export class ReadingController {
     const holder = this.$("reader-content"); if (!holder) return; holder.querySelector(".chapter-end-nav")?.remove();
     this.navAc?.abort(); this.navAc = new AbortController(); const navSignal = this.navAc.signal;
     const total = this.app.meta?.chapters.length || 0, i = chapter.chapter_index, nav = this.el("nav", "chapter-end-nav"); nav.setAttribute("aria-label", "Переход между главами");
-    const prev = this.button("‹ Предыдущая глава", "chapter-end-button", () => this.app.goChapter(i - 1).catch(e => this.app.notify(e.message)), undefined, navSignal), next = this.button("Следующая глава ›", "chapter-end-button", () => this.app.goChapter(i + 1).catch(e => this.app.notify(e.message)), undefined, navSignal);
+    const prev = this.button("‹ Предыдущая глава", "chapter-end-button", () => (this.app.openChapter || this.app.goChapter)(i - 1).catch(e => this.app.notify(e.message)), undefined, navSignal), next = this.button("Следующая глава →", "chapter-end-button", () => (this.app.openChapter || this.app.goChapter)(i + 1).catch(e => this.app.notify(e.message)), undefined, navSignal);
     prev.disabled = i <= 0; next.disabled = i >= total - 1; nav.append(prev, next); holder.append(nav);
   }
   /* ----- v2.5: Fluency UI ----- */
@@ -761,3 +761,4 @@ export function installReading(app) {
 function boot(app) { try { installReading(app); } catch (error) { app.notify?.("Режимы чтения: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+

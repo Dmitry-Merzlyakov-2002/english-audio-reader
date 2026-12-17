@@ -739,6 +739,7 @@ export function installDictionary(app) {
   function finishSession(s, { resume = true } = {}) {
     if (!s || s.closed) return;
     s.closed = true;
+    closeMini(s); defCancel(s);
     audio.setWordCardOpen?.(false);
     stopClip(s, true);
     cancelSpeech();
@@ -750,6 +751,8 @@ export function installDictionary(app) {
     queueMicrotask(() => {
       if (generation !== resumeGeneration || active || sheet.open || audio.playing ||
           !sameSource(s) || !sleepAllowsResume(s)) return;
+      const startMs = s.payload?.chunk?.start_ms;
+      if (Number.isFinite(startMs)) { try { audio.seekMs(startMs, { manual: false }); } catch { /* позиция не критична */ } }
       audio.play().catch(error => app.notify("Нажмите Play для продолжения: " + error.message));
     });
   }
@@ -966,28 +969,47 @@ export function installDictionary(app) {
   }
 
 
-  function englishDOM(result, {base = false} = {}) {
+  const DEF_WORD = /([\p{L}][\p{L}'’-]*)/u;
+  function defWords(text) {
+    const frag = document.createDocumentFragment();
+    for (const part of String(text).split(DEF_WORD)) {
+      if (!part) continue;
+      if (DEF_WORD.test(part) && part.length >= 2) frag.append(element("span", part, "dict-def-word"));
+      else frag.append(document.createTextNode(part));
+    }
+    return frag;
+  }
+  function metaBadges(result) {
+    const e = mergeEN(result.enCore, result.enExt), out = [];
+    if (e.i) out.push(element("span", e.i, "dict-ipa"));
+    if (e.iu && e.iu !== e.i) out.push(element("span", "US " + e.iu, "dict-ipa"));
+    if (Number.isFinite(e.z) && e.z > 0) {
+      const tiers = e.z >= 5 ? ["Базовое",5] : e.z >= 4 ? ["Ядро B1–B2",4] : e.z >= 3 ? ["IELTS B2–C1",3] : e.z >= 2 ? ["Книжное C2",2] : ["Редкое",1];
+      // Russian text here is an interface label, never a translation.
+      out.push(element("span", tiers[0] + " · " + e.z.toFixed(1), "dict-zipf dict-zipf-" + tiers[1]));
+    }
+    const isAwl = e.awl === true || e.awl === 1 || ["sm","wn","wk"].some(f => rows(e,f).some(r => Array.isArray(r[3]) && r[3].some(t => /^awl$/i.test(String(t)))));
+    if (isAwl) out.push(element("span", "AWL", "dict-badge dict-awl"));
+    return out;
+  }
+  function englishDOM(result, {base = false, main = false} = {}) {
     if (result.v1) {
       const p = element("p", "English definitions unavailable in dictionary v1.", "dict-empty"); return p;
     }
     const e = mergeEN(result.enCore, result.enExt);
     const box = element("section", undefined, "dict-en"); box.lang = "en";
     const header = element("div", undefined, "dict-entry-head");
-    header.append(element(base ? "h4" : "h3", result.lemma));
-    if (base) header.append(element("span", "Base form", "dict-badge"));
-    if (e.i) header.append(element("span", e.i, "dict-ipa"));
-    if (e.iu && e.iu !== e.i) header.append(element("span", "US " + e.iu, "dict-ipa"));
-    if (Number.isFinite(e.z) && e.z > 0) {
-      const tiers = e.z >= 5 ? ["Базовое",5] : e.z >= 4 ? ["Ядро B1–B2",4] : e.z >= 3 ? ["IELTS B2–C1",3] : e.z >= 2 ? ["Книжное C2",2] : ["Редкое",1];
-      // Russian text here is an interface label, never a translation.
-      header.append(element("span", tiers[0] + " · " + e.z.toFixed(1), "dict-zipf dict-zipf-" + tiers[1]));
+    if (!main) {
+      header.append(element(base ? "h4" : "h3", result.lemma));
+      if (base) header.append(element("span", "Base form", "dict-badge"));
+      for (const badge of metaBadges(result)) header.append(badge);
+      box.append(header);
     }
-    box.append(header);
     const modern = ["sm", "wn", "wk"].flatMap(f => rows(e,f).map(r => ({f,r})));
     const sense = ({f,r}) => {
       const li = element("li", undefined, f === "sm" ? "dict-simple" : "");
       if (r[0]) li.append(element("span", r[0], "dict-badge dict-pos"));
-      li.append(document.createTextNode(" " + r[1]));
+      li.append(document.createTextNode(" "), defWords(r[1]));
       if (Array.isArray(r[2])) for (const ex of r[2]) li.append(element("p", String(ex), "dict-example"));
       if (f === "wn") {
         if (Array.isArray(r[3]) && r[3].length) li.append(element("p", "Syn: " + r[3].join(", "), "dict-note"));
@@ -1114,7 +1136,7 @@ export function installDictionary(app) {
       try { await app.srs.openAddWithContext({ bookId: p.bookId, chapterId: p.chapterId, chunk: p.chunk, wordIndex: p.wordIndex, wordText: data.lemma, cleanWord: data.lemma }); }
       catch (error) { app.notify(error.message); }
     });
-    const row = element("div", "dict-save-row");
+    const row = element("div", undefined, "dict-save-row");
     row.append(button, more); moreEl = more;
     if (!isCurrent(s) || revision !== s.revision) return row;
     const changed = event => {
@@ -1147,6 +1169,55 @@ export function installDictionary(app) {
   }
 
 
+  function closeMini(s) {
+    if (!s.mini) return;
+    s.mini.remove(); s.mini = null;
+    if (s.miniOff) { document.removeEventListener("pointerdown", s.miniOff, true); s.miniOff = null; }
+  }
+  function defCancel(s) { clearTimeout(s.defTimer); s.defTimer = 0; s.defStart = null; }
+  function defMove(s, event) {
+    if (s.defStart && Math.hypot(event.clientX - s.defStart.x, event.clientY - s.defStart.y) > 10) defCancel(s);
+  }
+  function defPointerDown(s, event, host) {
+    const target = event.target.closest?.(".dict-def-word");
+    if (!target || !isCurrent(s)) return;
+    defCancel(s);
+    s.defStart = { x: event.clientX, y: event.clientY, target, long: false };
+    s.defTimer = setTimeout(() => {
+      s.defTimer = 0;
+      if (!s.defStart) return;
+      s.defStart.long = true;
+      void showMini(s, target, host);
+    }, 350);
+  }
+  function defPointerUp(s, event, host) {
+    const start = s.defStart; clearTimeout(s.defTimer); s.defTimer = 0; s.defStart = null;
+    if (!start || start.long) return;
+    const now = Date.now();
+    if (s.lastTap && s.lastTap.target === start.target && now - s.lastTap.at < 350) { s.lastTap = null; void showMini(s, start.target, host); }
+    else s.lastTap = { target: start.target, at: now };
+  }
+  async function showMini(s, target, host) {
+    if (!isCurrent(s) || !target.isConnected) return;
+    closeMini(s);
+    const word = target.textContent;
+    const mini = element("div", word + " — …", "dict-mini-tr");
+    mini.setAttribute("role", "status");
+    const li = target.closest("li") || host;
+    li.append(mini);
+    s.mini = mini;
+    s.miniOff = () => closeMini(s);
+    document.addEventListener("pointerdown", s.miniOff, true);
+    let tr = "";
+    try {
+      const r = await api.lookupWord(word, {includeRu: true, includeExt: false});
+      const senses = [["wd","w1","ml"]].flatMap(fs => fs.flatMap(f => rows(r.ruCore, f)));
+      tr = String(r.bestTranslation || senses[0]?.[1] || "").trim();
+    } catch { tr = ""; }
+    if (s.mini !== mini) return;
+    mini.textContent = word + " — " + (tr || "нет в офлайн-словаре");
+  }
+
   async function populate(s, selectedWord = null) {
     const revision = ++s.revision; // renderToken: invalidates closed, replaced and switched cards.
     (s.resultCleanups || []).forEach(fn => fn()); s.resultCleanups = [];
@@ -1175,11 +1246,19 @@ export function installDictionary(app) {
       const toggle = element("button","Показать перевод на русский","dict-translate"); toggle.type="button";
       toggle.setAttribute("aria-expanded","false");
       const drawEN = async (target, value, c2) => {
-        const content = englishDOM(value);
+        const content = englishDOM(value, {main: !c2});
         if (!current()) return;
         target.replaceChildren(content);
+        if (!c2 && s.meta) s.meta.replaceChildren(...metaBadges(value));
+        content.addEventListener("pointerdown", event => defPointerDown(s, event, content));
+        content.addEventListener("pointerup", event => defPointerUp(s, event, content));
+        content.addEventListener("pointercancel", () => defCancel(s));
+        content.addEventListener("pointermove", event => defMove(s, event));
+        content.addEventListener("contextmenu", event => { if (event.target.closest?.(".dict-def-word")) event.preventDefault(); });
         const save = await srsButton(s,value,c2,revision);
-        if (current() && target.contains(content)) target.prepend(save);
+        if (!current()) return;
+        if (!c2 && s.saveSlot) s.saveSlot.replaceChildren(save);
+        else if (target.contains(content)) target.prepend(save);
       };
       const loadRU = async () => {
         const generation = ++ruGeneration;
@@ -1279,14 +1358,16 @@ export function installDictionary(app) {
       card.append(c2);
     }
     const title = element("div", undefined, "dict-title-row");
+    s.meta = element("span", undefined, "dict-top-meta");
+    s.saveSlot = element("div", undefined, "dict-save-slot");
     const word = element("h2", payload.wordText, "dict-word");
     word.lang = "en";
     const speak = element("button", "🔊 UK");
     speak.type = "button";
     speak.setAttribute("aria-label", "Произнести слово британским голосом");
     speak.addEventListener("click", () => api.speak(payload.cleanWord || payload.wordText));
-    title.append(word, speak);
-    card.append(title);
+    title.append(word, s.meta, speak);
+    card.append(title, s.saveSlot);
 
     const option = element("label", undefined, "dict-autopause");
     const checkbox = element("input");
@@ -1297,7 +1378,6 @@ export function installDictionary(app) {
         .catch(error => app.notify(error.message));
     });
     option.append(checkbox, document.createTextNode("Автопауза при открытии слова"));
-    card.append(option);
 
     const tools = element("div", undefined, "dict-audio-actions");
     const clip = element("button", "🎧 Послушать фразу из книги");
@@ -1306,7 +1386,6 @@ export function installDictionary(app) {
     clip.addEventListener("click", () => playClip(s, clip));
     read.addEventListener("click", () => readFromWord(s));
     tools.append(clip, read);
-    card.append(tools);
 
     const quote = element("blockquote", payload.chunk.text, "dict-context");
     quote.lang = "en";
@@ -1335,10 +1414,9 @@ export function installDictionary(app) {
       } catch (error) { app.notify(error.message); }
     });
     s.collocation = collocation;
-    card.append(quote, toggle, translation);
     s.results = element("div", undefined, "dict-results");
     s.results.setAttribute("aria-live", "polite");
-    card.append(s.results);
+    card.append(s.results, quote, toggle, translation, tools, option);
     app.showWordSheet(card);
     populate(s).catch(error => app.notify(error.message));
   }
@@ -1371,6 +1449,7 @@ if (globalThis.window?.earApp) {
     catch (error) { (event.detail || window.earApp)?.notify(error.message); }
   }, { once: true });
 }
+
 
 
 

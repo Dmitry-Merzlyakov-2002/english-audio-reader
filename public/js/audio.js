@@ -66,6 +66,7 @@ export class AudioEngine extends EventTarget {
             return;
           }
         }
+        if (name === "ended") this.emit("chapterend", { chapter: this.chapter, last: true });
         if (name === "pause" && this.shadowExpectedPause > 0) this.shadowExpectedPause--;
         else this.cancelShadowing("native-" + name);
         this.pausedAtMs = Date.now();
@@ -246,6 +247,7 @@ export class AudioEngine extends EventTarget {
     this.cancelShadowing("seek");
     if (manual && this.chunkLoop.enabled && (ms < this.chunkLoop.chunk.start_ms || ms >= this.chunkLoop.chunk.end_ms)) this.setChunkLoop({ enabled: false });
     this.seekGeneration++;
+    this.seekedSinceTick = true;
     if (manual) { this.lastManualSeekAt = Date.now(); this.smartInitial = false; }
     const duration = this.el.duration;
     const end = Number.isFinite(duration) ? duration : Math.max(0, ms / 1000);
@@ -359,8 +361,24 @@ export class AudioEngine extends EventTarget {
     }
   }
 
+  checkChapterEnd(timeMs) {
+    const ch = this.chapter, prev = this.lastTickMs;
+    this.lastTickMs = timeMs;
+    const seeked = this.seekedSinceTick;
+    this.seekedSinceTick = false;
+    if (seeked || prev == null || !ch || !Number.isFinite(ch.end_ms) || !this.playing || this.shadowTask) return;
+    const edge = ch.end_ms - 40;
+    if (prev < edge && timeMs >= edge && timeMs - prev < 2000 && timeMs >= ch.start_ms) {
+      this.pause();
+      if (this.timeMs > ch.end_ms - 5) this.el.currentTime = Math.max(0, (ch.end_ms - 5) / 1000);
+      this.lastTickMs = this.timeMs;
+      this.emit("chapterend", { chapter: ch, last: false });
+    }
+  }
+
   emitTick() {
     this.checkSleep();
+    this.checkChapterEnd(this.timeMs);
     this.checkLearningPlayback();
     this.emit("tick", { timeMs: this.timeMs });
   }
@@ -564,6 +582,7 @@ export class AudioEngine extends EventTarget {
     }
   }
 }
+
 
 
 

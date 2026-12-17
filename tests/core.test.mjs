@@ -360,7 +360,7 @@ test("v2.9: APP_RELEASE offline.js равен APP_VERSION profile.js", () => {
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
   const release = offline.match(/APP_RELEASE\s*=\s*"([^"]+)"/)?.[1];
   const version = profile.match(/APP_VERSION\s*=\s*"([^"]+)"/)?.[1];
-  assert.equal(release, version); assert.equal(release, "3.2.1");
+  assert.equal(release, version); assert.equal(release, "3.2.2");
 });
 
 
@@ -508,7 +508,7 @@ test("v3.0: sound.js знает пятую погоду zone и UI stash/expedit
 });
 
 test("v3.0: profile APP_VERSION и THEME_LIST синхронны релизу", () => {
-  assert.equal(profile30.APP_VERSION, "3.2.1"); assert.equal(profile30.PROFILE_META.version, "3.2.1");
+  assert.equal(profile30.APP_VERSION, "3.2.2"); assert.equal(profile30.PROFILE_META.version, "3.2.2");
   assert.deepEqual([...profile30.THEME_LIST], ["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light", "stalker-pda"]);
 });
 
@@ -675,10 +675,10 @@ test("v3.2.1: кэш оболочки и релиз синхронны", () => {
   const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
   const offline = readFileSync(new URL("../public/js/offline.js", import.meta.url), "utf8");
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
-  assert.match(sw, /SHELL_CACHE\s*=\s*"ear-shell-v321-1"/);
-  assert.match(offline, /SHELL_CACHE\s*=\s*"ear-shell-v321-1"/);
-  assert.match(offline, /APP_RELEASE\s*=\s*"3\.2\.1"/);
-  assert.match(profile, /APP_VERSION\s*=\s*"3\.2\.1"/);
+  assert.match(sw, /SHELL_CACHE\s*=\s*"ear-shell-v322-1"/);
+  assert.match(offline, /SHELL_CACHE\s*=\s*"ear-shell-v322-1"/);
+  assert.match(offline, /APP_RELEASE\s*=\s*"3\.2\.2"/);
+  assert.match(profile, /APP_VERSION\s*=\s*"3\.2\.2"/);
   assert.match(offline, /DATA_CACHE\s*=\s*"ear-data-v7b-1"/);
   assert.match(offline, /EXT_CACHE\s*=\s*"ear-dict-ext-v7b-1"/);
 });
@@ -710,4 +710,19 @@ test("v3.2.1: Профиль содержит три вкладки и подв�
   assert.match(profile, /view\.append\(footer\)/);
   assert.match(zone, /host\.insertBefore\(panel, footer\)/);
   assert.match(css, /padding-bottom:\s*calc\(96px \+ env\(safe-area-inset-bottom\)\)/);
+});
+
+// ===== v3.2.2: чтение, конец главы, карточка слова, тост открытий =====
+test("v3.2.2: статические контракты патча", () => {
+  const rd = p => readFileSync(new URL("../public/" + p, import.meta.url), "utf8");
+  const dict = rd("js/dictionary.js"), reader = rd("js/reader.js"), audio = rd("js/audio.js"), app = rd("js/app.js"), html = rd("index.html"), profile = rd("js/profile.js"), zone = rd("js/zone.js");
+  assert.doesNotMatch(dict, /element\("div",\s*"dict-save-row"\)/);
+  assert.match(dict, /dict-def-word/); assert.match(dict, /dict-mini-tr/); assert.match(dict, /start_ms[\s\S]{0,80}manual: false/);
+  assert.match(reader, /seekChunk\(Number\(seek\.dataset\.seekChunk\), \{ play: true \}\)/);
+  assert.match(reader, /stepChunk\(delta\)/); assert.match(reader, /rect\.bottom < topOffset \|\| rect\.top > bottomOffset/);
+  assert.match(audio, /"chapterend"/);
+  assert.match(app, /openChapter/); assert.match(app, /btn-next-chapter/);
+  assert.match(html, /aria-label="Предыдущая фраза"/); assert.match(html, /aria-label="Следующая фраза"/);
+  assert.match(profile, /ear-unlock-toast/); assert.match(zone, /showUnlock/);
+  for (const src of [dict, reader, audio, app, profile, zone]) assert.doesNotMatch(src, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\beval\(|new Function/);
 });

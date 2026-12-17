@@ -1791,6 +1791,7 @@ export function installAiTutor(app) {
   }
   function clearDots() { content.querySelectorAll(".ai-margin-dot").forEach(d => d.remove()); }
   function renderDots() {
+    if (reader.chapter && reader.book && state.chapter?.chapter_id !== reader.chapter.chapter_id) { loadChapterCache(); return; }
     const on = markersVisible({ readingMode: mode(), enabled: store.options.enabled, nightHide: store.options.nightHide, nightPeek: nightPeek() });
     content.classList.toggle("ai-gutter-on", on);
     clearDots();
@@ -2081,6 +2082,7 @@ export function installAiTutor(app) {
     ui.panel.hidden = true; ui.btn?.setAttribute("aria-expanded", "false"); clearInterval(paintTimer);
   }
   async function reanalyseChapter() {
+    if (reader.chapter && state.chapter?.chapter_id !== reader.chapter.chapter_id) await loadChapterCache();
     if (!state.chapter || !state.bookId) throw new Error("Сначала откройте главу.");
     if (state.cachedIdx.size > 0 && !globalThis.confirm("Удалить кэш блоков этой главы для текущего уровня и разобрать её заново?")) return { cancelled: true };
     const bookId = state.bookId, chapterId = state.chapter.chapter_id, level = store.options.level;
@@ -2854,3 +2856,4 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+

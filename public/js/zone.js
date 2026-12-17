@@ -379,6 +379,11 @@ export function installZone(app) {
     const metrics = app.profile?.model?.()?.metrics || {};
     const result = evaluateArtifacts(profile, metrics, Date.now());
     if (!result.unlocked.length) return;
+    if (profile.backfilled === true) {
+      for (const id of result.unlocked) {
+        try { app.profile.showUnlock?.({ svg: artifactSvg(id, { size: 40 }), title: artifactName(id), subtitle: artifactById(id)?.perk || "Артефакт Зоны", kind: "artifact" }); } catch { /* тост не критичен */ }
+      }
+    }
     app.profile.store.update(draft => {
       draft.zoneArtifacts = { ...(draft.zoneArtifacts || {}), ...result.profile.zoneArtifacts };
       draft.zoneJournal = result.profile.zoneJournal.slice(-ZONE_JOURNAL_MAX);
@@ -554,7 +559,14 @@ export function installZone(app) {
     const stash = makeStash(event.detail || {}, profile, Date.now()); if (!stash) return;
     app.profile.store.update(draft => {
       const list = Array.isArray(draft.stashesFound) ? draft.stashesFound : [];
-      if (!list.some(x => x.id === stash.id)) list.push(stash);
+      if (!list.some(x => x.id === stash.id)) {
+        list.push(stash);
+        try {
+          const svg = svgEl("svg", { viewBox: "0 0 24 24", width: 40, height: 40, fill: "none", stroke: "currentColor", "stroke-width": 1.6, "stroke-linecap": "round", "stroke-linejoin": "round" });
+          svg.append(svgEl("path", { d: "M4 10h16v9H4zM4 10l2-5h12l2 5M12 10v4M10 14h4" }));
+          app.profile.showUnlock?.({ svg, title: "Тайник главы", subtitle: stash.rare?.[0] || "Тихий тайник", kind: "stash" });
+        } catch { /* тост не критичен */ }
+      }
       draft.stashesFound = list.slice(-STASH_MAX);
     }).catch(() => {});
   });
@@ -588,8 +600,8 @@ export function installZone(app) {
         } catch (error) { app.notify?.(error.message); }
         finally { button.disabled = false; }
       });
-      const results = card.querySelector(".dict-results");
-      if (results) results.before(button); else card.append(button);
+      const phraseRu = card.querySelector(".dict-phrase-ru");
+      if (phraseRu) phraseRu.after(button); else card.append(button);
     };
     const observer = new MutationObserver(inject); observer.observe(sheet, { childList: true, subtree: true }); inject();
   }
@@ -608,5 +620,6 @@ function boot(app) {
 
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 

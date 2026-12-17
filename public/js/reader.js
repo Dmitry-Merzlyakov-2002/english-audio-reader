@@ -171,7 +171,7 @@ export class Reader {
     const suspend = () => {
       if (!this.book) return;
       this.follow = false;
-      this.returnButton.hidden = false;
+      this.updateReturn();
     };
     this.scroll.addEventListener("touchstart", suspend, { passive: true });
     this.scroll.addEventListener("wheel", suspend, { passive: true });
@@ -183,7 +183,11 @@ export class Reader {
           .includes(event.key)) suspend();
     });
     this.returnButton.addEventListener("click", () => this.returnToCurrent());
-    this.scroll.addEventListener("scroll", () => this.handleImmersiveScroll(), { passive: true });
+    this.scroll.addEventListener("scroll", () => {
+      this.handleImmersiveScroll();
+      if (this.returnRaf) return;
+      this.returnRaf = requestAnimationFrame(() => { this.returnRaf = 0; this.updateReturn(); });
+    }, { passive: true });
     this.scroll.addEventListener("click", event => {
       if (this.immersive.hidden && !isInteractiveTarget(event.target)) this.setChromeHidden(false);
     });
@@ -192,6 +196,16 @@ export class Reader {
       const chunk = event.target.closest("[data-chunk-index]");
       if (chunk) this.seekChunk(Number(chunk.dataset.chunkIndex));
     });
+  }
+
+  updateReturn() {
+    const btn = this.returnButton;
+    if (!btn) return;
+    const active = this.chunkIndex >= 0 ? this.chunkElements[this.chunkIndex] : null;
+    if (this.follow || !active || !active.isConnected || !this.scroll.clientHeight) { btn.hidden = true; return; }
+    const outer = this.scroll.getBoundingClientRect(), rect = active.getBoundingClientRect();
+    const topOffset = outer.top - 40, bottomOffset = outer.bottom + 40;
+    btn.hidden = !(rect.bottom < topOffset || rect.top > bottomOffset);
   }
 
   setOnWordTap(callback) {
@@ -508,6 +522,7 @@ export class Reader {
       this.wordIndex = wi;
       this.wordElements[ci]?.[wi]?.classList.add("word-active");
       this.audio.setChunk(ci >= 0 ? this.chapter.chunks[ci] : null);
+      this.updateReturn();
     }
 
     if (ci >= 0 && this.follow && this.lastScrollChunk !== ci &&
@@ -581,7 +596,7 @@ export class Reader {
     this.chunkElements[ci]?.classList.add("chunk-selected");
   }
 
-  seekChunk(ci) {
+  seekChunk(ci, { play = false } = {}) {
     const chunk = this.chapter?.chunks[ci];
     if (!chunk) return;
     this.selectChunk(ci);
@@ -590,12 +605,39 @@ export class Reader {
       return;
     }
     this.audio.seekMs(chunk.start_ms);
+    if (play) {
+      this.follow = true;
+      this.returnButton.hidden = true;
+      this.audio.play().catch(error => this.notify(error.message));
+    }
+  }
+
+  stepChunk(delta) {
+    const chunks = this.chapter?.chunks;
+    if (!chunks?.length) return false;
+    let idx = this.chunkIndex >= 0 ? this.chunkIndex : this.activeChunkAt(this.lastTime);
+    if (idx < 0) idx = delta > 0 ? -1 : chunks.length;
+    const cur = chunks[idx];
+    let j = idx + delta;
+    if (cur) {
+      while (j > 0 && j < chunks.length - 1 && (delta < 0 ? chunks[j].start_ms >= cur.start_ms : chunks[j].start_ms <= cur.start_ms)) j += delta;
+    }
+    if (j < 0) j = 0;
+    if (j >= chunks.length) { this.notify("Это последняя фраза главы."); return false; }
+    if (delta > 0 && cur && chunks[j].start_ms <= cur.start_ms) { this.notify("Это последняя фраза главы."); return false; }
+    const wasPlaying = this.audio.playing;
+    this.follow = true;
+    this.returnButton.hidden = true;
+    this.selectChunk(j);
+    this.audio.seekMs(chunks[j].start_ms);
+    if (wasPlaying) this.audio.play().catch(error => this.notify(error.message));
+    return true;
   }
 
   handleClick(event) {
     const seek = event.target.closest("[data-seek-chunk]");
     if (seek) {
-      this.seekChunk(Number(seek.dataset.seekChunk));
+      this.seekChunk(Number(seek.dataset.seekChunk), { play: true });
       return;
     }
     const wordEl = event.target.closest(".w");
@@ -624,4 +666,5 @@ export class Reader {
     }
   }
 }
+
 

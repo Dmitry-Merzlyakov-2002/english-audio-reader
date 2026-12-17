@@ -69,6 +69,8 @@ export const ICONS = Object.freeze({
   pause: [R(6.500, 5, 3.600, 14, 1, FILL), R(13.900, 5, 3.600, 14, 1, FILL)],
   back5: [P("M4 12a8 8 0 1 0 2.800-6.100"), P("M4 4.500V9h4.500")],
   forward5: [P("M20 12a8 8 0 1 1-2.800-6.100"), P("M20 4.500V9h-4.500")],
+  skipprev: [P("M6 5v14"), P("M19 5.500v13L9 12z", { fill: "currentColor" })],
+  skipnext: [P("M18 5v14"), P("M5 5.500v13L15 12z", { fill: "currentColor" })],
   repeat: [P("M17 3.500l3 3-3 3"), P("M4 11V9.500a3 3 0 0 1 3-3h13"), P("M7 20.500l-3-3 3-3"), P("M20 13v1.500a3 3 0 0 1-3 3H4")],
   loop: [P("M17 3.500l3 3-3 3"), P("M4 11V9.500a3 3 0 0 1 3-3h13"), P("M7 20.500l-3-3 3-3"), P("M20 13v1.500a3 3 0 0 1-3 3H4")],
   moon: [P("M20 14.500A8 8 0 1 1 9.500 4a6.500 6.500 0 0 0 10.500 10.500z")],
@@ -276,3 +278,4 @@ if (globalThis.document?.readyState) {
   const start = () => mountStaticIcons(document);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true }); else start();
 }
+

@@ -722,19 +722,55 @@ async function start() {
     });
   }
 
-  async function goChapter(index) {
+  const nextChapterBtn = $("btn-next-chapter");
+  function hideNextChapter() { if (nextChapterBtn) nextChapterBtn.hidden = true; }
+  function showNextChapter() {
+    if (!nextChapterBtn || !currentMeta) return;
+    const index = reader.chapter?.chapter_index ?? indexAt(activeTime());
+    if (index >= currentMeta.chapters.length - 1) { nextChapterBtn.hidden = true; notify("Глава закончена. Это последняя глава книги."); return; }
+    nextChapterBtn.hidden = false;
+    nextChapterBtn.dataset.next = String(index + 1);
+  }
+
+  /* Единая точка открытия главы (оглавление, конец главы, плеер): состояние, шапка, ear:chapterchange. */
+  async function goChapter(index, { play = false } = {}) {
     const chapter = currentMeta?.chapters[index];
-    if (!chapter || opening) return;
+    if (!chapter || opening) return false;
     saveProgress();
+    hideNextChapter();
     textTimeMs = chapter.start_ms;
     reader.lastTime = textTimeMs;
-    if (audio.loaded) audio.seekMs(textTimeMs);
-    await reader.showChapter(index);
+    reader.follow = true;
+    let fired = false;
+    const mark = event => { if (event.detail?.chapter?.chapter_index === index) fired = true; };
+    document.addEventListener("ear:chapterchange", mark);
+    try {
+      if (audio.loaded) audio.seekMs(textTimeMs);
+      await reader.showChapter(index);
+      if (reader.chapter?.chapter_index !== index) await reader.showChapter(index);
+    } finally {
+      document.removeEventListener("ear:chapterchange", mark);
+    }
+    const loaded = reader.chapter;
+    if (loaded?.chapter_index === index) {
+      $("chapter-title").textContent = loaded.m4b_title;
+      $("night-chapter").textContent = loaded.m4b_title;
+      updateTOCSelection(index);
+      if (!fired) {
+        document.dispatchEvent(new CustomEvent("ear:chapterchange", { detail: { bookId: currentBook?.book_id, chapter: loaded } }));
+      }
+      reader.scroll.scrollTop = 0;
+    }
     reader.returnToCurrent();
     navigate("reader");
     saveProgress();
     updateUI(true);
+    if (play && audio.loaded && loaded?.chapter_index === index) {
+      try { await audio.play({ smart: false }); } catch (error) { notify(error.message); }
+    }
+    return loaded?.chapter_index === index;
   }
+  const openChapter = goChapter, selectChapter = goChapter;
 
   async function openBook(bookId) {
     const book = library.find(bookId);
@@ -1107,6 +1143,12 @@ async function start() {
           case "repeat":
             audio.repeatCurrentChunk();
             break;
+          case "prev-chunk":
+            reader.stepChunk(-1);
+            break;
+          case "next-chunk":
+            reader.stepChunk(1);
+            break;
         }
       } catch (error) {
         notify(error.message);
@@ -1151,6 +1193,12 @@ async function start() {
   });
 
   audio.addEventListener("error", event => notify(event.detail.message));
+  audio.addEventListener("chapterend", () => { updateUI(true); showNextChapter(); });
+  audio.addEventListener("state", event => { if (event.detail?.playing) hideNextChapter(); });
+  nextChapterBtn?.addEventListener("click", () => {
+    const index = Number(nextChapterBtn.dataset.next);
+    if (Number.isInteger(index)) goChapter(index, { play: true }).catch(error => notify(error.message));
+  });
 
   audio.setNavigation(
     () => goChapter(Math.max(0, indexAt(activeTime()) - 1)),
@@ -1635,6 +1683,10 @@ async function start() {
     activeTime: () => activeTime(),
     indexAt: index => indexAt(index),
     goChapter,
+    openChapter,
+    selectChapter,
+    get currentChapterId() { return reader.chapter?.chapter_id ?? null; },
+    get currentChapterIndex() { return reader.chapter?.chapter_index ?? -1; },
     saveProgress: () => saveProgress(),
     autoOpenLast,
     /* Reading mode "read": remember where the user scrolled to, without starting audio. */
@@ -1715,4 +1767,5 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+
 

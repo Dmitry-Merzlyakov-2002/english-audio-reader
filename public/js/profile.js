@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS, ARTIFACT_IDS } from 
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "3.2.1";
+export const APP_VERSION = "3.2.2";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -716,6 +716,7 @@ export class ProfileController {
     for (const id of e.newRelics) {
       const r = RELICS.find(x => x.id === id); app.notify(`Открыта реликвия: ${r.name}`);
       this.doc?.dispatchEvent(new CustomEvent("ear:relicunlocked", { detail: { id, relic: r } }));
+      try { this.showUnlock({ svg: relicSvg(id, { size: 40 }), title: r.name, subtitle: "Новая реликвия в Кабинете памяти", kind: "relic" }); } catch { /* тост не критичен */ }
     }
     for (const id of e.newCases || []) { const c = CASES.find(x => x.id === id); app.notify(`Дело №${c.no} закрыто: «${c.name}»`); }
     if (e.newRelics.length || (e.newCases || []).length) this.scheduleReveal();
@@ -1138,6 +1139,35 @@ Object.assign(ProfileController.prototype, {
     await this.evaluate(); this.render(); this.forceRender = false;
     return this;
   },
+  showUnlock({ svg, title, subtitle = "", kind = "relic" } = {}) {
+    const doc = this.doc || globalThis.document;
+    if (!doc?.body || !title) return false;
+    this.unlockQueue = this.unlockQueue || [];
+    this.unlockQueue.push({ svg, title, subtitle, kind });
+    if (this.unlockQueue.length > 4) this.unlockQueue.splice(0, this.unlockQueue.length - 4);
+    if (!this.unlockActive) this.nextUnlock();
+    return true;
+  },
+  nextUnlock() {
+    const item = (this.unlockQueue || []).shift(), doc = this.doc || globalThis.document;
+    if (!item || !doc?.body) { this.unlockActive = null; return; }
+    const el = h("div", `ear-unlock-toast is-${item.kind}`), art = h("span", "ear-unlock-art"), text = h("span", "ear-unlock-text");
+    el.setAttribute("role", "status"); el.setAttribute("aria-live", "polite"); art.setAttribute("aria-hidden", "true");
+    if (item.svg) art.append(item.svg);
+    text.append(h("strong", "ear-unlock-title", `Открыто: ${item.title}`));
+    if (item.subtitle) text.append(h("span", "ear-unlock-sub", item.subtitle));
+    el.append(art, text);
+    let done = false, t1 = 0, t2 = 0;
+    const finish = () => {
+      if (done) return; done = true; clearTimeout(t1); clearTimeout(t2); el.remove();
+      this.unlockActive = null; this.nextUnlock();
+    };
+    el.addEventListener("click", finish);
+    this.unlockActive = { el, finish };
+    doc.body.append(el);
+    t1 = setTimeout(() => el.classList.add("is-leaving"), 3280);
+    t2 = setTimeout(finish, 3600);
+  },
   api() {
     const self = this;
     return {
@@ -1145,7 +1175,7 @@ Object.assign(ProfileController.prototype, {
       model: () => self.model(), rank: () => rankFor(self.model().metrics.mastered), evaluate: () => self.evaluate(), render: () => self.render(),
       relics: () => RELICS.map(r => ({ ...r, unlockedAt: self.store.value.unlockedRelics[r.id] || 0 })), openRelic: id => self.openRelic(id), openStats: () => self.openStats(), openTV: () => self.openTV(),
       recordOutputUsage: payload => self.recordOutputUsage(payload), recordFluencyRun: run => self.recordFluencyRun(run),
-      flush: () => self.store.flush(), setSound: patch => self.setSound(patch), openPocket: o => self.openPocket(o), maybeReveal: () => self.maybeReveal(), cases: () => CASES.map(c => ({ ...c, ...caseProgress(c, self.store.value.unlockedRelics) }))
+      showUnlock: o => self.showUnlock(o), flush: () => self.store.flush(), setSound: patch => self.setSound(patch), openPocket: o => self.openPocket(o), maybeReveal: () => self.maybeReveal(), cases: () => CASES.map(c => ({ ...c, ...caseProgress(c, self.store.value.unlockedRelics) }))
     };
   }
 });
@@ -1164,5 +1194,6 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 

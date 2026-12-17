@@ -902,3 +902,6 @@ html:has(#app.has-mini-player) #toast { bottom: calc(var(--nav-h, 84px) + var(--
 @media (prefers-reduced-motion: reduce) {
   .user-guide .guide-card-caret { transition: none; }
 }
+
+/* ===== v3.2.2: тост открытий поверх шапки ===== */
+.ear-unlock-toast { top: calc(env(safe-area-inset-top, 0px) + 8px); }

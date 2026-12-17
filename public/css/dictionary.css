@@ -306,3 +306,14 @@
 .dict-add-more { min-height: 44px; padding: 8px 14px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 13.5px var(--font-ui); }
 .dict-add-more[hidden] { display: none !important; }
 
+/* ===== v3.2.2: верх карточки слова и мини-перевод ===== */
+.dictionary-card .dict-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.dictionary-card .dict-top-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.dictionary-card .dict-save-slot { margin-top: 10px; }
+.dictionary-card .dict-save-slot .dict-save-row { margin: 0; }
+.dict-awl { color: var(--accent); border: 1px solid var(--accent); }
+.dict-def-word { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.dict-senses > li { position: relative; }
+.dict-mini-tr { display: block; margin: 6px 0 2px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: var(--radius-control, 10px); background: var(--surface-raised, var(--surface)); color: var(--text); font-size: 14px; font-weight: 600; box-shadow: 0 4px 14px color-mix(in srgb, #000 28%, transparent); animation: dict-mini-in 140ms ease-out; }
+@keyframes dict-mini-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .dict-mini-tr { animation: none; } }

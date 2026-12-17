@@ -69,7 +69,7 @@
             <p class="empty-state">Выберите книгу на полке.</p>
           </article>
         </div>
-        <button id="return-current" class="return-current"
+        <button id="return-current" class="return-current btn-jump-current"
                 type="button" hidden>К текущему месту</button>
       </section>
 
@@ -107,10 +107,11 @@
       </div>
       <input id="chapter-seek" type="range" min="0" max="1000"
              value="0" step="1" aria-label="Позиция в текущей главе">
+      <button id="btn-next-chapter" class="next-chapter-btn" type="button" hidden>Следующая глава →</button>
       <div class="player-controls">
-        <button type="button" data-action="back" data-icon="back5" aria-label="Назад 5 секунд"></button>
+        <button type="button" class="player-skip" data-action="prev-chunk" data-icon="skipprev" data-icon-size="20" aria-label="Предыдущая фраза"><span class="player-skip-label">Фраза назад</span></button>
         <button type="button" data-action="play" data-icon="play" data-icon-size="30" aria-label="Воспроизвести"></button>
-        <button type="button" data-action="repeat" data-icon="repeat" aria-label="Повторить текущую фразу"></button>
+        <button type="button" class="player-skip" data-action="next-chunk" data-icon="skipnext" data-icon-size="20" aria-label="Следующая фраза"><span class="player-skip-label">Фраза вперёд</span></button>
       </div>
       <div class="player-chips" id="player-chips">
         <button id="rate-indicator" class="chip-button" type="button"
@@ -352,4 +353,5 @@
   <noscript>Для работы аудиоридера включите JavaScript.</noscript>
 </body>
 </html>
+
 
