@@ -421,6 +421,49 @@ export class ProductivityLayer {
   }
 }
 
+
+/* ===== v2.5: Fluency — 3-минутное беглое повторное чтение ===== */
+export const FLUENCY_SECONDS = 180, FLUENCY_MIN_FINISH_SEC = 20;
+export const chunkWordCount = chunk => (!chunk || chunk.type === "chapter_header") ? 0 : (Array.isArray(chunk.words) ? chunk.words.length : (String(chunk.text || "").match(/[\p{L}\p{N}’']+/gu) || []).length);
+export function countWordsBetween(chunks, startIdx, endIdx) {
+  if (!Array.isArray(chunks) || !Number.isInteger(startIdx) || !Number.isInteger(endIdx) || endIdx <= startIdx) return 0;
+  let n = 0; for (let i = Math.max(0, startIdx); i < Math.min(chunks.length, endIdx); i++) n += chunkWordCount(chunks[i]);
+  return n;
+}
+export const calcWpm = (words, sec) => (Number.isFinite(words) && Number.isFinite(sec) && sec > 0 && words > 0 ? Math.round(words / (sec / 60)) : 0);
+export const fmtClock = sec => { const s = Math.max(0, Math.ceil(sec)); return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
+export function compareWpm(wpm, best) { return best > 0 ? (wpm >= best ? `+${wpm - best} слов/мин к прошлому лучшему` : `${wpm - best} слов/мин к прошлому лучшему`) : "Первый замер"; }
+
+/* Логика без DOM (проверяется в Node): время активного чтения исключает паузы. */
+export class FluencyCore {
+  constructor({ getChunks, getPosition, now = () => Date.now(), setInterval: si = globalThis.setInterval.bind(globalThis), clearInterval: ci = globalThis.clearInterval.bind(globalThis), onTick = () => {}, onFinish = () => {}, seconds = FLUENCY_SECONDS }) {
+    Object.assign(this, { getChunks, getPosition, now, si, ci, onTick, onFinish, seconds });
+    this.state = "idle"; this.startIdx = -1; this.activeMs = 0; this.since = 0; this.timer = null;
+  }
+  get elapsedSec() { return (this.activeMs + (this.state === "running" ? this.now() - this.since : 0)) / 1000; }
+  get remainingSec() { return Math.max(0, this.seconds - this.elapsedSec); }
+  get liveWords() { return this.state === "idle" ? 0 : countWordsBetween(this.getChunks(), this.startIdx, this.getPosition()); }
+  start() {
+    if (this.state !== "idle") return false;
+    const idx = this.getPosition(); if (!Number.isInteger(idx) || idx < 0) return false;
+    this.startIdx = idx; this.activeMs = 0; this.since = this.now(); this.state = "running";
+    this.timer = this.si(() => this.tick(), 500); this.onTick(this); return true;
+  }
+  tick() { if (this.state === "running" && this.remainingSec <= 0) this.finish(true); else this.onTick(this); }
+  pause() { if (this.state !== "running") return; this.activeMs += this.now() - this.since; this.state = "paused"; this.onTick(this); }
+  resume() { if (this.state !== "paused") return; this.since = this.now(); this.state = "running"; this.onTick(this); }
+  finish(auto = false) {
+    if (this.state === "idle" || this.state === "done") return null;
+    if (!auto && this.elapsedSec < FLUENCY_MIN_FINISH_SEC) return null;
+    const sec = Math.min(this.seconds, Math.round(this.elapsedSec)), endIdx = this.getPosition();
+    const words = countWordsBetween(this.getChunks(), this.startIdx, endIdx), wpm = calcWpm(words, sec);
+    this.cleanup(); this.state = "done";
+    const result = { words, sec, wpm, startIdx: this.startIdx, endIdx }; this.onFinish(result); return result;
+  }
+  cleanup() { if (this.timer !== null) { this.ci(this.timer); this.timer = null; } if (this.state === "running" || this.state === "paused") this.state = "cancelled"; }
+  destroy() { this.cleanup(); }
+}
+
 export class ReadingController {
   constructor(app, { doc = globalThis.document, win = globalThis.window, timers = globalThis } = {}) {
     this.app = app; this.doc = doc; this.win = win; this.timers = timers;
@@ -453,11 +496,13 @@ export class ReadingController {
     if (this.win.MutationObserver) { this.mo = new this.win.MutationObserver(() => this.measure()); const player = this.$("player"); if (player) this.mo.observe(player, { attributes: true, attributeFilter: ["hidden"] }); }
     this.refreshTimer = this.timers.setInterval(() => { if (this.mode === "listen" && this.app.view === "reader" && !this.doc.hidden) this.updateListen(true); }, 500);
     this.applyMode(true);
+    try { this.buildFluencyEntry(); } catch { /* шторка «Ещё» недоступна */ }
     try { this.productivity = new ProductivityLayer(this.app, { doc: this.doc, win: this.win, timers: this.timers, signal: this.ac.signal }).init(); }
     catch (error) { this.app.notify?.("Продуктивность чтения: " + error.message); }
     return this;
   }
   destroy() {
+    this.fluencyStop?.(); this.fluencyStop = null;
     this.ac?.abort(); this.ro?.disconnect?.(); this.mo?.disconnect?.(); this.rmo?.disconnect?.(); this.navAc?.abort();
     this.timers.clearInterval(this.refreshTimer); this.timers.clearTimeout(this.idleTimer); this.productivity?.catchup?.hide?.();
   }
@@ -620,6 +665,48 @@ export class ReadingController {
     const prev = this.button("‹ Предыдущая глава", "chapter-end-button", () => this.app.goChapter(i - 1).catch(e => this.app.notify(e.message)), undefined, navSignal), next = this.button("Следующая глава ›", "chapter-end-button", () => this.app.goChapter(i + 1).catch(e => this.app.notify(e.message)), undefined, navSignal);
     prev.disabled = i <= 0; next.disabled = i >= total - 1; nav.append(prev, next); holder.append(nav);
   }
+  /* ----- v2.5: Fluency UI ----- */
+  buildFluencyEntry() {
+    const sheet = this.$("bottom-sheet-more"); if (!sheet || sheet.querySelector(".fluency-entry")) return;
+    const b = this.button("⚡ Беглое чтение · 3 мин", "fluency-entry", () => { this.app.closeSheets?.(); this.startFluency(); });
+    const anchor = sheet.querySelector(".phrase-training") || sheet.querySelector(".scenario-row");
+    if (anchor) anchor.after(b); else sheet.append(b);
+  }
+  startFluency() {
+    if (this.fluency && this.fluency.state !== "done") { this.app.notify?.("Беглое чтение уже идёт."); return; }
+    if (this.mode !== "read") { this.app.notify?.("Включите режим «Читать»: темп считается по вашей прокрутке."); return; }
+    const reader = this.app.reader; if (!reader?.chapter?.chunks?.length) { this.app.notify?.("Сначала откройте главу."); return; }
+    const chapter = reader.chapter, bookId = reader.book?.book_id || "", chapterIndex = chapter.chapter_index ?? 0;
+    const bar = this.el("div", "fluency-bar"); bar.setAttribute("role", "timer");
+    const clock = this.el("span", "fluency-clock", "03:00"), words = this.el("span", "fluency-words", "0 слов");
+    const pauseBtn = this.button("Пауза", "fluency-btn", () => { if (core.state === "running") { core.pause(); pauseBtn.textContent = "Дальше"; } else { core.resume(); pauseBtn.textContent = "Пауза"; } });
+    const endBtn = this.button("Завершить", "fluency-btn fluency-end", () => { if (!core.finish(false)) this.app.notify?.("Прочитайте хотя бы 20 секунд."); });
+    bar.append(clock, words, pauseBtn, endBtn); (this.view || this.$("view-reader")).append(bar);
+    const app = this.app, ac = new AbortController(); let lastToast = 0;
+    const core = new FluencyCore({
+      getChunks: () => reader.chapter?.chunks || chapter.chunks, getPosition: () => Math.max(0, this.readingFraction().chunk),
+      setInterval: (f, ms) => this.timers.setInterval(f, ms), clearInterval: id => this.timers.clearInterval(id),
+      onTick: c => { clock.textContent = fmtClock(c.remainingSec); words.textContent = `${c.liveWords} слов`; },
+      onFinish: r => {
+        const prevBest = Math.max(0, ...((app.profile?.value?.fluencyRuns) || []).map(x => Number(x.wpm) || 0));
+        teardown(false); bar.className = "fluency-bar fluency-result";
+        if (!r.words) { bar.replaceChildren(this.el("span", "fluency-summary", "Не удалось засечь прочитанное: прокручивайте текст по ходу чтения."), this.button("Закрыть", "fluency-btn", () => bar.remove())); return; }
+        bar.replaceChildren(this.el("span", "fluency-summary", `${r.words} слов за ${fmtClock(r.sec).replace(/^0/, "")} · ${r.wpm} слов/мин`), this.el("small", "fluency-compare", compareWpm(r.wpm, prevBest)), this.button("Закрыть", "fluency-btn", () => bar.remove()));
+        try { Promise.resolve(app.profile?.recordFluencyRun?.({ bookId, chapterIndex, words: r.words, sec: r.sec, wpm: r.wpm })).catch(() => {}); } catch { /* профиль недоступен */ }
+      }
+    });
+    const teardown = removeBar => { ac.abort(); this.app_root?.classList.remove("fluency-on"); (this.$("app") || this.doc.body)?.classList.remove("fluency-on"); if (removeBar) bar.remove(); if (this.fluency === core) this.fluencyStop = null; };
+    this.fluencyStop = () => { core.destroy(); teardown(true); };
+    (this.$("app") || this.doc.body).classList.add("fluency-on");
+    const sg = { signal: ac.signal };
+    this.scroll.addEventListener("click", e => { if (core.state === "idle" || core.state === "done") return; e.stopPropagation(); e.preventDefault(); const t = Date.now(); if (t - lastToast > 4000) { lastToast = t; app.notify?.("Режим беглости: не тормози на словах"); } }, { capture: true, ...sg });
+    this.doc.addEventListener("ear:chapterchange", () => { if (core.state === "running" || core.state === "paused") this.fluencyStop?.(); }, sg);
+    this.doc.addEventListener("ear:bookchange", () => this.fluencyStop?.(), sg);
+    this.doc.addEventListener("visibilitychange", () => { if (this.doc.hidden && core.state === "running") { core.pause(); pauseBtn.textContent = "Дальше"; } }, sg);
+    this.win.addEventListener("pagehide", () => this.fluencyStop?.(), sg);
+    this.fluency = core;
+    if (!core.start()) { this.fluencyStop(); this.app.notify?.("Не удалось определить позицию чтения."); }
+  }
   readingFraction() {
     const reader = this.app.reader, chapter = reader?.chapter, els = reader?.chunkElements;
     if (!chapter || !els?.length || !this.scroll.clientHeight) return { index: 0, fraction: 0, chunk: -1 };
@@ -653,6 +740,7 @@ export function installReading(app) {
 function boot(app) { try { installReading(app); } catch (error) { app.notify?.("Режимы чтения: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

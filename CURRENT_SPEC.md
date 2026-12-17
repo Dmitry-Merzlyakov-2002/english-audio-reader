@@ -1,7 +1,7 @@
-# CURRENT_SPEC — earApp v2.4
+# CURRENT_SPEC — earApp v2.6
 
 ## Кэши и SW
-`SHELL_CACHE=ear-shell-v24-1` (61 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
+`SHELL_CACHE=ear-shell-v26-1` (61 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
 `forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")`; `reg.update()` + `SKIP_WAITING`; затем оболочка пересобирается и удаляются только чужие `ear-shell-*`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
 
 ## Хранилища
@@ -58,7 +58,24 @@
 - Угадывание 1 из 4 не меняет SRS и `active_passes`; «⚑ Спорно» удаляет drill без штрафа; запись в SRS — только по явной кнопке.
 - Вход: карточка «🎓 IELTS · 3–5 мин» на экране «Слова»; `<dialog id="dialog-ielts-lab" class="bottom-sheet ielts-dialog">`.
 
+## IELTS Lab Output + Fluency v2.5
+- `window.earApp.ielts` — 4 режима хаба: Collocation Cloze, Paraphrase Match, `Speaking 45s`, `Register Upgrade`. Новые типы в существующем store `ielts_drills` (схемы `ear_ai_cache_db` v3 и `ear_pwa_db` v1 не мигрируются): `speaking_prompt` (`part`, `question_en`, `cues_ru`, `target_lemmas`, `target_keys`, `topic_en`, `follow_up_hint_ru`) и `register_upgrade` (`target_lemma`, `b1_sentence`, `task_hint_ru`, `hedging_cue_en`, `model_c1`, `checklist_ru`). Эти типы получают `verified: true` после локального валидатора (судья однозначности — только у cloze/paraphrase).
+- Speaking 45s: 18 встроенных офлайн-вопросов (бейдж «Офлайн-вопрос»), 2–3 слова из `getIeltsPool()`, таймер 45 с, диктовка `attachDictation({continuous:true})` (`joinTranscripts` убирает дубли Android), локальный детектор словоформ. Онлайн — `callJson` без оценки произношения и без Band score; `quote_fix.bad_quote` показывается только если это подстрока текста пользователя. Офлайн — черновик в `localStorage["ear_ielts_drafts_v1"]` (≤30).
+- Register Upgrade: B1→C1 + hedging; обязательная 2-я попытка после `quote_fix`, затем `model_c1` и `checklist_ru`; офлайн — самопроверка/черновик. Числовые Band-оценки запрещены (схема и фильтр `hasBandScore`).
+- Профиль (`settings/profile`, обратно совместимо): `outputWordsUsed[≤500]` (`lemma`, `cardKey`, `lastUsedDate`, `count`), `outputSessionsDone`, `fluencyRuns[≤30]` (`date`, `bookId`, `chapterIndex`, `words`, `sec`, `wpm`). API: `app.profile.recordOutputUsage`, `app.profile.recordFluencyRun`, событие `ear:outputused`. `RELIC_IDS.length === 68` не менялся. `planMerge` объединяет эти поля неразрушающе (`mergeOutputWords`, `mergeFluencyRuns`, `outputSessionsDone` — max).
+- `app.srs.flagOutputWeak(cardKey)`: `due_at = min(due_at, now)` без сброса `stability`/`repetitions`.
+- Fluency (`reading.js`): «⚡ Беглое чтение · 3 мин» в шторке «Ещё», только в режиме «Читать»; `.fluency-bar`, 180 с активного времени, WPM = слова между стартовым и конечным чанком / минуты; таймер очищается при `destroy()`, `pagehide`, смене главы/книги.
+
+## ИИ-движок v2.6: профили Deep/Fast
+- Слоты моделей (`DEFAULT_MODELS`): `geminiDeep: gemini-4-neon`, `geminiMain: gemini-4-hydrogen`, `groqMain: openai/gpt-oss-120b`, `openrouterMain: openrouter/free`, `geminiLite: gemini-3.5-flash-lite`. `geminiDeep` использует пул ключей Gemini, но свой `cooldownKey` (`geminiDeep:<hash>`); при совпадении ID с `geminiMain` звено не создаётся (нет дубля запроса). `HTTP 404` или `403` (не ошибка ключа) на `geminiDeep` → пауза 6 часов (`kind: "model"`) только для `geminiDeep:<hash>`, дальше сразу `geminiMain`.
+- Профили: `fast` — `LINK_ORDER_FAST = gemini → groq → openrouter → geminiLite` (фоновые блоки, «Напомнить сцену», пример переноса, пинг); `deep` — `LINK_ORDER_DEEP = geminiDeep → gemini → groq → openrouter → geminiLite` (IELTS Lab, `analysePhrase`, проверка пересказа, мини-практика). `app.aiTutor.callJson({system,user,timeoutMs,signal,maxTokens,profile="deep",temperature,thinking})`.
+- Thinking: режимы `fast` (0), `balanced` (512, фон), `deep` (2048, авто для профиля deep, если пользователь не выбрал `fast`/`auto`), `auto` (без `thinkingConfig`). Таймауты: `DEEP_ANALYSIS_TIMEOUT_MS=105000`, `MAIN_ANALYSIS_TIMEOUT_MS=70000`, `REQUEST_TIMEOUT_MS=32000`. `temperature` по умолчанию 0.3 (судья — 0). `maxOutputTokens` передаётся и в Gemini, и в Groq/OpenRouter (`max_tokens`). Ключ Gemini — заголовок `x-goog-api-key`.
+- IELTS Lab: генерация cloze/paraphrase — `profile: deep`, `maxTokens ≥ 8192`, `timeout 105000`, `temperature 0.25`; судья однозначности — `deep`, `temperature 0`, `maxTokens 6144`, `timeout 95000`; speaking/register — генерация 6144/95000, проверка `temperature 0.15`, 4096/85000. Band score по-прежнему запрещён (`hasBandScore`).
+- Заметки: необязательное поле `register_tag` (`academic|neutral|spoken|literary|slang`) — бейдж `.ai-register`, для `literary`/`slang` карточка IELTS получает тег `register_*` и предупреждение. Connected Speech: `1–4` реальных явления, необязательное `stress_words` (`.ai-cs-stress`). `sanitizeRecapReview(raw, answer)` отбрасывает `fixes[].original`, которых нет в ответе пользователя.
+
 ## CI (pages.yml, Sanity Check)
 Оболочка sw.js ≡ offline.js; fonts.css; Zero-XSS guard (`js/*.js`, `sw.js`); CSS semantic guard (нет `--accent-2` в правилах успеха ai_tutor.css, нет `accent-contrast` и голого `background: var(--accent)` у кнопок/вкладок вне themes/fonts); Spec & Version sync (`SHELL_CACHE`, число путей, `APP_VERSION` ↔ заголовок спецификации); `node --check` для JS.
+
+
 
 

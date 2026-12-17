@@ -288,3 +288,11 @@ details.cab-fold[open] > .cab-fold-summary::after { transform: rotate(-135deg); 
 .comeback-text b { font: 700 14px var(--font-ui); color: var(--text); }
 .comeback-text span { font: 500 13px var(--font-ui); color: var(--text); }
 .comeback-text small { font: 400 11.5px/1.35 var(--font-ui); }
+
+
+/* ===== Release v2.5: «Слова в речи и письме» ===== */
+.output-card { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-card, 16px); border: 1px solid var(--border); background: var(--surface-raised); }
+.output-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.output-text b { font: 700 14px var(--font-ui); color: var(--text); }
+.output-text span { font: 500 13px var(--font-ui); color: var(--ai-ok, #4fd18b); }
+.output-text small { font: 400 11.5px/1.35 var(--font-ui); }

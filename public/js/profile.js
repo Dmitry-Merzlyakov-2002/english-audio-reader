@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS } from "./art.js";
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "2.4";
+export const APP_VERSION = "2.6";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -64,7 +64,7 @@ export function defaultProfile() {
     chaptersCompleted: [], booksCompleted: [], blurParagraphsRevealed: 0, loopOrShadowUses: 0, quickWarmupsDone: 0, leechesTamed: 0, nightListenSessions: 0,
     whiteDoorTriggered: false, themesTried: [], dailyDossier: { date: "", listenDone: false, srsDone: false, detailDone: false, detailKey: "" }, goldenDays: [],
     iceCubes: 0, iceCubeAwardedAtStreak: 0, frozenDates: [], unlockedRelics: {}, backfilled: false, leechKeys: [], pendingReveals: [], casesOpened: {}, shelfEffects: true, sound: { ...DEFAULT_SOUND },
-    lastActiveDate: "", comebackAwards: [], pendingComeback: null };
+    lastActiveDate: "", comebackAwards: [], pendingComeback: null, outputWordsUsed: [], outputSessionsDone: 0, fluencyRuns: [] };
 }
 const count = (v, max = 1e9) => Number.isFinite(Number(v)) ? Math.min(max, Math.max(0, Math.floor(Number(v)))) : 0;
 const uniqueStrings = (list, max, pattern) => [...new Set((Array.isArray(list) ? list : []).filter(x => typeof x === "string" && x && x.length < 200 && (!pattern || pattern.test(x))))].slice(-max);
@@ -74,6 +74,46 @@ function numberMap(raw, keyTest, keep, max = 1e8) {
   entries.sort((a, b) => a[0] < b[0] ? -1 : 1);
   return Object.fromEntries(keep ? entries.slice(-keep) : entries.slice(-500));
 }
+/* v2.5: Output (Speaking/Writing) и Fluency. Обратно совместимые необязательные поля. */
+export function normalizeOutputWords(list) {
+  const map = new Map();
+  for (const x of Array.isArray(list) ? list : []) {
+    if (!x || typeof x !== "object" || typeof x.lemma !== "string") continue;
+    const lemma = x.lemma.trim().toLocaleLowerCase("en").slice(0, 80); if (!lemma) continue;
+    const e = { lemma, cardKey: typeof x.cardKey === "string" ? x.cardKey.slice(0, 300) : "", lastUsedDate: DATE.test(x.lastUsedDate) ? x.lastUsedDate : "", count: Math.max(1, count(x.count, 1e6)) };
+    const ex = map.get(lemma);
+    if (!ex) map.set(lemma, e); else map.set(lemma, { lemma, cardKey: ex.cardKey || e.cardKey, lastUsedDate: ex.lastUsedDate > e.lastUsedDate ? ex.lastUsedDate : e.lastUsedDate, count: Math.max(ex.count, e.count) });
+  }
+  return [...map.values()].sort((a, b) => (a.lastUsedDate < b.lastUsedDate ? -1 : a.lastUsedDate > b.lastUsedDate ? 1 : 0)).slice(-500);
+}
+export function normalizeFluencyRuns(list) {
+  const seen = new Set(), out = [];
+  for (const x of Array.isArray(list) ? list : []) {
+    if (!x || typeof x !== "object" || !DATE.test(x.date)) continue;
+    const run = { date: x.date, bookId: typeof x.bookId === "string" ? x.bookId.slice(0, 120) : "", chapterIndex: count(x.chapterIndex, 1e5), words: count(x.words, 1e6), sec: count(x.sec, 86400), wpm: count(x.wpm, 5000) };
+    if (!run.words || !run.sec) continue;
+    const k = `${run.date}|${run.bookId}|${run.chapterIndex}|${run.wpm}`; if (seen.has(k)) continue; seen.add(k); out.push(run);
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).slice(-30);
+}
+/* Мутирует draft: учитывает слова, реально применённые в собственной речи/письме. */
+export function applyOutputUsage(draft, { lemmas = [], cardKeys = [] } = {}, today) {
+  const words = normalizeOutputWords(draft.outputWordsUsed), byLemma = new Map(words.map(w => [w.lemma, w]));
+  const uniq = [...new Set((lemmas || []).map(l => String(l || "").trim().toLocaleLowerCase("en")).filter(Boolean))];
+  uniq.forEach(lemma => {
+    const idx = (lemmas || []).findIndex(l => String(l || "").trim().toLocaleLowerCase("en") === lemma), ex = byLemma.get(lemma);
+    if (ex) { ex.count += 1; ex.lastUsedDate = today; if (!ex.cardKey) ex.cardKey = cardKeys[idx] || ""; }
+    else { const e = { lemma, cardKey: String(cardKeys[idx] || ""), lastUsedDate: today, count: 1 }; byLemma.set(lemma, e); words.push(e); }
+  });
+  draft.outputWordsUsed = normalizeOutputWords([...byLemma.values()]);
+  if (uniq.length) draft.outputSessionsDone = count(draft.outputSessionsDone, 1e9) + 1;
+  return draft;
+}
+export function applyFluencyRun(draft, run, today) {
+  draft.fluencyRuns = normalizeFluencyRuns([...(draft.fluencyRuns || []), { ...run, date: today }]);
+  return draft;
+}
+export const bestWpm = runs => (Array.isArray(runs) ? runs.reduce((m, r) => Math.max(m, Number(r?.wpm) || 0), 0) : 0);
 export const COMEBACK_GAP_DAYS = 5;
 function normalizeComeback(x) {
   if (!x || typeof x !== "object" || !DATE.test(x.date)) return null;
@@ -114,7 +154,8 @@ export function normalizeProfile(raw) {
     pendingReveals: uniqueStrings(v.pendingReveals, 60).filter(x => RELIC_IDS.includes(x) || /^case:case_[a-z]+$/.test(x)),
     casesOpened: Object.fromEntries(Object.entries(v.casesOpened && typeof v.casesOpened === "object" ? v.casesOpened : {}).filter(([k, t]) => /^case_[a-z]+$/.test(k) && Number.isFinite(Number(t)) && Number(t) > 0).map(([k, t]) => [k, Number(t)])),
     shelfEffects: v.shelfEffects !== false, sound: normalizeSound(v.sound),
-    lastActiveDate: DATE.test(v.lastActiveDate) ? v.lastActiveDate : "", comebackAwards: normalizeComebacks(v.comebackAwards), pendingComeback: normalizeComeback(v.pendingComeback)
+    lastActiveDate: DATE.test(v.lastActiveDate) ? v.lastActiveDate : "", comebackAwards: normalizeComebacks(v.comebackAwards), pendingComeback: normalizeComeback(v.pendingComeback),
+    outputWordsUsed: normalizeOutputWords(v.outputWordsUsed), outputSessionsDone: count(v.outputSessionsDone, 1e9), fluencyRuns: normalizeFluencyRuns(v.fluencyRuns)
   };
 }
 export function applyDelta(profile, delta) {
@@ -537,6 +578,31 @@ export class ProfileController {
       this.requestRender?.();
     }).catch(() => { this.activeMarked = ""; });
   }
+  recordOutputUsage(payload = {}) {
+    const lemmas = Array.isArray(payload.lemmas) ? payload.lemmas : [], cardKeys = Array.isArray(payload.cardKeys) ? payload.cardKeys : [];
+    if (!lemmas.length) return Promise.resolve(null);
+    const key = dayKey(this.now());
+    return this.store.update(draft => { const award = registerActiveDay(draft, key); applyOutputUsage(draft, { lemmas, cardKeys }, key); return award; }).then(({ result }) => {
+      if (result) { this.app.notify?.(`С возвращением! Пауза ${result.gapDays} дн. — и вы снова в деле`); this.store.update(draft => { draft.pendingComeback = null; }).catch(() => {}); }
+      this.activeMarked = key; this.scheduleEvaluate(); if (this.view === "profile") this.render();
+      return this.store.value;
+    });
+  }
+  recordFluencyRun(run = {}) {
+    const key = dayKey(this.now());
+    return this.store.update(draft => { const award = registerActiveDay(draft, key); applyFluencyRun(draft, run, key); return award; }).then(({ result }) => {
+      if (result) this.app.notify?.(`С возвращением! Пауза ${result.gapDays} дн.`);
+      this.activeMarked = key; if (this.view === "profile") this.render(); return this.store.value;
+    });
+  }
+  outputCard(p) {
+    const box = h("div", "output-card"); box.setAttribute("role", "group"); box.setAttribute("aria-label", "Слова в речи и письме");
+    const text = h("div", "output-text"); text.append(h("b", "", "Слова в речи и письме"));
+    const n = p.outputWordsUsed.length, m = p.outputSessionsDone;
+    if (n || m) text.append(h("span", "", `${n} ${plural(n, "слово", "слова", "слов")} · ${m} ${plural(m, "сессия", "сессии", "сессий")}`));
+    const best = bestWpm(p.fluencyRuns); if (best) text.append(h("small", "muted", `Лучший темп: ${best} слов/мин`));
+    box.append(text); return box;
+  }
   comebackBadge(p) {
     const n = p.comebackAwards.length, last = p.comebackAwards.slice(-3).reverse();
     const box = h("div", "comeback-badge"); box.setAttribute("role", "group"); box.setAttribute("aria-label", "Тропа не остыла");
@@ -724,6 +790,7 @@ Object.assign(ProfileController.prototype, {
       h("p", "muted small", "Освоено = интервал ≥ 90 дн. и ≥ 2 активных повтора (Cloze или На слух)."),
       h("p", "keeper-badge", `До Хранителя Озера: ${Math.min(m.rank.mastered, 10000)} / 10 000`));
     if (p.comebackAwards?.length) rank.append(this.comebackBadge(p));
+    if (p.outputWordsUsed?.length || p.fluencyRuns?.length) rank.append(this.outputCard(p));
     const dossier = h("section", "cabinet-card dossier-card"); dossier.append(h("p", "cabinet-eyebrow", "Досье дня"));
     const tasks = [[d.listenDone, "Слушание", "Прослушать 10 минут или дослушать главу"], [d.srsDone, "Память", "Пройти 5 карточек в тренажёре"], [d.detailDone, "Деталь дня", DETAILS[d.detailKey] || dossierDetail(this.now().getDay()).text]];
     const list = h("ul", "dossier-list");
@@ -941,6 +1008,7 @@ Object.assign(ProfileController.prototype, {
     audio?.addEventListener?.("shadowingchange", event => { const active = Boolean(event.detail?.active); if (active && !this.shadowActive) { this.bump("loopOrShadowUses"); this.markDetail("ear"); } this.shadowActive = active; });
     doc.addEventListener("ear:srschange", event => this.onSrsChange(event.detail));
     doc.addEventListener("ear:srsready", () => { this.snapshotCards(); this.scheduleEvaluate(); });
+    doc.addEventListener("ear:outputused", event => { this.recordOutputUsage(event.detail).catch(() => {}); });
     doc.addEventListener("ear:wordtap", () => this.markDetail("dictionary"));
     doc.addEventListener("ear:navigate", event => { this.view = event.detail?.view; this.syncShelfFx(); if (this.view === "profile") { this.scheduleEvaluate(); this.render(); this.scheduleReveal(); } });
     doc.addEventListener("ear:settingschange", event => {
@@ -990,6 +1058,7 @@ Object.assign(ProfileController.prototype, {
       meta: PROFILE_META, ready: this.ready, store: this.store, controller: this, get value() { return self.store.snapshot(); },
       model: () => self.model(), rank: () => rankFor(self.model().metrics.mastered), evaluate: () => self.evaluate(), render: () => self.render(),
       relics: () => RELICS.map(r => ({ ...r, unlockedAt: self.store.value.unlockedRelics[r.id] || 0 })), openRelic: id => self.openRelic(id), openStats: () => self.openStats(), openTV: () => self.openTV(),
+      recordOutputUsage: payload => self.recordOutputUsage(payload), recordFluencyRun: run => self.recordFluencyRun(run),
       flush: () => self.store.flush(), setSound: patch => self.setSound(patch), openPocket: o => self.openPocket(o), maybeReveal: () => self.maybeReveal(), cases: () => CASES.map(c => ({ ...c, ...caseProgress(c, self.store.value.unlockedRelics) }))
     };
   }
@@ -1009,6 +1078,8 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
+
 
 
 

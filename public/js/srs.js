@@ -379,6 +379,25 @@ const uniqArr=(a,b,max)=>[...new Set([...(Array.isArray(a)?a:[]),...(Array.isArr
 const maxMap=(a,b,keep=null,dateKeys=false)=>{const out={};for(const src of [a,b])if(plain(src))for(const [k,v]of Object.entries(src)){if(POLLUTION.has(k)||!Number.isFinite(Number(v))||Number(v)<=0)continue;out[k]=Math.max(out[k]||0,Number(v));}
   let e=Object.entries(out);if(keep){e=dateKeys?e.sort((x,y)=>x[0]<y[0]?-1:1).slice(-keep):e.sort((x,y)=>y[1]-x[1]).slice(0,keep);}return Object.fromEntries(e);};
 const minStampMap=(a,b)=>{const out={};for(const src of [a,b])if(plain(src))for(const [k,v]of Object.entries(src)){const t=Number(v);if(POLLUTION.has(k)||!Number.isFinite(t)||t<=0)continue;out[k]=k in out?Math.min(out[k],t):t;}return out;};
+export function mergeOutputWords(a,b){
+  const map=new Map();
+  for(const x of [...(Array.isArray(a)?a:[]),...(Array.isArray(b)?b:[])]){
+    if(!plain(x)||typeof x.lemma!=="string")continue;const lemma=x.lemma.trim().toLowerCase().slice(0,80);if(!lemma)continue;
+    const e={lemma,cardKey:typeof x.cardKey==="string"?x.cardKey.slice(0,300):"",lastUsedDate:DATE_RE.test(x.lastUsedDate)?x.lastUsedDate:"",count:Math.max(1,Math.floor(Number(x.count))||1)};
+    const ex=map.get(lemma);
+    map.set(lemma,ex?{lemma,cardKey:ex.cardKey||e.cardKey,lastUsedDate:ex.lastUsedDate>e.lastUsedDate?ex.lastUsedDate:e.lastUsedDate,count:Math.max(ex.count,e.count)}:e);
+  }
+  return [...map.values()].sort((x,y)=>x.lastUsedDate<y.lastUsedDate?-1:x.lastUsedDate>y.lastUsedDate?1:0).slice(-500);
+}
+export function mergeFluencyRuns(a,b){
+  const seen=new Set(),out=[];
+  for(const x of [...(Array.isArray(a)?a:[]),...(Array.isArray(b)?b:[])]){
+    if(!plain(x)||!DATE_RE.test(x.date))continue;
+    const r={date:x.date,bookId:typeof x.bookId==="string"?x.bookId.slice(0,120):"",chapterIndex:Math.max(0,Math.floor(Number(x.chapterIndex))||0),words:Math.max(0,Math.floor(Number(x.words))||0),sec:Math.max(0,Math.floor(Number(x.sec))||0),wpm:Math.max(0,Math.floor(Number(x.wpm))||0)};
+    if(!r.words||!r.sec)continue;const k=`${r.date}|${r.bookId}|${r.chapterIndex}|${r.wpm}`;if(seen.has(k))continue;seen.add(k);out.push(r);
+  }
+  return out.sort((x,y)=>x.date<y.date?-1:x.date>y.date?1:0).slice(-30);
+}
 export function mergeProfileValue(local,imported){
   const L=plain(local)?local:{},I=plain(imported)?imported:{};
   const maxN=f=>Math.max(0,Number(L[f])||0,Number(I[f])||0);
@@ -396,7 +415,9 @@ export function mergeProfileValue(local,imported){
     casesOpened:minStampMap(L.casesOpened,I.casesOpened),
     lastActiveDate:dates.length?dates[dates.length-1]:"",
     whiteDoorTriggered:L.whiteDoorTriggered===true||I.whiteDoorTriggered===true,backfilled:L.backfilled===true||I.backfilled===true,
-    pendingComeback:plain(L.pendingComeback)?L.pendingComeback:null};
+    pendingComeback:plain(L.pendingComeback)?L.pendingComeback:null,
+    outputWordsUsed:mergeOutputWords(L.outputWordsUsed,I.outputWordsUsed),outputSessionsDone:maxN("outputSessionsDone"),
+    fluencyRuns:mergeFluencyRuns(L.fluencyRuns,I.fluencyRuns)};
   for(const f of ["listenSecTotal","handsFreeSecTotal","blurParagraphsRevealed","loopOrShadowUses","quickWarmupsDone","leechesTamed","nightListenSessions"])out[f]=maxN(f);
   return out;
 }
@@ -710,6 +731,13 @@ export function createSRSService(app){
     },
     getIeltsPool(now=Date.now()){return ieltsPool(cards,now);},
     async updateNotes(key,patch){await ready;await serialize(async()=>{const c=await app.storage.get("srs_cards",key);if(!c)return;for(const f of ["note","confusable_with"])if(typeof patch[f]==="string")c[f]=patch[f].slice(0,4000);c.updated_at=Date.now();await app.storage.put("srs_cards",c);lastUndo=null;});await api.refresh();emit("ear:srschange",{action:"edit",key});},
+    /* v2.5: мягкий возврат слова из Output: due_at → сейчас, без обнуления stability/repetitions/истории. */
+    async flagOutputWeak(key){await ready;let changed=false;
+      await serialize(async()=>{const c=await app.storage.get("srs_cards",key);if(!c||c.status==="known")return;const now=Date.now();
+        if(c.fsrs_state==="new"||!Number.isFinite(c.due_at)||c.due_at<=now)return;
+        c.due_at=Math.min(c.due_at,now);c.updated_at=now;await app.storage.put("srs_cards",c);lastUndo=null;changed=true;});
+      if(changed){await api.refresh();emit("ear:srschange",{action:"edit",key});}
+      return changed;},
     async patchCard(key,patch){await ready;await serialize(async()=>{const c=await app.storage.get("srs_cards",key);if(!c)return;let sched=false;
       if(typeof patch.transfer_example==="string")c.transfer_example=patch.transfer_example.slice(0,300);
       for(const f of ["senses","contexts","alt_meanings"])if(Array.isArray(patch[f])){c[f]=patch[f].slice(0,50);sched=true;}
@@ -1356,6 +1384,7 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
 
 
 

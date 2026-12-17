@@ -47,3 +47,24 @@
 .ielts-anchor { margin: 6px 0; font: 600 14px/1.45 var(--font-ui); }
 .ielts-why { margin: 6px 0; padding-left: 18px; font: 500 13.5px/1.5 var(--font-ui); }
 @media (max-width: 380px) { .ielts-choices { grid-template-columns: 1fr; } .ielts-stem { font-size: 17px; } }
+
+
+/* ===== Release v2.5: Speaking 45s / Register Upgrade ===== */
+.ielts-tiles { grid-template-columns: 1fr; }
+.ielts-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.ielts-chipwrap { display: inline-flex; flex-direction: column; gap: 2px; }
+.ielts-chip { min-height: 44px; padding: 6px 14px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 14px var(--font-ui); }
+.ielts-chip-used { border-color: var(--ai-ok, #4fd18b); color: var(--ai-ok, #4fd18b); box-shadow: inset 0 0 0 1px var(--ai-ok, #4fd18b); }
+.ielts-chip-hint { padding: 0 6px; color: var(--muted); font: 500 12.5px var(--font-ui); }
+.ielts-chip-hint[hidden] { display: none; }
+.ielts-timer { align-items: center; }
+.ielts-timer > * { flex: 0 0 auto; }
+.ielts-clock { margin-right: auto; font: 700 22px var(--font-ui); font-variant-numeric: tabular-nums; }
+.ielts-textarea { width: 100%; box-sizing: border-box; min-height: 110px; resize: vertical; line-height: 1.5; }
+.ielts-drafts { margin-top: 16px; padding: 10px 12px; border-radius: var(--radius-card, 16px); border: 1px solid var(--border); background: var(--surface-raised); }
+.ielts-drafts summary { min-height: 44px; display: flex; align-items: center; font: 700 14px var(--font-ui); }
+.ielts-draft { padding: 6px 0; border-top: 1px solid var(--border); }
+
+
+/* ===== Release v2.6: статус подготовки пакета (профиль Deep) ===== */
+.ielts-status { min-height: 1.4em; overflow-wrap: anywhere; }

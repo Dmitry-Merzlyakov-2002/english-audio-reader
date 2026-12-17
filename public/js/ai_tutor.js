@@ -6,14 +6,16 @@ export const AI_KEYS_LS = "ear_ai_keys_v1";
 export const AI_DB_NAME = "ear_ai_cache_db";
 export const AI_DB_VERSION = 3;
 export const AI_STORES = Object.freeze(["blocks", "phrases", "recaps", "ielts_drills"]);
-export const DRILL_TYPES = Object.freeze(["collocation_cloze", "paraphrase_match"]);
+export const DRILL_TYPES = Object.freeze(["collocation_cloze", "paraphrase_match", "speaking_prompt", "register_upgrade"]);
 export const CS_TYPES = Object.freeze(["linking", "elision", "assimilation", "weak_form"]);
 export const SLOW_RATE = 0.8;
 export const SLOW_TAIL_MS = 80;
 export const LEVELS = Object.freeze(["B1", "B2", "C1", "C2"]);
 export const NOTE_TYPES = Object.freeze(["grammar", "idiom", "tone", "culture", "false_friend"]);
+export const REGISTER_TAGS = Object.freeze(["academic", "neutral", "spoken", "literary", "slang"]);
+export const REGISTER_LABELS = Object.freeze({ academic: "академ.", neutral: "нейтр.", spoken: "разг.", literary: "книжн.", slang: "сленг" });
 export const DEFAULT_MODELS = Object.freeze({
-  geminiMain: "gemini-4-hydrogen", groqMain: "openai/gpt-oss-120b",
+  geminiDeep: "gemini-4-neon", geminiMain: "gemini-4-hydrogen", groqMain: "openai/gpt-oss-120b",
   openrouterMain: "openrouter/free", geminiLite: "gemini-3.5-flash-lite"
 });
 /* v1.6: проверенные модели провайдеров для выпадающих списков (id + короткая пометка). */
@@ -40,6 +42,7 @@ const GEMINI_PRESETS = Object.freeze([
     { id: "gemma-4-31b-it", note: "открытая Gemma 4" }
   ].map(Object.freeze));
 export const MODEL_PRESETS = Object.freeze({
+  geminiDeep: GEMINI_PRESETS,
   geminiMain: GEMINI_PRESETS,
   geminiLite: GEMINI_PRESETS,
   groqMain: Object.freeze([
@@ -79,15 +82,24 @@ export const BLOCK_MAX_CHUNKS = 12;
 export const BLOCK_MAX_WORDS = 420;
 export const CONTEXT_CHUNKS = 4;
 export const CONTEXT_AFTER_CHUNKS = 2;
-export const REQUEST_TIMEOUT_MS = 28000;
+export const REQUEST_TIMEOUT_MS = 32000;
 /* v1.8: reasoning-модели Gemini получают больше времени в фоне; ping диагностики — короткий и отдельный. */
 export const HOLD_MAX_MS = 90000;
 export const PING_TIMEOUT_MS = 30000;
 export const PING_TIMEOUT_GEMINI_MS = 48000;
 export const PING_MAX_OUTPUT_TOKENS = 256;
 export const MAIN_ANALYSIS_TIMEOUT_MS = 70000;
-export const GEMINI_THINKING_MODES = Object.freeze(["fast", "balanced", "auto"]);
-export const THINKING_BUDGETS = Object.freeze({ fast: 0, balanced: 512 });
+/* v2.6: профиль deep — скрытые токены рассуждений не должны обрезать JSON, поэтому таймаут и лимиты токенов больше. */
+export const DEEP_ANALYSIS_TIMEOUT_MS = 105000;
+export const DEFAULT_TEMPERATURE = 0.3;
+export const MODEL_COOLDOWN_MS = 6 * 3600 * 1000;
+export const GEMINI_THINKING_MODES = Object.freeze(["fast", "balanced", "deep", "auto"]);
+export const THINKING_BUDGETS = Object.freeze({ fast: 0, balanced: 512, deep: 2048 });
+/* Профиль запроса: deep (IELTS, разбор фразы, проверки) использует «deep» thinking, если пользователь не выбрал «fast»/«auto». */
+export function effectiveThinking(profile = "fast", userMode = "balanced") {
+  if (userMode === "fast" || userMode === "auto") return userMode;
+  return profile === "deep" ? "deep" : "balanced";
+}
 export const THINKING_FALLBACK_BUDGET = 128;
 export const PREFETCH_AHEAD_VALUES = Object.freeze([1, 2, 3]);
 export const COOLDOWN_MS = 60000;
@@ -281,7 +293,7 @@ export const LEVEL_PROFILES = Object.freeze({
 
 export const CATEGORY_RULES = [
   "TWO SPECIAL CATEGORIES — hunt for them actively at every level:",
-  "type=\"culture\" (editor's cultural footnote): British everyday, education, legal and cultural realia, brands and places (Waitrose, cattle grid, A-levels, car-boot sale, pub quiz, Guy Fawkes, parish council…), puns and hidden references when the context does not explain them. Explain in 2–3 lively sentences, no encyclopedic filler.",
+  "type=\"culture\" (editor's cultural footnote): British everyday, education, legal and cultural realia, brands and places (Waitrose, cattle grid, A-levels, car-boot sale, pub quiz, Guy Fawkes, parish council…), puns and hidden references when the context does not explain them. Explain in 2–3 lively sentences (up to ~340 characters), no encyclopedic filler.",
   "type=\"false_friend\" (figurative meaning / false friends): familiar-looking words used in a rare, idiomatic or deceptive sense (actually, eventually, pretty, mean, settle, charge, sympathetic, accurate, fabric, trivial…) where a literal translation would distort the scene. Say what the word means HERE and what it does NOT mean."
 ].join("\n");
 
@@ -313,8 +325,9 @@ export function buildSystemPrompt({ level = "B2", explainLang = "ru", ignored = 
     mode === "block"
       ? `Find at most ${MAX_NOTES_PER_BLOCK} genuinely valuable items for this level in the TARGET BLOCK chunks. If there is nothing worthwhile, return {"notes": []}. Never invent items to fill space. Chunks under CONTEXT BEFORE and CONTEXT AFTER are only context for dialogue, jokes and references that cross block borders; every chunk_id in the output MUST be a chunk id from the TARGET BLOCK.`
       : "Analyse the single TARGET chunk in depth and return exactly one note in {\"notes\":[...]}. Always include contrast, xray when the sentence is longer than 18 words, simplify_en and pattern when a reusable frame exists. Dig into subtext, register and what a native speaker would feel here.",
-    (mode === "block" ? "BREVITY (background mode): hook ≤ 90 characters, explanation ≤ 220 characters, contrast ≤ 140 characters. No filler: exact quote → what it does in this line → what not to confuse it with → a short frame. Full X-ray, simplify and extended examples are only for the on-demand deep dive." : ""),
-    "Note schema: {chunk_id, quote (exact words from the chunk), type (grammar|idiom|tone|culture|false_friend), pattern_tag (snake_case id of the construction), priority (5..9 per the scale above), tone_tag? (one or two words), hook (short catchy title), explanation, contrast? (how a different wording would change meaning/tone), simplify_en? (A2/B1 paraphrase), xray?: {core, modifiers: []} (only for sentences longer than 18 words), pattern?: {template, examples_en: [1–2 fresh everyday examples, not from the book]}}.",
+    (mode === "block" ? "BREVITY (background mode): hook ≤ 90 characters, explanation ≤ 220 characters (type=culture may use up to 340 characters), contrast ≤ 140 characters. No filler: exact quote → what it does in this line → what not to confuse it with → a short frame. Full X-ray, simplify and extended examples are only for the on-demand deep dive." : ""),
+    "QUOTE RULE: quote MUST be a verbatim, continuous substring of the TARGET chunk text — copy it character by character; never paraphrase, never join words from different chunks, never repair punctuation or spelling.",
+    "Note schema: {chunk_id, quote (verbatim continuous substring of the chunk), type (grammar|idiom|tone|culture|false_friend), pattern_tag (snake_case id of the construction), priority (5..9 per the scale above), tone_tag? (one or two words), hook (short catchy title), explanation, contrast? (how a different wording would change meaning/tone), simplify_en? (A2/B1 paraphrase), xray?: {core, modifiers: []} (only for sentences longer than 18 words), pattern?: {template, examples_en: [2 fresh examples that are NOT from the book: 1 natural spoken + 1 neutral/academic usable in IELTS]}, register_tag? (academic|neutral|spoken|literary|slang — the register of the quoted item itself; use literary for archaic or bookish wording and slang for informal slang, so the learner does not carry them into IELTS Writing)}.",
     ru
       ? "LANGUAGE: simplify_en, pattern.template and pattern.examples_en MUST be in English. hook, explanation, contrast and tone_tag MUST be in Russian."
       : "LANGUAGE: write every field in English (learner is C1–C2).",
@@ -384,6 +397,8 @@ export function sanitizeNote(raw, allowedIds = null) {
   const prio = Math.round(Number(raw.priority));
   if (!NOTE_TYPES.includes(type) || !hook || !explanation || !pattern_tag || !Number.isFinite(prio)) return null;
   const note = { chunk_id, quote: str(raw.quote, 240), type, pattern_tag, priority: Math.min(10, Math.max(1, prio)), hook, explanation };
+  const reg = str(raw.register_tag, 20).toLowerCase();
+  if (REGISTER_TAGS.includes(reg)) note.register_tag = reg;
   const tone = str(raw.tone_tag, 60), contrast = str(raw.contrast, 500), simplify = str(raw.simplify_en, 300);
   if (tone) note.tone_tag = tone;
   if (contrast) note.contrast = contrast;
@@ -477,13 +492,19 @@ export function loadCooldowns(storage = globalThis.localStorage, now = Date.now(
   } catch { /* повреждённое хранилище игнорируем */ }
   return { out, kinds };
 }
-export const LINK_ORDER = Object.freeze(["gemini", "groq", "openrouter", "geminiLite"]);
+export const LINK_ORDER_FAST = Object.freeze(["gemini", "groq", "openrouter", "geminiLite"]);
+export const LINK_ORDER_DEEP = Object.freeze(["geminiDeep", "gemini", "groq", "openrouter", "geminiLite"]);
+export const LINK_ORDER = LINK_ORDER_FAST;
+export const linkOrderFor = profile => (profile === "deep" ? LINK_ORDER_DEEP : LINK_ORDER_FAST);
 export function buildLinks(keys, models) {
   const e = expandKeys(keys), links = [];
   const add = (id, provider, model, list) => list.forEach((key, index) => {
     const hash = keyHash(key);
-    links.push({ id, provider, model, key, index, keyHash: hash, cooldownKey: `${id === "geminiLite" ? "geminiLite" : provider}:${hash}` });
+    links.push({ id, provider, model, key, index, keyHash: hash, cooldownKey: `${id === "geminiLite" || id === "geminiDeep" ? id : provider}:${hash}` });
   });
+  /* geminiDeep: тот же пул ключей, но отдельный cooldownKey; при совпадении модели с geminiMain дубль не создаётся. */
+  const deep = String(models.geminiDeep || "").trim();
+  if (deep && deep !== String(models.geminiMain || "").trim()) add("geminiDeep", "gemini", deep, e.gemini);
   add("gemini", "gemini", models.geminiMain, e.gemini);
   add("groq", "groq", models.groqMain, e.groq);
   add("openrouter", "openrouter", models.openrouterMain, e.openrouter);
@@ -515,6 +536,7 @@ export function resolveThinkingConfig(mode = "balanced", override = null, model 
   if (override === "min") return { thinkingBudget: THINKING_FALLBACK_BUDGET };
   if (mode === "fast") return { thinkingBudget: THINKING_BUDGETS.fast };
   if (mode === "balanced") return { thinkingBudget: THINKING_BUDGETS.balanced };
+  if (mode === "deep") return { thinkingBudget: THINKING_BUDGETS.deep };
   return null;
 }
 export const isAuthKeyError = text => /API_KEY_INVALID|INVALID_API_KEY|API key not valid|key not valid|permission[\s_]denied/i.test(String(text || ""));
@@ -522,7 +544,8 @@ export const isThinkingError = text => /thinking(?:config|budget)?/i.test(String
 
 export function buildRequest(link, system, user, opts = {}) {
   if (link.provider === "gemini") {
-    const generationConfig = { responseMimeType: "application/json", temperature: 0.3 };
+    const temperature = Number.isFinite(opts.temperature) ? Math.min(2, Math.max(0, opts.temperature)) : DEFAULT_TEMPERATURE;
+    const generationConfig = { responseMimeType: "application/json", temperature };
     const thinking = resolveThinkingConfig(opts.thinking, opts.thinkingOverride, link.model);
     if (thinking) generationConfig.thinkingConfig = thinking;
     if (Number.isFinite(opts.maxOutputTokens) && opts.maxOutputTokens > 0) generationConfig.maxOutputTokens = Math.floor(opts.maxOutputTokens);
@@ -536,8 +559,10 @@ export function buildRequest(link, system, user, opts = {}) {
       }) }
     };
   }
-  const body = { model: link.model, temperature: 0.3, messages: [{ role: "system", content: system }, { role: "user", content: user }] };
+  const temperature = Number.isFinite(opts.temperature) ? Math.min(2, Math.max(0, opts.temperature)) : DEFAULT_TEMPERATURE;
+  const body = { model: link.model, temperature, messages: [{ role: "system", content: system }, { role: "user", content: user }] };
   if (link.provider === "groq") body.response_format = { type: "json_object" };
+  if (Number.isFinite(opts.maxOutputTokens) && opts.maxOutputTokens > 0) body.max_tokens = Math.floor(opts.maxOutputTokens);
   return {
     url: link.provider === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions",
     init: { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${link.key}` }, body: JSON.stringify(body) }
@@ -557,12 +582,12 @@ export function extractText(link, data) {
 }
 
 export class ProviderChain {
-  constructor({ getKeys, getModels, fetchImpl, now = () => Date.now(), timeoutMs = REQUEST_TIMEOUT_MS, mainTimeoutMs = MAIN_ANALYSIS_TIMEOUT_MS, getThinking = () => DEFAULT_AI.geminiThinking, onAttempt = null, cooldownMs = COOLDOWN_MS, authCooldownMs = COOLDOWN_AUTH_MS }) {
+  constructor({ getKeys, getModels, fetchImpl, now = () => Date.now(), timeoutMs = REQUEST_TIMEOUT_MS, mainTimeoutMs = MAIN_ANALYSIS_TIMEOUT_MS, deepTimeoutMs = DEEP_ANALYSIS_TIMEOUT_MS, getThinking = () => DEFAULT_AI.geminiThinking, onAttempt = null, cooldownMs = COOLDOWN_MS, authCooldownMs = COOLDOWN_AUTH_MS }) {
     this.getKeys = getKeys; this.getModels = getModels; this.fetchImpl = fetchImpl || ((...a) => globalThis.fetch(...a));
     this.now = now; this.timeoutMs = timeoutMs; this.cooldownMs = cooldownMs; this.authCooldownMs = authCooldownMs;
     const loaded = loadCooldowns(globalThis.localStorage, this.now());
     this.cooldown = loaded.out; this.cooldownKinds = loaded.kinds; this.rr = new Map();
-    this.mainTimeoutMs = mainTimeoutMs; this.getThinking = getThinking; this.onAttempt = onAttempt;
+    this.mainTimeoutMs = mainTimeoutMs; this.deepTimeoutMs = deepTimeoutMs; this.getThinking = getThinking; this.onAttempt = onAttempt;
     this.thinkingOverride = new Map(); this.noThinkingModels = new Set(); this.current = null;
     this.lastOk = null; this.lastError = null;
   }
@@ -585,8 +610,9 @@ export class ProviderChain {
   }
 
   async callLink(link, system, user, signal, opts = {}) {
-    const timeoutMs = opts.timeoutMs ?? (link.id === "gemini" ? this.mainTimeoutMs : this.timeoutMs);
-    const mode = opts.thinking ?? this.getThinking();
+    const deepProfile = opts.profile === "deep";
+    const timeoutMs = opts.timeoutMs ?? (link.id === "geminiDeep" ? this.deepTimeoutMs : link.id === "gemini" ? (deepProfile ? this.deepTimeoutMs : this.mainTimeoutMs) : this.timeoutMs);
+    const mode = opts.thinking ?? effectiveThinking(opts.profile || "fast", this.getThinking());
     const controller = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
@@ -596,7 +622,7 @@ export class ProviderChain {
       let override = link.provider === "gemini" ? (this.noThinkingModels.has(link.model) ? "none" : (this.thinkingOverride.get(link.model) || null)) : null;
       let probing = false;
       for (let attempt = 0; ; attempt++) {
-        const { url, init } = buildRequest(link, system, user, { thinking: mode, thinkingOverride: override, maxOutputTokens: opts.maxOutputTokens });
+        const { url, init } = buildRequest(link, system, user, { thinking: mode, thinkingOverride: override, maxOutputTokens: opts.maxOutputTokens, temperature: opts.temperature });
         const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
         /* Модель запоминается как «без thinking» только после того, как повтор без thinkingConfig не вернул HTTP 400. */
         if (probing) {
@@ -623,11 +649,11 @@ export class ProviderChain {
   }
 
   /* Каскад: все ключи Gemini Main → Groq → OpenRouter → Gemini Lite. Cooldown привязан к конкретному ключу. */
-  async run({ system, user, validate, signal, timeoutMs, thinking, maxOutputTokens }) {
+  async run({ system, user, validate, signal, timeoutMs, thinking, maxOutputTokens, temperature, profile = "fast" }) {
     const links = this.links();
     if (!links.length) throw new AiError("Нет API-ключей", 0);
     let last = null;
-    for (const group of LINK_ORDER) {
+    for (const group of linkOrderFor(profile)) {
       const list = links.filter(l => l.id === group);
       if (!list.length) continue;
       const start = (this.rr.get(group) || 0) % list.length;
@@ -638,7 +664,7 @@ export class ProviderChain {
         this.current = { provider: link.provider, model: link.model, link: link.id, since: t0 };
         try { this.onAttempt?.(this.current); } catch { /* UI не должен ломать запрос */ }
         try {
-          const text = await this.callLink(link, system, user, signal, { timeoutMs, thinking, maxOutputTokens });
+          const text = await this.callLink(link, system, user, signal, { timeoutMs, thinking, maxOutputTokens, temperature, profile });
           const result = validate ? validate(text) : text;
           this.rr.set(group, (idx + 1) % list.length);
           this.current = null; this.lastOk = { provider: link.provider, model: link.model, link: link.id, at: this.now(), ms: this.now() - t0 };
@@ -648,6 +674,7 @@ export class ProviderChain {
           if (error?.name === "AbortError") throw error;
           this.lastError = { provider: link.provider, model: link.model, link: link.id, status: error?.status || 0, message: String(error?.message || error).slice(0, 160), raw: error?.raw || "", timeoutMs: error?.timeoutMs || 0, at: this.now() };
           if (error?.status === 429) { const c = classify429(error.detail || error.raw, error.retryAfter, this.now(), link.provider); this.setCooldown(link.cooldownKey, this.now() + c.ms, c.kind); }
+          else if (link.id === "geminiDeep" && (error?.status === 404 || (error?.status === 403 && error?.authKey !== true))) this.setCooldown(link.cooldownKey, this.now() + MODEL_COOLDOWN_MS, "model");
           else if (error?.status === 401 || error?.status === 403 || error?.authKey === true) this.setCooldown(link.cooldownKey, this.now() + this.authCooldownMs, "auth");
           last = error;
         }
@@ -903,7 +930,8 @@ export function sanitizeConnected(raw) {
     items.push({ type, fragment, ipa: str(it.ipa, 120), note });
   }
   if (!connected_text || !items.length) return null;
-  return { connected_text, items: items.slice(0, 5) };
+  const stress_words = (Array.isArray(raw.stress_words) ? raw.stress_words : []).map(w => str(w, 40)).filter(Boolean).slice(0, 8);
+  return stress_words.length ? { connected_text, items: items.slice(0, 5), stress_words } : { connected_text, items: items.slice(0, 5) };
 }
 export function parseConnectedJson(text) {
   const data = JSON.parse(extractJsonText(text));
@@ -916,7 +944,8 @@ export function buildConnectedSystemPrompt({ explainLang = "ru" } = {}) {
   return [
     "You are a British English phonetics coach. Return ONLY one JSON object, no prose, no markdown.",
     "Describe how the TARGET sentence is actually pronounced in natural connected British speech (RP / Modern RP), not citation forms.",
-    "Schema: {\"connected_text\": the sentence with visible markup (pick‿it‿up, nex(t) day, did‿you → /dɪdʒu/), \"items\": [2 to 5 objects {type: linking|elision|assimilation|weak_form, fragment, ipa: /.../, note: one short line}]}.",
+    "Schema: {\"connected_text\": the sentence with visible markup (pick‿it‿up, nex(t) day, did‿you → /dɪdʒu/), \"items\": [1 to 4 genuine phenomena {type: linking|elision|assimilation|weak_form, fragment, ipa: /.../, note: one short line}], \"stress_words\": [the key content words that carry sentence stress, in order]}.",
+    "Never invent assimilation or elision if the sentence is short; only list real Modern RP phenomena. If the sentence has fewer real phenomena, return fewer items.",
     "type meanings: linking = sounds joined across words; elision = a sound dropped; assimilation = a sound changes under a neighbour; weak_form = function word reduced (schwa etc).",
     explainLang === "en" ? "Write note in English." : "Write note in Russian; connected_text, fragment and ipa stay in English/IPA."
   ].join("\n");
@@ -997,7 +1026,7 @@ export function pickRecapTargets({ cards = [], notes = [], bookId, chapterId, ma
 export function buildRecapTaskPrompts({ level, digest, targets }) {
   return {
     system: ["You are an English speaking coach. Return ONLY one JSON object, no markdown.",
-      `Learner level: ${level}. Ask ONE short, lively question about the plot of the chapter digest that can be answered in 2–3 English sentences. The question must be in English.`,
+      `Learner level: ${level}. Ask ONE short analytical question in the style of IELTS Speaking Part 3 about the chapter digest (why did it happen / how does a character feel or change / what might happen if…), not a plain recall of facts. It must be answerable in 2–4 English sentences and be written in English.`,
       "Schema: {\"question\": string, \"target_words\": [2-3 words or sentence frames the learner should try to use]}.",
       targets.length ? `Prefer these targets if they fit: ${targets.join(", ")}.` : "Choose 2–3 useful words/frames from the digest."].join("\n"),
     user: `CHAPTER DIGEST:\n${digest}\n\nReturn JSON.`
@@ -1011,7 +1040,8 @@ export function buildRecapReviewPrompts({ level, explainLang, digest, question, 
       "Schema: {\"praise\": [1-2 specific things done well], \"native_version\": how a native speaker would say it (natural, not formal), \"fixes\": [0-3 of {original, better, reason}], \"useful_pattern\"?: {template, examples_en: [2 items]}}.",
       ru ? "LANGUAGE: praise and fixes[].reason in Russian; native_version, fixes[].original/better, useful_pattern in English."
         : "LANGUAGE: everything in English.",
-      "Never invent errors; if the answer is fine, fixes may be empty."].join("\n"),
+      "Never invent errors; if the answer is fine, fixes may be empty. Each fixes[].original MUST be an exact, continuous substring of the learner's answer.",
+      "Do NOT give any IELTS band score, grade or numeric rating anywhere in the output. Judge word choice, collocations and naturalness; be specific and brief."].join("\n"),
     user: `CHAPTER DIGEST:\n${digest}\n\nQUESTION: ${question}\nTARGETS: ${targets.join(", ")}\nLEARNER ANSWER:\n${answer}\n\nReturn JSON.`
   };
 }
@@ -1022,8 +1052,9 @@ export function sanitizeRecapTask(raw) {
   const words = (Array.isArray(raw.target_words) ? raw.target_words : []).map(w => str(w, 60)).filter(Boolean).slice(0, 4);
   return question && words.length ? { question, target_words: words } : null;
 }
-export function sanitizeRecapReview(raw) {
+export function sanitizeRecapReview(raw, answer = null) {
   if (!isObj(raw)) return null;
+  const haystack = typeof answer === "string" && answer.trim() ? answer.replace(/\s+/g, " ").toLocaleLowerCase() : null;
   const native_version = str(raw.native_version, 800);
   if (!native_version) return null;
   const praiseSrc = Array.isArray(raw.praise) ? raw.praise : (raw.praise ? [raw.praise] : []);
@@ -1031,7 +1062,7 @@ export function sanitizeRecapReview(raw) {
   for (const f of Array.isArray(raw.fixes) ? raw.fixes : []) {
     if (!isObj(f)) continue;
     const original = str(f.original, 300), better = str(f.better, 300);
-    if (original && better) fixes.push({ original, better, reason: str(f.reason, 300) });
+    if (original && better && (!haystack || haystack.includes(original.replace(/\s+/g, " ").toLocaleLowerCase()))) fixes.push({ original, better, reason: str(f.reason, 300) });
   }
   const review = { praise: praiseSrc.map(p => str(p, 320)).filter(Boolean).slice(0, 2), native_version, fixes: fixes.slice(0, 3) };
   if (isObj(raw.useful_pattern) && str(raw.useful_pattern.template, 140)) {
@@ -1044,8 +1075,8 @@ export function parseRecapTask(text) {
   const v = sanitizeRecapTask(JSON.parse(extractJsonText(text)));
   if (!v) throw new AiParseError("Нет вопроса в ответе."); return v;
 }
-export function parseRecapReview(text) {
-  const v = sanitizeRecapReview(JSON.parse(extractJsonText(text)));
+export function parseRecapReview(text, answer = null) {
+  const v = sanitizeRecapReview(JSON.parse(extractJsonText(text)), answer);
   if (!v) throw new AiParseError("Нет разбора ответа."); return v;
 }
 export function sanitizeRecapRecord(r) {
@@ -1055,7 +1086,7 @@ export function sanitizeRecapRecord(r) {
   if (!m || !task) return null;
   const rec = { key: r.key, book_id: m[1], chapter_id: m[2], level: m[3], task, answer: str(r.answer, 1200),
     created_at: Number.isFinite(r.created_at) ? r.created_at : Date.now(), updated_at: Number.isFinite(r.updated_at) ? r.updated_at : Date.now() };
-  const review = sanitizeRecapReview(r.review); if (review) rec.review = review;
+  const review = sanitizeRecapReview(r.review, rec.answer); if (review) rec.review = review;
   if (r.explain_lang === "en" || r.explain_lang === "ru") rec.explain_lang = r.explain_lang;
   return rec;
 }
@@ -1131,6 +1162,7 @@ export function buildSceneSystemPrompt({ explainLang = "ru" } = {}) {
     "You help a reader who returns to an audiobook after a long break. Return ONLY one JSON object: {\"summary\": string}.",
     "Using ONLY the preceding chunks, write 1–2 short, clear sentences reminding what is happening in the scene right now: who is present, what they are doing or discussing.",
     "NO spoilers: never speculate about or reveal anything beyond the given text. No quotes, no lists.",
+    "Keep character names exactly as written in the book text: never translate, transliterate or alter them.",
     explainLang === "en" ? "Write the summary in simple English." : "Write the summary in Russian."
   ].join("\n");
 }
@@ -1150,7 +1182,7 @@ export function buildSceneUserPrompt(chunks, chunkIndex) {
 /* v2.4: записи IELTS-тренажёра (ielts_drills). Только белый список полей, без ключей и личных заметок. */
 export function sanitizeDrillRecord(r) {
   if (!isObj(r) || typeof r.key !== "string" || r.key.length > 300) return null;
-  const m = r.key.match(/^drill:(collocation_cloze|paraphrase_match):(.+):v1$/);
+  const m = r.key.match(/^drill:(collocation_cloze|paraphrase_match|speaking_prompt|register_upgrade):(.+):v1$/);
   if (!m || r.type !== m[1] || !isObj(r.payload)) return null;
   let size = 0; try { size = JSON.stringify(r.payload).length; } catch { return null; }
   if (size > 8000) return null;
@@ -1366,7 +1398,8 @@ export function buildPracticePrompts({ level = "B2", explainLang = "ru", templat
       "You are a strict but kind English tutor. Return ONLY one JSON object, no prose, no markdown.",
       `Learner level: ${level}. The learner wrote ONE own sentence using the frame given. Judge only that sentence.`,
       'Schema: {"verdict": "natural" | "bookish" | "error", "good": "one short line about what works", "fix": "one minimal targeted correction (quote the fragment and the better version) or empty string if natural"}.',
-      "Do NOT rewrite the whole thought. Do NOT give any IELTS band score or numeric grade.",
+      "Explicitly judge register fit: does the sentence sound natural in speech, or too bookish / bureaucratic (verdict \"bookish\")? A grammatical error means \"error\".",
+      "In fix, quote the exact problematic fragment copied verbatim from the learner sentence, then the better version. Do NOT rewrite the whole thought. Do NOT give any IELTS band score or numeric grade.",
       ru ? '"good" and "fix" explanations MUST be in Russian; English fragments stay in English.' : '"good" and "fix" MUST be in English.'
     ].join("\n"),
     user: `FRAME: ${str(template, 140)}\nORIGINAL QUOTE (context): ${str(quote, 240)}\nLEARNER SENTENCE: ${str(sentence, 400)}`
@@ -1395,6 +1428,19 @@ export function dictationErrorKind(code) {
 }
 /* v2.2: единый адаптер диктовки. attachDictation(btn, input, { lang, continuous, onState, onText, dialogEl, status, win, maxMs }).
    Старая форма attachDictation({ textarea, button, status }) тоже поддерживается. Экспортируется как earApp.aiTutor.attachDictation. */
+/* v2.5: Android Chrome в continuous-режиме нередко повторяет уже финализированный текст внутри следующего сегмента:
+   если новый сегмент начинается с предыдущего, предыдущий заменяется, а не дописывается. */
+export function joinTranscripts(parts) {
+  const out = [];
+  for (const raw of parts || []) {
+    const seg = String(raw || "").trim(); if (!seg) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.length >= 4 && seg.toLocaleLowerCase().startsWith(prev.toLocaleLowerCase())) out[out.length - 1] = seg;
+    else if (prev && seg.length >= 4 && prev.toLocaleLowerCase().endsWith(seg.toLocaleLowerCase())) continue;
+    else out.push(seg);
+  }
+  return out.join(" ");
+}
 export function attachDictation(arg1, arg2, arg3 = {}) {
   let btn = arg1, input = arg2, opts = arg3 || {};
   if (arg1 && typeof arg1.addEventListener !== "function" && (arg1.button || arg1.textarea)) { opts = arg1; btn = arg1.button; input = arg1.textarea; }
@@ -1433,8 +1479,9 @@ export function attachDictation(arg1, arg2, arg3 = {}) {
     r.lang = lang; r.interimResults = true; r.continuous = continuous;
     r.onresult = e => {
       if (mySession !== session) return;
-      let t = "";
-      for (let i = 0; i < e.results.length; i++) t += e.results[i][0]?.transcript || "";
+      const segs = [];
+      for (let i = 0; i < e.results.length; i++) segs.push(e.results[i][0]?.transcript || "");
+      const t = continuous ? joinTranscripts(segs) : segs.join("");
       if (t.trim()) noSpeech = 0;
       input.value = cap(base + t.replace(/^\s+/, ""));
       input.dispatchEvent(new Event("input"));
@@ -1498,6 +1545,7 @@ function renderNote(app, note, ctx, { onIgnore, onPractice, onDispose } = {}) {
   const top = $el("div", "ai-note-top");
   top.append($el("span", "ai-badge", TYPE_LABELS[note.type] || note.type));
   if (note.tone_tag) top.append($el("span", "ai-tone", "◔ " + note.tone_tag));
+  if (note.register_tag) { const rg = $el("span", "ai-register", REGISTER_LABELS[note.register_tag] || note.register_tag); rg.dataset.register = note.register_tag; rg.title = "Регистр"; top.append(rg); }
   card.append(top, $el("h3", "ai-note-hook", note.hook));
   if (note.quote) {
     const q = $el("blockquote", "ai-quote");
@@ -1551,7 +1599,11 @@ function renderNote(app, note, ctx, { onIgnore, onPractice, onDispose } = {}) {
     add.addEventListener("click", async () => {
       if (!app.dictionary?.saveCard || !ctx.chunk) return app.notify("Словарь недоступен.");
       add.disabled = true;
-      try { await app.dictionary.saveCard(buildIeltsCard(note, ctx)); done(); }
+      try {
+        const card = buildIeltsCard(note, ctx), risky = note.register_tag === "literary" || note.register_tag === "slang";
+        if (risky) { card.tags = [...new Set([...(card.tags || []), "register_" + note.register_tag])]; app.notify(note.register_tag === "slang" ? "Это сленг: в IELTS Writing Task 2 лучше нейтральный вариант." : "Это книжный оборот: в IELTS Writing Task 2 он может звучать неестественно."); }
+        await app.dictionary.saveCard(card); done();
+      }
       catch (error) { add.disabled = false; app.notify("Не удалось сохранить: " + error.message); }
     });
     b.append(add);
@@ -1741,7 +1793,7 @@ export function installAiTutor(app) {
     const p = buildPracticePrompts({ level: store.options.level, explainLang: store.options.explainLang, template: note.pattern?.template, quote: note.quote, sentence });
     const scope = beginScope("practice");
     try {
-      const res = await manualRun({ system: p.system, user: p.user, validate: parsePracticeReview, signal: scope.signal });
+      const res = await manualRun({ system: p.system, user: p.user, validate: parsePracticeReview, signal: scope.signal, profile: "deep", maxOutputTokens: 2048 });
       if (!scope.alive()) throw Object.assign(new Error("Проверка отменена."), { name: "AbortError" });
       return res.result;
     } finally { if (scopes.get("practice") === scope) scopes.delete("practice"); }
@@ -2035,7 +2087,7 @@ export function installAiTutor(app) {
     refreshers.push(() => { lang.value = o().explainLang; });
     body.append(row("Язык объяснений", lang));
     const think = $el("select"); think.id = "ai-gemini-thinking";
-    for (const [v, t] of [["fast", "Быстро — без рассуждений (budget 0)"], ["balanced", "Сбалансированно — budget 512 (по умолчанию)"], ["auto", "Авто — решает модель"]]) { const op = $el("option", undefined, t); op.value = v; think.append(op); }
+    for (const [v, t] of [["fast", "Быстро — без рассуждений (budget 0)"], ["balanced", "Сбалансированно — budget 512 (по умолчанию)"], ["deep", "Глубоко — budget 2048 для IELTS и разбора фразы"], ["auto", "Авто — решает модель"]]) { const op = $el("option", undefined, t); op.value = v; think.append(op); }
     think.addEventListener("change", () => store.update({ geminiThinking: think.value }));
     refreshers.push(() => { think.value = o().geminiThinking; });
     body.append(row("Рассуждения Gemini", think), $el("p", "muted small", "Если модель не принимает бюджет рассуждений (HTTP 400), приложение само повторит запрос без него и запомнит это до перезапуска."));
@@ -2071,7 +2123,7 @@ export function installAiTutor(app) {
     body.append(consentLine, consentBtn);
     const models = $el("details", "ai-models"); models.append($el("summary", undefined, "Модели и порядок резерва"));
     const mInputs = {}, mSelects = {}, accountModels = { gemini: [], groq: [] };
-    const SLOT_PROVIDER = { geminiMain: "gemini", geminiLite: "gemini", groqMain: "groq", openrouterMain: "openrouter" };
+    const SLOT_PROVIDER = { geminiDeep: "gemini", geminiMain: "gemini", geminiLite: "gemini", groqMain: "groq", openrouterMain: "openrouter" };
     const fillSelect = k => {
       const sel = mSelects[k], current = (mInputs[k].value || "").trim();
       const ids = mergeModelOptions(MODEL_PRESETS[k].map(p => p.id), accountModels[SLOT_PROVIDER[k]] || []);
@@ -2084,7 +2136,7 @@ export function installAiTutor(app) {
       sel.value = ids.includes(current) ? current : CUSTOM_MODEL_VALUE;
     };
     const saveModel = (k, value) => store.update(cur => ({ models: { ...cur.models, [k]: value || DEFAULT_MODELS[k] } }));
-    for (const [k, t] of [["geminiMain", "1. Gemini (основная)"], ["groqMain", "2. Groq"], ["openrouterMain", "3. OpenRouter"], ["geminiLite", "4. Gemini Lite (в последнюю очередь)"]]) {
+    for (const [k, t] of [["geminiDeep", "0. Gemini Deep — сложные задачи и IELTS"], ["geminiMain", "1. Gemini (основная)"], ["groqMain", "2. Groq"], ["openrouterMain", "3. OpenRouter"], ["geminiLite", "4. Gemini Lite (в последнюю очередь)"]]) {
       const i = $el("input", "ai-model-input"); i.type = "text"; i.spellcheck = false; i.placeholder = "ID модели"; mInputs[k] = i;
       i.setAttribute("autocapitalize", "off"); i.setAttribute("autocorrect", "off");
       const sel = $el("select", "ai-model-select"); sel.id = "ai-model-select-" + k; sel.setAttribute("aria-label", t + ": выбрать модель"); mSelects[k] = sel;
@@ -2142,6 +2194,7 @@ export function installAiTutor(app) {
       const names = { gemini: "Gemini", groq: "Groq", openrouter: "OpenRouter" }, pool = expandKeys(keys), items = [], report = [];
       const plan = [];
       for (const p of ["gemini", "groq", "openrouter"]) pool[p].forEach((key, i) => plan.push({ id: p, provider: p, model: o().models[p + "Main"], key, label: `${names[p]} #${i + 1}` }));
+      if (pool.gemini[0] && o().models.geminiDeep && o().models.geminiDeep !== o().models.geminiMain) plan.unshift({ id: "geminiDeep", provider: "gemini", model: o().models.geminiDeep, key: pool.gemini[0], label: "Gemini Deep" });
       if (pool.gemini[0]) plan.push({ id: "geminiLite", provider: "gemini", model: o().models.geminiLite, key: pool.gemini[0], label: "Gemini Lite" });
       if (!plan.length) items.push($el("li", "bad", "Нет ключей"));
       for (const link of plan) {
@@ -2149,6 +2202,7 @@ export function installAiTutor(app) {
         const li = $el("li", r.ok ? "ok" : "bad", `${link.label} · ${link.model}: ${r.label}`);
         if (r.raw) li.append($el("div", "ai-diag-raw", "Ответ API: " + r.raw));
         if (r.hint) li.append($el("div", "muted small", r.hint));
+        if (link.id === "geminiDeep" && !r.ok && (r.status === 404 || r.status === 403)) li.append($el("div", "muted small", "Модель Gemini Deep пока не открыта на этом аккаунте: каскад автоматически использует Gemini Main (gemini-4-hydrogen), пауза Deep — 6 часов."));
         if (r.suggestions?.length) li.append($el("div", "muted small", "Доступные flash-модели: " + r.suggestions.join(", ")));
         report.push({ label: link.label, model: link.model, ok: r.ok, text: r.label, raw: r.raw, hint: r.hint, suggestions: r.suggestions });
         items.push(li); result.replaceChildren(...items);
@@ -2359,7 +2413,7 @@ export function installAiTutor(app) {
         busy = true; check.disabled = retry.disabled = true; retry.hidden = true; status.textContent = "Проверяю…";
         try {
           const p = buildRecapReviewPrompts({ level: level(), explainLang: lang(), digest: buildChapterDigest(chapter.chunks), question: rec.task.question, targets: rec.task.target_words, answer });
-          const res = await manualRun({ system: p.system, user: p.user, validate: parseRecapReview });
+          const res = await manualRun({ system: p.system, user: p.user, validate: text => parseRecapReview(text, answer), profile: "deep", maxOutputTokens: 4096 });
           rec = await cache.putRecap({ ...rec, answer, review: res.result, explain_lang: lang() });
           if (alive()) { status.textContent = ""; renderReview(result, rec.review); }
         } catch (e) { if (alive()) { status.textContent = "Не удалось проверить: " + (e.message || e); retry.hidden = false; } }
@@ -2421,7 +2475,7 @@ export function installAiTutor(app) {
         if (!online()) throw new Error("Нет сети, а в кэше разбора ещё нет.");
         const res = await manualRun({
           system: buildSystemPrompt({ level: o.level, explainLang: o.explainLang, ignored: [], mode: "phrase" }),
-          user: buildPhraseUserPrompt(chapter.chunks, ci, wordText), signal: scope.signal,
+          user: buildPhraseUserPrompt(chapter.chunks, ci, wordText), signal: scope.signal, profile: "deep", maxOutputTokens: 6144,
           validate: text => {
             const n = parseAiJson(text, { allowedIds: new Set([chunk.id]), max: 1 });
             if (!n.length) throw new AiParseError("Пустой разбор");
@@ -2454,6 +2508,8 @@ export function installAiTutor(app) {
   function renderConnected(holder, cs, chunk) {
     const text = $el("p", "ai-cs-text", cs.connected_text); text.lang = "en";
     const ul = $el("ul", "ai-cs-items");
+    let stress = null;
+    if (cs.stress_words?.length) { stress = $el("p", "ai-cs-stress"); stress.lang = "en"; stress.append($el("span", "ai-cs-stress-label", "Ударные слова: "), document.createTextNode(cs.stress_words.join(" · "))); }
     for (const it of cs.items) {
       const li = $el("li", "ai-cs-item"); li.dataset.type = it.type;
       const frag = $el("strong", "ai-cs-frag", it.fragment); frag.lang = "en";
@@ -2470,7 +2526,7 @@ export function installAiTutor(app) {
       catch (e) { app.notify("Не удалось воспроизвести: " + e.message); }
       const poll = setInterval(() => { if (!slow.active || !play.isConnected) { clearInterval(poll); reset(); } }, 200);
     });
-    holder.replaceChildren(text, ul, play);
+    holder.replaceChildren(...[text, stress, ul, play].filter(Boolean));
   }
   async function analyseConnected(holder, payload) {
     const out = $el("div", "ai-phrase-out"); holder.replaceChildren(out);
@@ -2529,26 +2585,28 @@ export function installAiTutor(app) {
     hasKeys: () => hasAnyKey(keys), attachDictation,
     ieltsCache: { listDrills: () => cache.listDrills(), putDrills: items => cache.putDrills(items), deleteDrill: key => cache.deleteDrill(key), clearDrills: () => cache.clearDrills() },
     /* v2.4: публичный JSON-шлюз (каскад провайдеров, cooldown, счётчик, согласие, пауза фона). */
-    async callJson({ system, user, timeoutMs, signal, maxTokens } = {}) {
+    async callJson({ system, user, timeoutMs, signal, maxTokens, profile = "deep", temperature, thinking } = {}) {
       if (!String(system || "").trim() || !String(user || "").trim()) throw new AiError("Пустой запрос к ИИ.", 0);
       if (!hasAnyKey(keys)) throw new AiError("Добавьте API-ключ в настройках ИИ.", 0);
       if (!online()) throw new AiError("Нет сети.", 0);
       const t0 = Date.now();
-      const res = await manualRun({ system, user, signal, timeoutMs, maxOutputTokens: maxTokens, validate: text => { try { return JSON.parse(extractJsonText(text)); } catch { throw new AiParseError("Ответ ИИ не JSON."); } } });
+      const res = await manualRun({ system, user, signal, timeoutMs, maxOutputTokens: maxTokens, profile: profile === "fast" ? "fast" : "deep", temperature, thinking, validate: text => { try { return JSON.parse(extractJsonText(text)); } catch { throw new AiParseError("Ответ ИИ не JSON."); } } });
       return { data: res.result, provider: res.provider, model: res.model, ms: Date.now() - t0 };
     },
     /* v2.1: один короткий новый пример для тренажёра переноса (кэшируется в карточке вызывающим кодом). */
-    async generateTransferExample({ lemma, meaning = "", pos = "" } = {}) {
+    async generateTransferExample({ lemma, meaning = "", pos = "", avoidContext = "" } = {}) {
       const word = String(lemma || "").trim().slice(0, 80);
       if (!word) throw new AiError("Нет слова для примера.", 0);
       if (!store.options.enabled) throw new AiError("ИИ-репетитор выключен.", 0);
       if (!hasAnyKey(keys)) throw new AiError("Добавьте API-ключ в настройках ИИ.", 0);
       if (!online()) throw new AiError("Нет сети.", 0);
       const res = await manualRun({
-        system: ["You write one short natural English example sentence for a language learner (level B2–C1).",
-          "Use the target word EXACTLY in the given base form (or its regular inflection), in the given meaning. 8–22 words, no translation, no explanations.",
+        system: ["You write one natural English example sentence for a language learner (level B2–C1).",
+          "Use the target word EXACTLY in the given base form (or its regular inflection), in the given meaning. 10–20 words, no translation, no explanations.",
+          "Make the context rich and disambiguating: a reader who does not see the target word must be able to infer which meaning is meant (critical for polysemous words and homonyms). Do not reuse the situation, nouns or wording of the AVOID sentence.",
           'Return ONLY a JSON object of the form {"sentence": "..."} — valid JSON, nothing else.'].join("\n"),
-        user: `Target word: ${word}\nMeaning (Russian): ${String(meaning).slice(0, 120)}\nPart of speech: ${String(pos).slice(0, 20) || "any"}\n\nReturn JSON: {"sentence": "..."}`,
+        user: `Target word: ${word}\nMeaning (Russian): ${String(meaning).slice(0, 120)}\nPart of speech: ${String(pos).slice(0, 20) || "any"}${avoidContext ? `\nAVOID (do not resemble): ${String(avoidContext).slice(0, 300)}` : ""}\n\nReturn JSON: {"sentence": "..."}`,
+        profile: "fast", maxOutputTokens: 1024,
         validate: text => parseTransferJson(text, word)
       });
       return res.result;
@@ -2604,6 +2662,8 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
+
 
 
 

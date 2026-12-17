@@ -237,3 +237,10 @@
 .ai-consent-ok { background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); border: 1px solid transparent; }
 .ai-consent-no { background: var(--surface-raised, var(--surface)); color: var(--text); border: 1px solid var(--border); }
 .ai-consent-status { overflow-wrap: anywhere; }
+
+
+/* ===== Release v2.6: бейдж регистра и фразовое ударение ===== */
+.ai-register { display: inline-block; padding: 1px 8px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--border); background: var(--surface); color: var(--muted); font: 600 11.5px/1.5 var(--font-ui); white-space: nowrap; }
+.ai-register[data-register="literary"], .ai-register[data-register="slang"] { border-color: var(--ai-false_friend); color: var(--ai-false_friend); }
+.ai-cs-stress { margin: 6px 0; font: 500 14px/1.45 var(--font-ui); color: var(--text); overflow-wrap: anywhere; }
+.ai-cs-stress-label { color: var(--muted); font-weight: 600; }
