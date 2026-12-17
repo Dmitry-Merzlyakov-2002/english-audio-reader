@@ -95,6 +95,7 @@ export function scheduleCard(raw,rating,settings={},now=Date.now(),trainingMode=
   if(rating==="again"){
     next.fsrs_state=long||c.fsrs_state==="relearning"?"relearning":"learning";
     next.step_index=0;ms=steps[0]*MINUTE;
+    if(long)next.active_passes=0;
     if(long)next.stability=Math.max(.1,c.stability*(.3+.2*retrievability(c,now)));
   }else if(!long){
     if(rating==="easy"||(rating==="good"&&((c.fsrs_state!=="new"&&c.step_index>=steps.length-1)||steps.length===1))){
@@ -115,6 +116,58 @@ export function scheduleCard(raw,rating,settings={},now=Date.now(),trainingMode=
   if(success&&next.fsrs_state==="review"&&next.stability>=90&&next.active_passes>=2){next.fsrs_state="mastered";ms=clamp(ms/DAY,120,365)*DAY;}
   next.interval_days=ms/DAY;next.due_at=Math.round(now+ms);next.stage_index=next.step_index;
   return next;
+}
+const SCHEDULE_FIELDS=["status","fsrs_state","due_at","stability","difficulty","step_index","repetitions","lapses","consecutive_good","active_passes"];
+export function sameSchedule(a,b){if(!a||!b||a.updated_at!==b.updated_at)return false;return SCHEDULE_FIELDS.every(f=>a[f]===b[f]);}
+export function senseSlug(text){return String(text||"").normalize("NFKC").toLocaleLowerCase("ru").replace(/[^\p{L}\p{N}]+/gu,"-").replace(/^-+|-+$/g,"").slice(0,40)||"sense";}
+export function senseCardKey(lemma,meaning){return `card:${keyText(lemma)}::${senseSlug(meaning)}`;}
+const stripAccents=s=>String(s||"").normalize("NFD").replace(/\u0301/g,"").normalize("NFC");
+export function normalizeRu(s){return stripAccents(s).toLocaleLowerCase("ru").replace(/ё/g,"е").replace(/\([^)]*\)/g," ").replace(/\s+/g," ").trim();}
+export function splitMeanings(text){return String(text||"").split(/[,;\/]/).map(normalizeRu).map(x=>x.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"")).filter(Boolean);}
+export function extractAltMeanings(ruCore,limit=12){const out=[];for(const m of splitMeanings(ruCore)){if(m.length<2||m.length>40||out.includes(m))continue;out.push(m);if(out.length>=limit)break;}return out;}
+function lev(a,b){const n=a.length,m=b.length;if(!n)return m;if(!m)return n;let p=Array.from({length:m+1},(_,j)=>j);for(let i=1;i<=n;i++){const c=[i];for(let j=1;j<=m;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]!==b[j-1]));p=c;}return p[m];}
+const ruMatch=(x,y)=>x===y||(Math.min(x.length,y.length)>=5&&lev(x,y)<=1);
+const normEn=s=>String(s||"").normalize("NFKC").toLocaleLowerCase("en").replace(/[’‘ʼ]/g,"'").replace(/\s+/g," ").trim().replace(/our\b/g,"or").replace(/ise\b/g,"ize").replace(/ising\b/g,"izing").replace(/ised\b/g,"ized").replace(/tre\b/g,"ter").replace(/bre\b/g,"ber");
+export function checkMeaningAnswer(userInput,card,{activeSense=null,direction="ru"}={}){
+  if(direction==="en"){
+    const u=normEn(userInput);if(!u)return {status:"miss",expected:card.lemma||""};
+    const forms=[card.lemma,card.surface,activeSense?.lemma,...(card.synonyms_en||[])].filter(Boolean).map(normEn);
+    if(forms.includes(u))return {status:"exact"};
+    if(forms.some(f=>Math.min(f.length,u.length)>=4&&lev(f,u)<=1))return {status:"close",expected:card.lemma};
+    return {status:"miss",expected:card.lemma};
+  }
+  const answers=splitMeanings(userInput);const target=activeSense?.meaning_ru||card.translation||"";const targets=splitMeanings(target);
+  const all=[...(card.senses||[]).map(s=>({m:s.meaning_ru,list:splitMeanings(s.meaning_ru)})),{m:card.translation,list:splitMeanings(card.translation)},...(card.alt_meanings||[]).map(a=>({m:a,list:[normalizeRu(a)]}))];
+  if(answers.some(a=>targets.some(t=>ruMatch(a,t))))return {status:"exact"};
+  for(const a of answers)for(const o of all)if(o.list.some(t=>ruMatch(a,t)))return {status:"other_sense",matched:o.m,target};
+  const known=[...new Set([target,...(card.senses||[]).map(s=>s.meaning_ru),card.translation].filter(Boolean))];
+  return {status:"miss",target,all:known};
+}
+const normCtx=s=>String(s||"").replace(/\s+/g," ").trim().toLocaleLowerCase("en");
+export function isMature(card){return int(card.repetitions)>=3||num(card.stability)>=7||num(card.interval_days)>=7;}
+export function pickTransferContext(card){
+  const base={context:card.context||"",context_ru:card.context_ru||"",transfer:false,audio:null};
+  if(!isMature(card))return base;
+  const cur=normCtx(card.context);
+  const ok=t=>{const x=String(t||"");return x.trim()&&normCtx(x)!==cur&&makeCloze({...card,context:x}).matched;};
+  const cands=[...(card.contexts||[]).map(c=>({...c})),...(card.senses||[]).filter(s=>s.context).map(s=>({context:s.context,context_ru:s.context_ru,book_id:s.book_id,chapter_id:s.chapter_id,chunk_id:s.chunk_id,audio_start_ms:s.audio_start_ms,audio_end_ms:s.audio_end_ms}))];
+  for(const c of cands)if(ok(c.context))return {context:c.context,context_ru:c.context_ru||"",transfer:true,audio:c.audio_end_ms>c.audio_start_ms?{book_id:c.book_id,chapter_id:c.chapter_id,chunk_id:c.chunk_id,audio_start_ms:c.audio_start_ms,audio_end_ms:c.audio_end_ms}:null};
+  if(ok(card.en_example))return {context:card.en_example,context_ru:"",transfer:true,audio:null};
+  if(ok(card.transfer_example))return {context:card.transfer_example,context_ru:"",transfer:true,audio:null};
+  return base;
+}
+export function contextLabel(p){return p.transfer?"Новый контекст (перенос)":"Контекст из книги";}
+export function addSenseToCard(card,{meaning_ru,context,context_ru,book_id,chapter_id,chunk_id,audio_start_ms,audio_end_ms},now=Date.now()){
+  const c={...card};
+  if(meaning_ru){c.senses=[...(c.senses||[]),{id:senseSlug(meaning_ru)+"-"+now.toString(36),meaning_ru,context,context_ru,book_id,chapter_id,chunk_id,audio_start_ms,audio_end_ms,source:"manual"}].slice(0,20);c.alt_meanings=extractAltMeanings([...(c.alt_meanings||[]),meaning_ru].join(", "));}
+  if(context&&normCtx(context)!==normCtx(c.context)&&!(c.contexts||[]).some(x=>normCtx(x.context)===normCtx(context)))c.contexts=[...(c.contexts||[]),{context,context_ru,book_id,chapter_id,chunk_id,audio_start_ms,audio_end_ms,added_at:now}].slice(0,20);
+  c.updated_at=now;return c;
+}
+export function contrastPair(card,cards){
+  const t=keyText(card.confusable_with);let other=null;
+  if(t)other=cards.find(c=>c.key!==card.key&&keyText(c.lemma)===t)||{lemma:card.confusable_with,virtual:true};
+  else{const pool=cards.filter(c=>c.key!==card.key&&c.status!=="known"&&(!card.pos||c.pos===card.pos));let best=null,bd=1e9;for(const c of pool){const d=lev(keyText(card.lemma),keyText(c.lemma));if(d<bd){bd=d;best=c;}}if(best&&bd<=3)other=best;}
+  return other?{a:card,b:other}:null;
 }
 export function initialGridPatch(){return null;}
 export function deckMatches(c,deck="Все слова"){
@@ -219,8 +272,9 @@ export function validateBackup(input){
       }
       if(store==="progress"&&(r.book_id!==r.key||!Number.isInteger(r.chapter_index)||r.chapter_index<0||!finiteNonnegative(r.current_time_ms)||!finiteNonnegative(r.updated_at)))throw Error("Неверный прогресс");
       if(store==="bookmarks"&&typeof r.book_id!=="string")throw Error("Неверная закладка");
+      if(store==="bookmarks"&&r.inboxStatus!==undefined&&!["pending","done"].includes(r.inboxStatus))throw Error("Неверный inboxStatus");
       if(store==="srs_cards"){
-        if(!r.key.startsWith("card:")||typeof r.lemma!=="string"||!r.lemma.trim()||!finiteNonnegative(r.due_at)||!finiteNonnegative(r.updated_at))throw Error("Неверная SRS-карточка");
+        if(!/^card:[^\s].*/.test(r.key)||typeof r.lemma!=="string"||!r.lemma.trim()||!finiteNonnegative(r.due_at)||!finiteNonnegative(r.updated_at))throw Error("Неверная SRS-карточка");
         if(r.status!==undefined&&!["active","known"].includes(r.status))throw Error("Неверный status");
         r.status=r.status||"active";
         if(r.fsrs_state!==undefined&&!["new","learning","review","relearning","mastered"].includes(r.fsrs_state))throw Error("Неверный fsrs_state");
@@ -230,7 +284,9 @@ export function validateBackup(input){
         if(r.difficulty!==undefined&&(!Number.isFinite(r.difficulty)||r.difficulty<1||r.difficulty>10))throw Error("Неверная сложность");
         if(r.zipf!==undefined&&r.zipf!==null&&(!Number.isFinite(r.zipf)||r.zipf<0||r.zipf>10))throw Error("Неверная частотность");
         if(r.tags!==undefined&&(!Array.isArray(r.tags)||r.tags.some(t=>typeof t!=="string")))throw Error("Неверные теги");
-        for(const f of ["translation","surface","ipa","ipa_us","pos","context","context_ru","note","book_id","chapter_id","chunk_id","en_def","en_example","confusable_with"])if(r[f]!==undefined&&typeof r[f]!=="string")throw Error("Неверный текст: "+f);
+        for(const f of ["translation","surface","ipa","ipa_us","pos","context","context_ru","note","book_id","chapter_id","chunk_id","en_def","en_example","confusable_with","transfer_example"])if(r[f]!==undefined&&typeof r[f]!=="string")throw Error("Неверный текст: "+f);
+        if(r.alt_meanings!==undefined&&(!Array.isArray(r.alt_meanings)||r.alt_meanings.length>50||r.alt_meanings.some(t=>typeof t!=="string")))throw Error("Неверные alt_meanings");
+        for(const f of ["senses","contexts"])if(r[f]!==undefined&&(!Array.isArray(r[f])||r[f].length>50||r[f].some(x=>!plain(x)||(f==="senses"?typeof x.meaning_ru!=="string":typeof x.context!=="string"))))throw Error("Неверный список: "+f);
       }
       return r;
     });
@@ -495,11 +551,15 @@ export function createSRSService(app){
     },
     async undoLast(){await ready;let restored;
       await serialize(async()=>{if(!lastUndo)throw Error("Нет оценки для отмены");const undo=lastUndo,current=await app.storage.get("srs_cards",undo.raw.key);
-        if(JSON.stringify(current)!==JSON.stringify(undo.after))throw Error("Карточка изменилась после оценки; отмена недоступна");
+        if(!sameSchedule(current,undo.after))throw Error("Карточка изменилась после оценки; отмена недоступна");
         await saveState(undo.raw,undo.options);restored=clone(undo.raw);lastUndo=null;
       });await api.refresh();emit("ear:srschange",{action:"undo",key:restored.key,card:restored});return restored;
     },
     async updateNotes(key,patch){await ready;await serialize(async()=>{const c=await app.storage.get("srs_cards",key);if(!c)return;for(const f of ["note","confusable_with"])if(typeof patch[f]==="string")c[f]=patch[f].slice(0,4000);c.updated_at=Date.now();await app.storage.put("srs_cards",c);lastUndo=null;});await api.refresh();emit("ear:srschange",{action:"edit",key});},
+    async patchCard(key,patch){await ready;await serialize(async()=>{const c=await app.storage.get("srs_cards",key);if(!c)return;let sched=false;
+      if(typeof patch.transfer_example==="string")c.transfer_example=patch.transfer_example.slice(0,300);
+      for(const f of ["senses","contexts","alt_meanings"])if(Array.isArray(patch[f])){c[f]=patch[f].slice(0,50);sched=true;}
+      if(sched){c.updated_at=Date.now();lastUndo=null;}await app.storage.put("srs_cards",c);});await api.refresh();emit("ear:srschange",{action:"edit",key});},
     async enrichCardsFromDict(onProgress=()=>{}){
       if(enrichTask)return enrichTask;
       const task=(async()=>{await api.refresh();const needed=cards.filter(c=>c.zipf==null||!c.en_def||!c.en_example||!c.ipa_us).map(c=>c.key);let done=0,updated=0,failed=0;
@@ -579,6 +639,14 @@ export function mountSRS(container,app,service){
     (globalThis.requestAnimationFrame||(f=>setTimeout(f,16)))(()=>{bar.style.strokeDashoffset=ringOffset(done,target,circ).toFixed(2);});
     return svg;
   }
+  let walkCount=0;
+  const refreshWalk=async()=>{if(!alive)return;try{const n=Number(await app.learning?.walkQueueCount?.())||0;if(n!==walkCount){walkCount=n;renderHome();}}catch{}};
+  const onWalk=()=>{void refreshWalk();};
+  function contrastPairs(){const o=service.options,seen=new Set(),out=[];
+    for(const c of service.cards){if(c.status==="known")continue;if(!(int(c.lapses)>=o.leechThreshold||c.confusable_with))continue;const p=contrastPair(c,service.cards);if(!p)continue;
+      const id=[p.a.key,p.b.key||("virtual:"+keyText(p.b.lemma))].sort().join("|");if(seen.has(id))continue;seen.add(id);out.push(p);}
+    return out;}
+  function startL1L2(){return startStudy(selectedDeck,"day").then(()=>{if(!session||!session.queue.length)return;mode="l1_to_l2";renderStudy();});}
   function renderHome(){
     if(!alive)return;updateBadge();if(activeView!=="home"||study.open||hfDialog.open||ewaDialog.open)return;
     const o=service.options,now=Date.now(),date=dayKey(),done=o.history[date]||0,all=service.getDeckStats(now),todayAll=all[0];
@@ -610,12 +678,16 @@ export function mountSRS(container,app,service){
     const modes=node("section",undefined,"srs-modes"),carousel=node("div",undefined,"srs-carousel");carousel.setAttribute("aria-label","Режимы тренировки");
     const swipeSub=o.gradeMode==="classic"?"Классика":"Тиндер";
     const MODES=[["👆","Свайпы",swipeSub,()=>startStudy(selectedDeck,sess)],["🎯","1 из 4","Quiz EWA",()=>startEwa("quiz")],["🧩","Пары","Memento EWA",()=>startEwa("pairs")],
-      ["🔤","Собери слово","Wordcraft EWA",()=>startEwa("word")],["👂","На слух","Audio-First",()=>startAudioFirst()],["🎧","Hands-free","Аудиоповтор",()=>startHF({deck:selectedDeck})]];
+      ["🔤","Собери слово","Wordcraft EWA",()=>startEwa("word")],["👂","На слух","Audio-First",()=>startAudioFirst()],["🔁","L1 → L2","Вспомни слово",()=>startL1L2()],["🎧","Hands-free","Аудиоповтор",()=>startHF({deck:selectedDeck})]];
     for(const [icon,name,sub,fn]of MODES){const b=button("",fn,"srs-mode-tile");b.append(node("span",icon,"srs-mode-icon"),node("strong",name),node("small",sub));carousel.append(b);}
     modes.append(carousel);
     const bar=node("div",undefined,"srs-hub-actions");
     bar.append(button("+ Добавить слово",()=>showForm(),"srs-hub-add"),button("Управление ⋯",showManage,"srs-hub-manage"));
-    home.replaceChildren(hero,seg,counts,modes,bar);
+    const extras=[];
+    if(walkCount>0)extras.push(button(`🎧 Разобрать с прогулки · ${walkCount}`,()=>{if(app.learning?.openWalkQueue)app.learning.openWalkQueue();else app.notify("Учебный слой ещё загружается.");},"srs-walk-card"));
+    const cpairs=contrastPairs();
+    if(cpairs.length){const ct=button(`Различение похожих (${cpairs.length})`,()=>runContrast(cpairs),"srs-contrast-tile");ct.id="srs-contrasts-v21";extras.push(ct);}
+    home.replaceChildren(hero,...extras,seg,counts,modes,bar);
   }
   function startAudioFirst(){
     return startStudy(selectedDeck,"day").then(()=>{
@@ -683,36 +755,51 @@ export function mountSRS(container,app,service){
       end.append(stack);study.replaceChildren(makeTop(""),end);return;
     }
     const c=migrateCard(current),stage=studyStage(c,mode,service.options),cardKey=c.key;
-    session.startedAt=Date.now();let revealed=false,answerMs=null,typed="";
+    const L1=stage==="l1_to_l2",ACT=stage==="active"||L1;
+    const pc=ACT?pickTransferContext(c):{context:c.context||"",context_ru:c.context_ru||"",transfer:false,audio:null};
+    const ce=ACT?{...c,context:pc.context||c.context||"",context_ru:pc.transfer?(pc.context_ru||""):(c.context_ru||""),...(pc.transfer?(pc.audio||{book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0}):{})}:c;
+    const activeSense=(c.senses||[]).find(s=>s.context&&s.context===pc.context)||null;
+    session.startedAt=Date.now();let revealed=false,answerMs=null,typed="",typedRu="";
     const counts={new:0,learning:0,review:0};for(const key of session.queue){const q=byKey.get(key);counts[q.fsrs_state==="new"?"new":["learning","relearning"].includes(q.fsrs_state)?"learning":"review"]++;}
     const top=makeTop(`🔵 ${counts.new} · 🔴 ${counts.learning} · 🟢 ${counts.review} · ${minutesLabel(estimateMinutes(session.queue.length,o))}`,true);
-    const modeSelect=node("select");modeSelect.setAttribute("aria-label","Режим этой сессии");for(const [v,t]of [["auto","Авто-усложнение"],["passive","Пассив"],["active","Актив"],["audio","На слух"]]){const x=node("option",t);x.value=v;modeSelect.append(x);}modeSelect.value=mode;
-    modeSelect.addEventListener("change",()=>{mode=modeSelect.value;renderStudy();if(mode==="audio")void audioCard(c);});
+    const modeSelect=node("select");modeSelect.setAttribute("aria-label","Режим этой сессии");for(const [v,t]of [["auto","Авто-усложнение"],["passive","Пассив"],["active","Актив"],["audio","На слух"],["l1_to_l2","L1 → L2"]]){const x=node("option",t);x.value=v;modeSelect.append(x);}modeSelect.value=mode;
+    modeSelect.addEventListener("change",()=>{mode=modeSelect.value;renderStudy();if(mode==="audio")void audioCard(ce);});
     const wrap=node("div",undefined,"srs-card-wrap"),body=node("section",undefined,"srs-study-card");
     const stampGood=node("span","ПОМНЮ","srs-stamp srs-stamp-good"),stampAgain=node("span","СНОВА","srs-stamp srs-stamp-again");
-    body.append(node("div",undefined,"srs-card-meta"));body.firstChild.append(zipfNode(c.zipf),node("span",stage==="passive"?"Пассив":stage==="active"?"Актив":"На слух","srs-stage"));
+    body.append(node("div",undefined,"srs-card-meta"));body.firstChild.append(zipfNode(c.zipf),node("span",stage==="passive"?"Пассив":stage==="active"?"Актив":L1?"L1 → L2":"На слух","srs-stage"));
     if(session.repeat)body.append(node("p","Закрепляем ещё раз","srs-muted"));
     const front=node("div",undefined,"srs-front"),back=node("section",undefined,"srs-answer"),grades=node("footer",undefined,"srs-grades");back.hidden=true;
-    const sound=node("div",undefined,"srs-actions");sound.append(button("🔊 Только слово",()=>audioCard(c,{onlyWord:true})));
-    const srcBadge=node("span","Источник звука: TTS","srs-audio-source");sound.append(srcBadge);audioBadge=srcBadge;const hasBookRange=c.book_id&&Number.isFinite(c.audio_start_ms)&&Number.isFinite(c.audio_end_ms)&&c.audio_end_ms>c.audio_start_ms&&c.audio_start_ms>=0;let bookPhrase=null;
-    if(hasBookRange){const bookButton=button("🎧 Из книги",()=>audioCard(c));bookButton.hidden=true;sound.append(bookButton);bookPhrase=button("🎧 Услышать фразу из книги",()=>audioCard(c),"srs-audio-big");bookPhrase.hidden=true;app.storage.getAudio(c.book_id).then(a=>{if(alive&&study.open&&session?.queue[0]===cardKey&&a?.file){bookButton.hidden=false;bookPhrase.hidden=false;}}).catch(()=>{});}
-    const wordEl=node("h2",c.lemma,"srs-word"),ipaEl=node("p",[c.ipa,c.ipa_us?"US "+c.ipa_us:""].filter(Boolean).join(" · "),"srs-ipa"),ctxText=c.context||c.en_example||"",ctxEl=node("p",ctxText,"srs-context");
+    const sound=node("div",undefined,"srs-actions");sound.append(button("🔊 Только слово",()=>audioCard(ce,{onlyWord:true})));
+    const srcBadge=node("span","Источник звука: TTS","srs-audio-source");sound.append(srcBadge);audioBadge=srcBadge;const hasBookRange=ce.book_id&&Number.isFinite(ce.audio_start_ms)&&Number.isFinite(ce.audio_end_ms)&&ce.audio_end_ms>ce.audio_start_ms&&ce.audio_start_ms>=0;let bookPhrase=null;
+    if(hasBookRange){const bookButton=button("🎧 Из книги",()=>audioCard(ce));bookButton.hidden=true;sound.append(bookButton);bookPhrase=button("🎧 Услышать фразу из книги",()=>audioCard(ce),"srs-audio-big");bookPhrase.hidden=true;app.storage.getAudio(ce.book_id).then(a=>{if(alive&&study.open&&session?.queue[0]===cardKey&&a?.file){bookButton.hidden=false;bookPhrase.hidden=false;}}).catch(()=>{});}
+    const wordEl=node("h2",c.lemma,"srs-word"),ipaEl=node("p",[c.ipa,c.ipa_us?"US "+c.ipa_us:""].filter(Boolean).join(" · "),"srs-ipa"),ctxText=ce.context||c.en_example||"",ctxEl=node("p",ctxText,"srs-context");
     ipaEl.hidden=!ipaEl.textContent;ctxEl.hidden=!ctxText;let clozeEl=null,promptKind="";
     if(stage==="passive")front.append(wordEl,ipaEl,ctxEl,sound);
     else if(stage==="active"){
-      const prompt=activePrompt(c);promptKind=prompt.kind;wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;clozeEl=node("p",prompt.text,"srs-cloze");
+      const prompt=activePrompt(ce);promptKind=prompt.kind;wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;clozeEl=node("p",prompt.text,"srs-cloze");
       front.append(wordEl,ipaEl,node("p",prompt.kind==="cloze"?"Восстановите пропуск":prompt.kind==="definition"?"Which word fits this meaning?":"Вспомните английское слово","srs-muted"),clozeEl,ctxEl);
       const hint=node("p",`${Array.from(prompt.answer)[0]||""}… · ${Array.from(prompt.answer).length} символов`,"srs-muted");hint.hidden=true;front.append(button("Подсказка (1-я буква)",()=>{hint.hidden=false;}),hint);if(bookPhrase)front.append(bookPhrase,srcBadge);
+    }else if(L1){
+      wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;
+      const meaning=activeSense?.meaning_ru||c.translation||"Перевод не заполнен",cz=makeCloze(ce),ask=node("div",undefined,"srs-l1");
+      ask.append(node("h2",meaning,"srs-l1-meaning"));if(c.pos)ask.append(node("p",c.pos,"srs-l1-pos"));if(cz.matched)ask.append(node("p",cz.text,"srs-cloze"));
+      const hintDef=node("p",c.en_def?makeCloze({...c,context:c.en_def}).text:"Нет английского определения.","srs-muted"),hint1=node("p",`${Array.from(c.lemma)[0]||""}… · ${Array.from(c.lemma).length} символов`,"srs-muted");hintDef.hidden=true;hint1.hidden=true;
+      front.append(ask,button("Подсказка (EN определение, без слова)",()=>{hintDef.hidden=false;}),hintDef,button("1-я буква",()=>{hint1.hidden=false;}),hint1);
     }else{
       wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;
-      front.append(node("h2","Узнайте на слух","srs-audio-prompt"),node("p","1. Послушай и вспомни смысл/слово → 2. Проверь себя","srs-muted srs-audio-steps"),button("🎧 Послушать снова",()=>audioCard(c),"srs-audio-big"),button("0.75× Медленнее",()=>audioCard(c,{rate:.75})),sound,button("Подсказка (показать написание)",()=>{wordEl.hidden=false;}),wordEl,ipaEl,ctxEl,button("Стоп",stopStudyAudio));
+      front.append(node("h2","Узнайте на слух","srs-audio-prompt"),node("p","1. Послушай и вспомни смысл/слово → 2. Проверь себя","srs-muted srs-audio-steps"),button("🎧 Послушать снова",()=>audioCard(ce),"srs-audio-big"),button("0.75× Медленнее",()=>audioCard(ce,{rate:.75})),sound,button("Подсказка (показать написание)",()=>{wordEl.hidden=false;}),wordEl,ipaEl,ctxEl,button("Стоп",stopStudyAudio));
     }
     {const nb=needActiveBadge(c);if(nb)front.prepend(nb);}
     const spelling=input();spelling.placeholder="Можно ввести слово — необязательно";spelling.maxLength=180;spelling.autocomplete="off";spelling.spellcheck=false;spelling.setAttribute("autocapitalize","none");
-    spelling.addEventListener("input",()=>typed=spelling.value);if(stage!=="passive")front.append(field("Проверка орфографии",spelling));
+    spelling.addEventListener("input",()=>typed=spelling.value);if(L1){spelling.placeholder="Английское слово или выражение";front.append(field("Ваш ответ (EN)",spelling));const row=node("div",undefined,"srs-actions");row.append(button("🎤 Надиктовать (EN)",()=>dictate(spelling),"srs-secondary"),button("Проверить",()=>{typed=spelling.value;reveal();},"srs-primary"));front.append(row);}
+    else if(stage!=="passive")front.append(field("Проверка орфографии",spelling));
+    const ruIn=input();ruIn.placeholder="Своё значение по-русски — необязательно";ruIn.maxLength=120;ruIn.autocomplete="off";ruIn.addEventListener("input",()=>typedRu=ruIn.value);
+    if(stage==="passive"||stage==="audio")front.append(field("Значение (RU)",ruIn));
+    if((c.senses?.length||0)>0){front.prepend(node("p",`${c.pos?c.pos+" · ":""}несколько значений (${c.senses.length+1}) — смотрите на контекст`,"srs-sense-chip"));}
+    if(ACT&&ce.context)front.prepend(node("p",contextLabel(pc),"srs-context-label"));
     const showBtn=button("Показать ответ",()=>reveal(),"srs-primary srs-show");
     const ru=node("div",undefined,"srs-russian");ru.hidden=true;
-    ru.append(node("p",c.translation||"Перевод не заполнен.","srs-translation"));if(c.context_ru)ru.append(node("p",c.context_ru,"srs-context-ru"));
+    ru.append(node("p",c.translation||"Перевод не заполнен.","srs-translation"));if(ce.context_ru)ru.append(node("p",ce.context_ru,"srs-context-ru"));
     const ruToggle=button("Показать перевод (RU)",()=>setRu(ru.hidden),"srs-ru-toggle");ruToggle.setAttribute("aria-expanded","false");
     const setRu=on=>{ru.hidden=!on;ruToggle.textContent=on?"Скрыть перевод (RU)":"Показать перевод (RU)";ruToggle.setAttribute("aria-expanded",String(on));};
     const breakdown=node("div",undefined,"srs-breakdown");breakdown.hidden=true;
@@ -720,6 +807,12 @@ export function mountSRS(container,app,service){
     back.append(breakdown);
     if(c.confusable_with)back.append(node("p","Не путать с: "+c.confusable_with,"srs-confusable"));
     if(c.note)back.append(node("p",c.note,"srs-note"));
+    const verdict=node("p",undefined,"srs-verdict");verdict.hidden=true;back.prepend(verdict);
+    if(pc.transfer&&c.context){const orig=node("p",c.context,"srs-orig-context");orig.hidden=true;back.append(button("Показать исходную фразу из книги",()=>{orig.hidden=!orig.hidden;},"srs-secondary"),orig);}
+    if(c.senses?.length)back.append(node("p","Все значения: "+[...new Set([c.translation,...c.senses.map(s=>s.meaning_ru)].filter(Boolean))].join("; "),"srs-all-senses"));
+    if(app.aiTutor?.options?.enabled&&app.aiTutor?.hasKeys?.()){const genOut=node("p",c.transfer_example||undefined,"srs-transfer-out");genOut.hidden=!c.transfer_example;
+      const gen=button("✦ Новый пример (ИИ)",async()=>{gen.disabled=true;try{const s=await app.aiTutor.generateTransferExample({lemma:c.lemma,meaning:activeSense?.meaning_ru||c.translation,pos:c.pos});await service.patchCard(c.key,{transfer_example:s});genOut.textContent=s;genOut.hidden=false;app.notify("Пример сохранён в карточке");}catch(e){app.notify(e?.message||"Не удалось получить пример");}finally{gen.disabled=false;}},"srs-secondary");
+      back.append(gen,genOut);}
     back.append(ruToggle,ru);
     if(int(c.lapses)>=o.leechThreshold){
       back.append(node("p",`Трудное слово (${c.lapses} ошибок)`,"srs-leech"));
@@ -742,7 +835,13 @@ export function mountSRS(container,app,service){
       if(revealed||session?.queue[0]!==cardKey)return;revealed=true;answerMs=Date.now()-session.startedAt;
       wordEl.hidden=false;if(ipaEl.textContent)ipaEl.hidden=false;if(ctxText){ctxEl.hidden=false;if(clozeEl&&promptKind==="cloze")clozeEl.hidden=true;}
       back.hidden=false;back.classList.add("srs-answer-in");showBtn.hidden=true;if(!swipeMode)classicRow.hidden=false;fxSound("flip");
-      if(typed){const diff=node("p",undefined,"srs-spelling-diff");for(const part of spellingDiff(typed,stage==="active"?activePrompt(c).answer:c.lemma)){const x=node("span",part.text,part.ok?"srs-letter-ok":"srs-letter-error");if(!part.ok)x.title="Ожидалось: "+(part.expected||"без символа");diff.append(x);}back.prepend(diff);}
+      if(typed){const diff=node("p",undefined,"srs-spelling-diff");for(const part of spellingDiff(typed,stage==="active"?activePrompt(ce).answer:c.lemma)){const x=node("span",part.text,part.ok?"srs-letter-ok":"srs-letter-error");if(!part.ok)x.title="Ожидалось: "+(part.expected||"без символа");diff.append(x);}back.prepend(diff);}
+      {let r=null;if(L1&&typed.trim())r=checkMeaningAnswer(typed,c,{activeSense,direction:"en"});else if((stage==="passive"||stage==="audio")&&typedRu.trim())r=checkMeaningAnswer(typedRu,c,{activeSense,direction:"ru"});
+        if(r){verdict.hidden=false;verdict.dataset.status=r.status;
+          if(r.status==="exact")verdict.textContent="Верно!";
+          else if(r.status==="other_sense")verdict.textContent=`Тоже верное значение этого слова! В этом примере имелось в виду: «${r.target||c.translation||""}»`;
+          else if(r.status==="close")verdict.textContent="Почти верно — проверьте написание.";
+          else verdict.textContent=L1?`Ожидалось: ${c.lemma}`:`Значения: ${(r.all||[]).join("; ")||c.translation||"—"}`;}}
       fillBreakdown();
     }
     const classicRow=node("div",undefined,"srs-grade-row srs-grade-row-4");classicRow.hidden=true;
@@ -930,6 +1029,38 @@ export function mountSRS(container,app,service){
     ewa.onLang=null;draw();
   }
 
+  function runContrast(pairs){
+    showPage("Различение похожих");
+    const order=shuffle(pairs).slice(0,10);let i=0,right=0;const box=node("div",undefined,"srs-contrast");page.append(box);
+    const side=card=>{const a=node("article",undefined,"srs-contrast-side");a.append(node("h3",card.lemma));
+      if(card.virtual){a.append(node("p","Нет карточки — слово из заметки «Не путать с…»","srs-muted"));return a;}
+      if(card.pos)a.append(node("small",card.pos));a.append(node("p",card.translation||"Перевод не заполнен","srs-translation"));
+      const ex=card.context||card.en_example;if(ex)a.append(node("p",ex,"srs-context"));
+      if(card.note)a.append(node("p","Заметка: "+card.note,"srs-note"));if(card.confusable_with)a.append(node("p","Не путать с: "+card.confusable_with,"srs-confusable"));return a;};
+    const step=()=>{
+      if(i>=order.length){box.replaceChildren(node("h2","Готово"),node("p",`Верно: ${right} из ${order.length}`,"srs-muted"),button("К словам",goHome,"srs-primary"));return;}
+      const {a,b}=order[i];let target=Math.random()<.5||b.virtual?a:b,cl=makeCloze(target);
+      if(!cl.matched){const alt=target===a?b:a;if(!alt.virtual){const c2=makeCloze(alt);if(c2.matched){target=alt;cl=c2;}}}
+      const other=target===a?b:a,prompt=cl.matched?cl.text:(target.en_def?makeCloze({...target,context:target.en_def}).text:(target.translation||"Выберите подходящее слово"));
+      const head=node("p",`${i+1} / ${order.length}`,"srs-muted"),q=node("p",prompt,"srs-cloze"),row=node("div",undefined,"srs-contrast-choices"),out=node("div");
+      const choose=word=>{const ok=keyText(word)===keyText(target.lemma);if(ok)right++;
+        for(const b2 of row.querySelectorAll("button"))b2.disabled=true;
+        const verdict=node("p",ok?"Верно!":"Не то — правильно: "+target.lemma,"srs-verdict");verdict.dataset.status=ok?"exact":"miss";
+        const cmp=node("div",undefined,"srs-contrast-compare");cmp.append(side(a),side(b));
+        out.replaceChildren(verdict,cmp,button(i+1>=order.length?"Завершить":"Дальше",()=>{i++;step();},"srs-primary"));};
+      for(const w of shuffle([target.lemma,other.lemma]))row.append(button(w,()=>choose(w),"srs-contrast-choice"));
+      box.replaceChildren(head,q,row,out);
+    };
+    step();
+  }
+  function askDuplicate(lemma){return new Promise(resolve=>{
+    const dlg=node("dialog",undefined,"srs-dup-dialog");let settled=false;const done=v=>{if(!settled){settled=true;resolve(v);}try{dlg.close();}catch{}dlg.remove();};
+    dlg.append(node("h3",`«${lemma}» уже есть в словаре`),node("p","Что сделать с новым значением или примером? Расписание повторов не сбрасывается.","srs-muted"),
+      button("Добавить к существующей карточке",()=>done("append"),"srs-primary"),button("Создать отдельную карточку для этого значения",()=>done("separate"),"srs-secondary"),button("Отмена",()=>done(null),"srs-secondary"));
+    dlg.addEventListener("close",()=>done(null));root.append(dlg);dlg.showModal();});}
+  function dictate(target){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+    if(!SR){target.focus();app.notify("Распознавание недоступно: нажмите 🎤 на клавиатуре и надиктуйте слово.");return;}
+    try{const r=new SR();r.lang="en-US";r.interimResults=false;r.maxAlternatives=3;r.onresult=e=>{target.value=String(e.results[0]?.[0]?.transcript||"").trim();target.dispatchEvent(new Event("input"));};r.onerror=()=>{target.focus();app.notify("Не удалось распознать. Используйте 🎤 клавиатуры.");};r.start();}catch{target.focus();}}
   function showForm(payload=null,editing=null){
     showPage(editing?"Изменить слово":"Добавить слово · IELTS");const token=++formToken;
     const form=node("form",undefined,"srs-form"),search=input(editing?.lemma||payload?.cleanWord||payload?.wordText||""),status=node("p","Поиск в офлайн/онлайн словаре v2","srs-muted");
@@ -959,21 +1090,42 @@ export function mountSRS(container,app,service){
         status.textContent=r.errors?.length?"Часть словарей недоступна. Поля можно заполнить вручную.":"Найденные поля заполнены; ваши изменения сохранены.";
       }catch(e){if(token===formToken&&req===request)status.textContent="Словарь недоступен: "+e.message;}
     }
+    let senses=[...(editing?.senses||[])],ctxs=[...(editing?.contexts||[])];
+    if(editing){const ex=node("details",undefined,"srs-extras");ex.append(node("summary","Значения и примеры (дополнительные)"));const list=node("div");
+      const paint=()=>{list.replaceChildren();senses.forEach((s,i)=>{const row=node("div",undefined,"srs-extra-row");row.append(node("span","Значение: "+s.meaning_ru),button("Удалить",()=>{senses.splice(i,1);paint();},"srs-secondary"));list.append(row);});
+        ctxs.forEach((cx,i)=>{const row=node("div",undefined,"srs-extra-row");row.append(node("span","Пример: "+cx.context),button("Удалить",()=>{ctxs.splice(i,1);paint();},"srs-secondary"));list.append(row);});};
+      const nm=input(),nc=input("","textarea");nm.placeholder="Новое значение (RU)";nc.placeholder="Новый пример (EN)";
+      const add=button("+ Добавить",()=>{const m=nm.value.trim(),cx=nc.value.trim();if(m)senses.push({id:senseSlug(m)+"-"+Date.now().toString(36),meaning_ru:m,source:"manual"});if(cx)ctxs.push({context:cx,added_at:Date.now()});nm.value="";nc.value="";paint();},"srs-secondary");
+      ex.append(list,field("Новое значение",nm),field("Новый пример",nc),add);form.append(ex);paint();}
     const submit=button("Сохранить слово",()=>save(),"srs-primary");form.append(submit);form.addEventListener("submit",e=>{e.preventDefault();void save().catch(report);});page.append(form);
     async function save(){
       if(formBusy||token!==formToken)return;const lemma=fields.lemma.value.trim();if(!lemma)throw Error("Введите английское слово");
-      const key=app.dictionary.getCardKey(lemma),old=await app.storage.get("srs_cards",key);if(!alive||token!==formToken)return;
-      if(old&&(!editing||editing.key!==key)&&!window.confirm("Слово уже есть. Дополнить существующую карточку без сброса расписания?"))return;
+      let key=app.dictionary.getCardKey(lemma),old=await app.storage.get("srs_cards",key);if(!alive||token!==formToken)return;
+      if(editing&&keyText(editing.lemma)===keyText(lemma)){key=editing.key;old=await app.storage.get("srs_cards",key)||old;}
+      let choice="";
+      if(old&&!editing){choice=await askDuplicate(lemma);if(!choice||!alive||token!==formToken)return;
+        if(choice==="separate"){const k2=senseCardKey(lemma,fields.translation.value||fields.pos.value||fields.context.value.slice(0,24));if(await app.storage.get("srs_cards",k2)){app.notify("Карточка для этого значения уже есть");return;}key=k2;old=null;}}
       if(editing&&editing.key!==key&&!window.confirm("Будет создана другая карточка. Исходная останется. Продолжить?"))return;
       formBusy=true;submit.disabled=true;request++;
       try{
-        const now=Date.now(),record={...(old||{}),lemma,surface:editing?.surface||lemma,zipf:data.zipf,tags:fields.tags.value.split(",").map(x=>x.trim()).filter(Boolean)};
-        for(const [name]of names)if(name!=="tags"&&name!=="lemma")record[name]=fields[name].value.trim();
-        if(old&&!editing){record.tags=[...new Set([...(old.tags||[]),...record.tags])];if(!record.context)record.context=old.context||"";if(!record.translation)record.translation=old.translation||"";}
-        if(!old)Object.assign(record,{status:"active",fsrs_state:"new",stability:1,difficulty:5,step_index:0,consecutive_good:0,active_passes:0,last_review_at:0,due_at:now,repetitions:0,lapses:0,interval_days:0,created_at:now});
-        if(payload)Object.assign(record,collocationAudioFields(payload,fields.context.value));
-        else if(editing){if(fields.context.value.trim()!==String(editing.context||"").trim())Object.assign(record,{book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0});}
-        else if(!old)Object.assign(record,{book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0});
+        const now=Date.now(),tags=fields.tags.value.split(",").map(x=>x.trim()).filter(Boolean);let record;
+        if(choice==="append"){
+          const ctxVal=fields.context.value.trim(),tr=fields.translation.value.trim(),aud=payload?collocationAudioFields(payload,ctxVal):{};
+          const known=splitMeanings([old.translation,...(old.alt_meanings||[]),...(old.senses||[]).map(s=>s.meaning_ru)].join(", "));
+          record=addSenseToCard(old,{meaning_ru:tr&&!known.includes(normalizeRu(tr))?tr:"",context:ctxVal,context_ru:fields.context_ru.value.trim(),...aud},now);
+          record.tags=[...new Set([...(old.tags||[]),...tags])];
+        }else{
+          record={...(old||{}),lemma,surface:editing?.surface||lemma,zipf:data.zipf,tags};
+          for(const [name]of names)if(name!=="tags"&&name!=="lemma")record[name]=fields[name].value.trim();
+          if(!old)Object.assign(record,{status:"active",fsrs_state:"new",stability:1,difficulty:5,step_index:0,consecutive_good:0,active_passes:0,last_review_at:0,due_at:now,repetitions:0,lapses:0,interval_days:0,created_at:now});
+          if(payload)Object.assign(record,collocationAudioFields(payload,fields.context.value));
+          else if(editing){if(fields.context.value.trim()!==String(editing.context||"").trim())Object.assign(record,{book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0});}
+          else if(!old)Object.assign(record,{book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0});
+          if(editing){if(senses.length)record.senses=senses;else delete record.senses;if(ctxs.length)record.contexts=ctxs;else delete record.contexts;}
+        }
+        record.key=key;
+        const alt=extractAltMeanings([record.translation,...(record.senses||[]).map(s=>s.meaning_ru),...(record.alt_meanings||[])].filter(Boolean).join(", "));
+        if(alt.length)record.alt_meanings=alt;
         await app.dictionary.saveCard(record);await service.refresh();if(alive&&token===formToken)goHome();app.notify("Слово сохранено");
       }finally{formBusy=false;submit.disabled=false;}
     }
@@ -986,6 +1138,7 @@ export function mountSRS(container,app,service){
       const query=keyText(search.value),list=service.cards.filter(c=>deckMatches(c,deck.value)&&(status.value==="all"||c.status===status.value)&&keyText([c.lemma,c.surface,c.translation,...c.tags||[]].join(" ")).includes(query));
       const frag=document.createDocumentFragment();frag.append(node("p",`Найдено: ${list.length}`,"srs-muted"));
       for(const c of list.slice(0,limit)){const box=node("article",undefined,"srs-list-card");box.append(node("h3",c.lemma),...[needActiveBadge(c)].filter(Boolean),zipfNode(c.zipf),node("p",c.translation||"Перевод не заполнен"),node("small",`${c.status==="known"?"Архив":c.fsrs_state} · ${c.tags?.join(", ")||""}`));
+        {const sb=[];if(c.senses?.length)sb.push(`${c.senses.length+1} знач.`);if(c.contexts?.length)sb.push(`${c.contexts.length+1} прим.`);if(sb.length)box.append(node("span",sb.join(" · "),"srs-multi-badge"));}
         const controls=node("div",undefined,"srs-actions");controls.append(button("Изменить",()=>showForm(null,c)),button("🔊",()=>{stopAll();app.audio.pause();return app.dictionary.speak(c.lemma);}));
         if(c.book_id)controls.append(button("К месту в книге",async()=>{stopAll();await jumpToCard(app,c);}));
         if(c.status==="known")controls.append(button("Вернуть в изучение",async()=>{await app.dictionary.saveCard({...c,status:"active",due_at:Date.now()});await service.refresh();render();}));
@@ -1019,12 +1172,12 @@ export function mountSRS(container,app,service){
   const onPagehide=()=>{viewRequest++;void flushNotes().catch(report);stopAll();if(study.open)study.close();if(hfDialog.open)hfDialog.close();if(ewaDialog.open)ewaDialog.close();};
   const onVisibility=()=>{if(document.hidden&&!service.handsFree?.running)stopStudyAudio();void service.handsFree?.wake();};
   const onChange=()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(alive)service.refresh().catch(report);},50);};
-  document.addEventListener("ear:navigate",onNavigate);document.addEventListener("ear:srschange",onChange);document.addEventListener("visibilitychange",onVisibility);window.addEventListener("pagehide",onPagehide);
-  tickTimer=setInterval(()=>{if(alive&&!document.hidden)renderHome();},30000);renderHome();
+  document.addEventListener("ear:navigate",onNavigate);document.addEventListener("ear:srschange",onChange);document.addEventListener("ear:walkqueuechange",onWalk);void refreshWalk();document.addEventListener("visibilitychange",onVisibility);window.addEventListener("pagehide",onPagehide);
+  tickTimer=setInterval(()=>{if(alive&&!document.hidden){renderHome();void refreshWalk();}},30000);renderHome();
   return ()=>{
     alive=false;viewRequest++;formToken++;void flushNotes().catch(report);clearTimeout(formTimer);clearTimeout(refreshTimer);clearInterval(tickTimer);for(const t of noteTimers)clearTimeout(t);noteTimers.clear();
     stopAll();hfUnsubscribe?.();excerpt.destroy();unsubscribe();if(study.open)study.close();if(hfDialog.open)hfDialog.close();if(ewaDialog.open)ewaDialog.close();clearEwa();
-    app.audio.el.removeEventListener("play",onMainPlay);document.removeEventListener("ear:navigate",onNavigate);document.removeEventListener("ear:srschange",onChange);document.removeEventListener("visibilitychange",onVisibility);window.removeEventListener("pagehide",onPagehide);
+    app.audio.el.removeEventListener("play",onMainPlay);document.removeEventListener("ear:navigate",onNavigate);document.removeEventListener("ear:srschange",onChange);document.removeEventListener("ear:walkqueuechange",onWalk);document.removeEventListener("visibilitychange",onVisibility);window.removeEventListener("pagehide",onPagehide);
     if(service.openAddWithContext===openAdd)delete service.openAddWithContext;if(service.stopStudyAudio===stopStudyAudio)delete service.stopStudyAudio;
     document.querySelector('[data-view="srs"]')?.removeAttribute("data-srs-count");root.remove();
   };
@@ -1039,6 +1192,7 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
 
 
 

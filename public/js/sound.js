@@ -231,7 +231,7 @@ export class SoundEngine {
     return duckTarget({ enabled: this.options.ambientEnabled, hidden: this.hidden, bookActive: this.blocked(), duck: this.options.duckDuringBook, volume: this.options.ambientVolume });
   }
   startAmbient() { this.options.ambientEnabled = true; return this.syncAmbient(); }
-  stopAmbient() { this.options.ambientEnabled = false; return this.syncAmbient(); }
+  stopAmbient() { this.options.ambientEnabled = false; this.clearWeatherTimers(); return this.syncAmbient(); }
   setTheme(theme) {
     const next = knownTheme(theme);
     if (this.scene && this.options.weather === "theme" && this.scene.theme !== next) this.startScene(next, true);
@@ -253,6 +253,7 @@ export class SoundEngine {
       return false;
     }
     if (this.teardownTimer) { this.timers.clearTimeout(this.teardownTimer); this.teardownTimer = null; }
+    if (this.scene?.eventsPaused && !this.hidden) this.resumeWeatherTimers();
     if (this.ctx.state === "suspended") { try { this.ctx.resume?.()?.catch?.(() => {}); } catch { /* ignore */ } }
     if (!this.scene) this.startScene(knownTheme(this.getTheme()), false);
     else if ((this.scene.weather || "theme") !== this.options.weather) this.startScene(knownTheme(this.getTheme()), true, WEATHER_FADE);
@@ -309,10 +310,21 @@ export class SoundEngine {
       };
       schedule();
     }
-    for (const ev of plan.events || []) this.scheduleWeatherEvent(scene, ev);
+    scene.events = plan.events || [];
+    for (const ev of scene.events) this.scheduleWeatherEvent(scene, ev);
     const old = this.scene; this.scene = scene;
     if (old) this.retire(old, crossfade ? fade : 0.4);
     return scene;
+  }
+  clearWeatherTimers(scene = this.scene) {
+    if (!scene) return;
+    for (const id of scene.timeouts) this.timers.clearTimeout(id);
+    scene.timeouts.clear(); scene.eventsPaused = true;
+  }
+  resumeWeatherTimers(scene = this.scene) {
+    if (!scene || scene.stopped || !scene.eventsPaused) return;
+    scene.eventsPaused = false;
+    for (const ev of scene.events || []) this.scheduleWeatherEvent(scene, ev);
   }
   scheduleWeatherEvent(scene, ev) {
     const next = () => {
@@ -359,7 +371,7 @@ export class SoundEngine {
   }
   endScene() { if (this.scene) { const s = this.scene; this.scene = null; this.retire(s, 0.3); } if (this.hidden || !this.options.ambientEnabled) { try { this.ctx?.suspend?.()?.catch?.(() => {}); } catch { /* ok */ } } }
   /* ----- integration ----- */
-  setHidden(hidden) { this.hidden = Boolean(hidden); this.syncAmbient(); if (!this.hidden && this.ctx && this.options.ambientEnabled) this.ctx.resume?.()?.catch?.(() => {}); }
+  setHidden(hidden) { this.hidden = Boolean(hidden); if (this.hidden) this.clearWeatherTimers(); else this.resumeWeatherTimers(); this.syncAmbient(); if (!this.hidden && this.ctx && this.options.ambientEnabled) this.ctx.resume?.()?.catch?.(() => {}); }
   attach(app, { onGestureStart } = {}) {
     const doc = this.doc, win = this.win; this.app = app;
     this.isBookActive = () => { const hf = app.srs?.handsFree?.snapshot?.(); return Boolean(app.audio?.playing) || Boolean(hf?.running && !hf.paused); };
@@ -388,3 +400,4 @@ export class SoundEngine {
   }
 }
 export function createSound(options) { return new SoundEngine(options); }
+

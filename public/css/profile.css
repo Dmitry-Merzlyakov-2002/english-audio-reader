@@ -277,3 +277,14 @@ details.cab-fold[open] > .cab-fold-summary::after { transform: rotate(-135deg); 
 .keeper-badge { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cabinet-card, .pocket-card, .rank-card, .case-card { overflow-wrap: anywhere; }
 .cab-fold-summary .cab-fold-title, .shelf h3 { min-width: 0; overflow-wrap: anywhere; }
+
+
+/* ===== Release v2.1: «Тропа не остыла» ===== */
+.comeback-badge { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-card, 16px); border: 1px solid var(--border); background: var(--surface-raised); }
+.comeback-lantern { flex: 0 0 auto; fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.comeback-lantern .lantern-flame { fill: var(--accent); stroke: none; opacity: .85; }
+.comeback-lantern .lantern-trail { stroke: var(--muted); stroke-dasharray: 2 4; }
+.comeback-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.comeback-text b { font: 700 14px var(--font-ui); color: var(--text); }
+.comeback-text span { font: 500 13px var(--font-ui); color: var(--text); }
+.comeback-text small { font: 400 11.5px/1.35 var(--font-ui); }

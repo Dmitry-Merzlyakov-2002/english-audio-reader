@@ -519,8 +519,10 @@ export function createDictionary(app, { loadJSON = fetchJSON } = {}) {
 
   async function saveCard(cardData) {
     if (!cardData || typeof cardData !== "object") throw new Error("Не переданы данные карточки.");
-    const lemma = normalizeKey(cardData.lemma || String(cardData.key || "").replace(/^card:/, ""));
-    const key = getCardKey(lemma);
+    const lemma = normalizeKey(cardData.lemma || String(cardData.key || "").replace(/^card:/, "").split("::")[0]);
+    /* v2.1: омонимы хранятся под ключом card:<lemma>::<sense>; обычный getCardKey(lemma) не меняется. */
+    const senseKey = typeof cardData.key === "string" && /^card:[^:]+(?: [^:]+)*::[\p{L}\p{N}-]{1,48}$/u.test(cardData.key) && cardData.key.startsWith("card:" + lemma + "::") ? cardData.key : "";
+    const key = senseKey || getCardKey(lemma);
     const existing = await app.storage.get("srs_cards", key);
     let enriched = {};
     try {
@@ -1090,7 +1092,9 @@ export function installDictionary(app) {
     const key = api.getCardKey(data.lemma);
     let exists = false;
     let busy = false;
+    let moreEl = null;
     const render = () => {
+      if (moreEl) moreEl.hidden = !exists;
       button.textContent = exists ? "★ В словаре (убрать)" : c2 ? "★ В словарь (C2)" : "★ В словарь (SRS)";
       button.setAttribute("aria-pressed", String(exists));
     };
@@ -1101,7 +1105,18 @@ export function installDictionary(app) {
     try { await refresh(); }
     catch (error) { app.notify("Не удалось проверить сохранённые слова: " + error.message); render(); }
     button.disabled = false;
-    if (!isCurrent(s) || revision !== s.revision) return button;
+    const more = element("button", "+ Добавить ещё значение / пример", "dict-add-more");
+    more.type = "button"; more.hidden = !exists;
+    more.addEventListener("click", async () => {
+      if (!isCurrent(s) || !app.srs?.openAddWithContext) { app.notify("Тренажёр SRS ещё загружается."); return; }
+      const p = s.payload;
+      s.allowResume = false; stopClip(s, true); cancelSpeech(); internalPause(s); finishSession(s, { resume: false }); app.closeSheets();
+      try { await app.srs.openAddWithContext({ bookId: p.bookId, chapterId: p.chapterId, chunk: p.chunk, wordIndex: p.wordIndex, wordText: data.lemma, cleanWord: data.lemma }); }
+      catch (error) { app.notify(error.message); }
+    });
+    const row = element("div", "dict-save-row");
+    row.append(button, more); moreEl = more;
+    if (!isCurrent(s) || revision !== s.revision) return row;
     const changed = event => {
       if (event.detail.key === key && isCurrent(s)) refresh().catch(error => app.notify(error.message));
     };
@@ -1128,7 +1143,7 @@ export function installDictionary(app) {
       } catch (error) { app.notify("Не удалось изменить словарь: " + error.message); }
       finally { busy = false; button.disabled = false; render(); }
     });
-    return button;
+    return row;
   }
 
 
@@ -1356,5 +1371,6 @@ if (globalThis.window?.earApp) {
     catch (error) { (event.detail || window.earApp)?.notify(error.message); }
   }, { once: true });
 }
+
 
 

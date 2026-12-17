@@ -532,8 +532,11 @@ export class ReadingController {
     cap.append(sleep, speed, mark, loop, weather);
     const hint = this.el("p", "listen-hint", ""); hint.hidden = true;
     const defer = this.button("🔖 Отложить фразу", "listen-defer", () => this.deferPhrase(), "Отложить текущую фразу в закладки");
-    v.append(glow, cover, title, author, bookBox, nav, seekBox, controls, cap, defer, hint);
+    const qChip = this.button("Очередь: 0", "walk-queue-chip", () => this.app.learning?.openWalkQueue?.(), "Открыть очередь разбора с прогулки"); qChip.hidden = true; this.lQueue = qChip;
+    document.addEventListener("ear:walkqueuechange", () => this.refreshQueueChip());
+    v.append(glow, cover, title, author, bookBox, nav, seekBox, controls, cap, defer, qChip, hint);
     this.view.append(v);
+    setTimeout(() => this.refreshQueueChip(), 1500);
     Object.assign(this, { listen: v, lCover: cover, lTitle: title, lAuthor: author, lSegs: segs, lPct: pct, lLeft: left, lChapterBtn: mid, lPrev: prev, lNext: next, lSeek: seek, lT1: t1, lT2: t2, lPlay: play, lSleep: sleep, lSleepText: sleep.querySelector(".listen-pill-text"), lSpeed: speed, lLoop: loop, lHint: hint });
   }
   buildSegments() {
@@ -542,9 +545,13 @@ export class ReadingController {
   }
   async stepChapter(delta) { const meta = this.app.meta; if (!meta) return; const i = this.app.indexAt(this.app.activeTime()) + delta; if (i < 0 || i >= meta.chapters.length) return; try { await this.app.goChapter(i); } catch (e) { this.app.notify(e.message); } }
   seekStep() { const n = Number(this.settings?.seekStepSec); return [5, 10, 15].includes(n) ? n : 10; }
+  async refreshQueueChip() {
+    const chip = this.lQueue; if (!chip) return;
+    try { const n = Number(await this.app.learning?.walkQueueCount?.()) || 0; chip.hidden = n <= 0; chip.textContent = "Очередь: " + n; } catch { chip.hidden = true; }
+  }
   async deferPhrase() {
     if (typeof this.app.learning?.bookmark !== "function") return this.app.notify("Закладки ещё загружаются.");
-    try { await this.app.learning.bookmark({ silent: true }); this.app.notify("Фраза отложена — разберёте позже"); try { navigator.vibrate?.(20); } catch {} }
+    try { await this.app.learning.bookmark({ silent: true, inbox: true }); this.refreshQueueChip(); this.app.notify("Фраза отложена — разберёте позже"); try { navigator.vibrate?.(20); } catch {} }
     catch (e) { this.app.notify(e.message || "Сначала откройте книгу."); }
   }
   skip(sec) { if (!this.app.audio.loaded) return this.app.notify("Подключите аудио в библиотеке."); this.app.audio.jumpRelativeSec(sec); this.app.saveProgress(); }
@@ -646,6 +653,7 @@ export function installReading(app) {
 function boot(app) { try { installReading(app); } catch (error) { app.notify?.("Режимы чтения: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

@@ -252,12 +252,13 @@ export function handleBlurClick(event,container,enabled) {
   return false;
 }
 
-export async function createBookmark(storage,{book,chapter,chunk,timeMs}) {
+export async function createBookmark(storage,{book,chapter,chunk,timeMs,extra=null}) {
   if(!book||!chapter)throw new Error("Сначала откройте книгу.");
   const now=Date.now();
   const record={key:"bm:"+now+":"+(globalThis.crypto?.randomUUID?.()||Math.random().toString(36).slice(2)),
     book_id:book.book_id,chapter_id:chapter.chapter_id,chapter_index:chapter.chapter_index,
     chunk_id:chunk?.id||"",current_time_ms:Math.max(0,Math.round(timeMs)),text_snippet:chunk?.text||"",ru_snippet:chunk?.ru||"",note:"",created_at:now};
+  if(extra)Object.assign(record,extra);
   await storage.put("bookmarks",record);return record;
 }
 export async function listBookmarks(storage,bookId){return(await storage.all("bookmarks")).filter(item=>item.book_id===bookId).sort((a,b)=>a.current_time_ms-b.current_time_ms);}
@@ -343,14 +344,20 @@ export async function installLearning(app){
       const index=app.reader.chapterAt(timeMs),descriptor=app.reader.meta.chapters[index];
       const chapter=app.reader.chapter?.chapter_index===index?app.reader.chapter:await app.reader.loadChapter(index);
       let chunk=null;for(const item of chapter.chunks)if(item.type!=="chapter_header"&&item.start_ms<=timeMs)chunk=item;
-      const record=await createBookmark(app.storage,{book,chapter:descriptor,chunk,timeMs});
+      const extra=opts?.inbox?{inbox:true,inboxStatus:"pending",source:"listen",chunk_start_ms:Number.isFinite(chunk?.start_ms)?chunk.start_ms:undefined,chunk_end_ms:Number.isFinite(chunk?.end_ms)?chunk.end_ms:undefined}:null;
+      const record=await createBookmark(app.storage,{book,chapter:descriptor,chunk,timeMs,extra});
+      if(extra)document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));
       if(!opts?.silent)app.notify("Момент сохранён в закладки");return record;
     },
     listBookmarks:()=>listBookmarks(app.storage,app.reader.book?.book_id),
-    async removeBookmark(key){await app.storage.remove("bookmarks",key);},
+    async removeBookmark(key){await app.storage.remove("bookmarks",key);document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));},
+    async walkQueue(){return(await app.storage.all("bookmarks")).filter(b=>b.inbox===true&&b.inboxStatus==="pending").sort((a,b)=>(b.created_at||0)-(a.created_at||0));},
+    async walkQueueCount(){return(await api.walkQueue()).length;},
+    async markWalkDone(key){const r=await app.storage.get("bookmarks",key);if(!r)return;await app.storage.put("bookmarks",{...r,inboxStatus:"done"});document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));},
+    openWalkQueue(){bmFilter="walk";selectTocTab("bookmarks");app.openSheet("bottom-sheet-toc");},
     async searchBook(query,onProgress){if(!app.reader.book)throw new Error("Откройте книгу.");return search.search(query,app.reader.book,app.reader.meta,onProgress);},
     cancelSearch:()=>search.cancel(),getUnderstanding:()=>state.metric,
-    openSearch:()=>openTocTab("search"),openBookmarks:()=>openTocTab("bookmarks")
+    openSearch:()=>openTocTab("search"),openBookmarks:()=>{bmFilter="all";openTocTab("bookmarks");}
   };
   app.learning=api;
   async function refreshCards(){state.cards=await app.storage.all("srs_cards");renderSummary();}
@@ -436,18 +443,56 @@ export async function installLearning(app){
   toc.querySelector(".sheet-heading").after(tocNav);toc.append(panels.bookmarks,panels.search);
   function selectTocTab(tab){tocTab=tab;for(const[key,panel]of Object.entries(panels))panel.hidden=key!==tab;for(const[key,btn]of tocButtons)btn.setAttribute("aria-pressed",String(key===tab));
     if(tab==="bookmarks")renderBookmarks().catch(reportError);if(tab!=="search")search.cancel();}
-  function openTocTab(tab){if(!app.reader.book){app.notify("Сначала откройте книгу.");return;}selectTocTab(tab);app.openSheet("bottom-sheet-toc");}
+  function openTocTab(tab){if(!app.reader.book&&!(tab==="bookmarks"&&bmFilter==="walk")){app.notify("Сначала откройте книгу.");return;}selectTocTab(tab);app.openSheet("bottom-sheet-toc");}
+  let bmFilter="all",walkPlayer=null;
+  const isPending=b=>b.inbox===true&&b.inboxStatus==="pending";
+  async function getWalkPlayer(){if(!walkPlayer){const {ExcerptPlayer}=await import("./srs.js");walkPlayer=new ExcerptPlayer(app);}return walkPlayer;}
+  async function walkListen(item){
+    const p=await getWalkPlayer(),start=Number.isFinite(item.chunk_start_ms)?item.chunk_start_ms:Math.max(0,(item.current_time_ms||0)-300),end=Number.isFinite(item.chunk_end_ms)&&item.chunk_end_ms>start?item.chunk_end_ms:start+9000;
+    await p.play({book_id:item.book_id,audio_start_ms:start,audio_end_ms:end});
+  }
+  async function walkAI(item){
+    if(!app.aiTutor?.openPhrase){app.notify("ИИ-репетитор ещё загружается.");return;}
+    walkPlayer?.stop();
+    if(app.reader.book?.book_id!==item.book_id)await jumpToLearningMoment(app,{bookId:item.book_id,timeMs:item.current_time_ms,chapterIndex:item.chapter_index||0,play:false});
+    else app.closeSheets();
+    await app.aiTutor.openPhrase({bookId:item.book_id,chapterIndex:item.chapter_index||0,chunkId:item.chunk_id});
+  }
+  async function walkAdd(item){
+    if(!app.srs?.openAddWithContext){app.notify("Тренажёр SRS ещё загружается.");return;}
+    walkPlayer?.stop();app.closeSheets();
+    await app.srs.openAddWithContext({bookId:item.book_id,chapterId:item.chapter_id,chunk:{id:item.chunk_id,text:item.text_snippet||"",ru:item.ru_snippet||"",start_ms:Number.isFinite(item.chunk_start_ms)?item.chunk_start_ms:Math.max(0,(item.current_time_ms||0)-300),end_ms:Number.isFinite(item.chunk_end_ms)?item.chunk_end_ms:(item.current_time_ms||0)+9000,words:[]},wordIndex:-1,wordText:"",cleanWord:""});
+  }
   async function renderBookmarks(){
-    const bookId=app.reader.book?.book_id,items=await listBookmarks(app.storage,bookId);if(app.reader.book?.book_id!==bookId)return;
-    const fragment=document.createDocumentFragment();if(!items.length)fragment.append(el("p","Пока нет закладок. Кнопка 🔖 сохраняет момент без остановки аудио.","muted"));
+    const bookId=app.reader.book?.book_id,all=await app.storage.all("bookmarks");if(app.reader.book?.book_id!==bookId)return;
+    const pending=all.filter(isPending).sort((a,b)=>(b.created_at||0)-(a.created_at||0));
+    const items=bmFilter==="walk"?pending:all.filter(item=>item.book_id===bookId).sort((a,b)=>a.current_time_ms-b.current_time_ms);
+    const fragment=document.createDocumentFragment();
+    const bar=el("div",undefined,"walk-filter");bar.setAttribute("role","group");bar.setAttribute("aria-label","Фильтр закладок");
+    for(const[key,label]of[["all","Все закладки"],["walk",`С прогулки (${pending.length})`]]){const b=button(label,()=>{bmFilter=key;renderBookmarks().catch(reportError);},"walk-filter-btn");b.setAttribute("aria-pressed",String(bmFilter===key));bar.append(b);}
+    fragment.append(bar);
+    if(!items.length)fragment.append(el("p",bmFilter==="walk"?"Очередь пуста: фразы, отложенные в режиме «Слушать», появятся здесь.":"Пока нет закладок. Кнопка 🔖 сохраняет момент без остановки аудио.","muted"));
     for(const item of items){
-      const card=el("article",undefined,"learning-bookmark");card.append(el("p",item.text_snippet||"Момент без текста"),el("small",`Глава ${(item.chapter_index||0)+1} · ${timeText(item.current_time_ms)} · ${new Date(item.created_at).toLocaleString("ru-RU")}`));
+      const card=el("article",undefined,"learning-bookmark"+(bmFilter==="walk"?" walk-item":""));
+      const meta=el("small",`Глава ${(item.chapter_index||0)+1} · ${timeText(item.current_time_ms)} · ${new Date(item.created_at).toLocaleString("ru-RU")}${item.inbox&&item.inboxStatus==="done"?" · разобрано":""}`);
       const translation=el("p",item.ru_snippet||"Перевод отсутствует.","learning-translation");translation.hidden=true;
-      card.append(button("Перейти и послушать",()=>jumpToLearningMoment(app,{bookId:item.book_id,timeMs:item.current_time_ms,chapterIndex:item.chapter_index})),
-        button("Показать перевод",()=>{translation.hidden=!translation.hidden;}),button("Удалить",async()=>{if(window.confirm("Удалить закладку?")){await api.removeBookmark(item.key);await renderBookmarks();}}),translation);fragment.append(card);
+      if(bmFilter==="walk"){
+        const quote=button(item.text_snippet||"Момент без текста",()=>{translation.hidden=!translation.hidden;},"walk-quote");quote.setAttribute("aria-expanded","false");
+        quote.addEventListener("click",()=>quote.setAttribute("aria-expanded",String(!translation.hidden)));
+        const row=el("div",undefined,"walk-actions");
+        row.append(button("🎧 Послушать",()=>walkListen(item),"walk-act"),button("✦ С ИИ",()=>walkAI(item),"walk-act"),button("+ В словарь",()=>walkAdd(item),"walk-act"),
+          button("✓ Готово",async()=>{await api.markWalkDone(item.key);await renderBookmarks();},"walk-act"));
+        card.append(quote,meta,translation,row);
+      }else{
+        card.append(el("p",item.text_snippet||"Момент без текста"),meta);
+        card.append(button("Перейти и послушать",()=>jumpToLearningMoment(app,{bookId:item.book_id,timeMs:item.current_time_ms,chapterIndex:item.chapter_index})),
+          button("Показать перевод",()=>{translation.hidden=!translation.hidden;}),button("Удалить",async()=>{if(window.confirm("Удалить закладку?")){await api.removeBookmark(item.key);await renderBookmarks();}}),translation);
+      }
+      fragment.append(card);
     }
     panels.bookmarks.replaceChildren(fragment);
   }
+  document.addEventListener("ear:walkqueuechange",()=>{if(toc.open&&tocTab==="bookmarks")renderBookmarks().catch(()=>{});});
   const searchInput=el("input");searchInput.type="search";searchInput.placeholder="Слово, перевод или имя спикера";searchInput.setAttribute("aria-label","Поиск по тексту книги");
   const searchStatus=el("p","Минимум 2 символа. Поиск по EN, RU и спикерам.","muted small"),searchResults=el("div");
   const searchCancel=button("Отмена",()=>{search.cancel();searchStatus.textContent="Сканирование отменено. Уже прочитанная часть индекса сохранена.";});
@@ -632,16 +677,18 @@ export async function installLearning(app){
     if(event.detail.bookId===state.bookId&&event.detail.action==="delete"){state.render++;state.bookId=null;state.chapterId=null;state.metric=null;renderSummary();}
   });
   document.addEventListener("ear:bookchange",event=>{if(state.bookId!==event.detail.book.book_id)search.reset(event.detail.book.book_id);});
-  window.addEventListener("pagehide",()=>{search.cancel();app.audio.cancelShadowing("pagehide");});
+  window.addEventListener("pagehide",()=>{search.cancel();app.audio.cancelShadowing("pagehide");walkPlayer?.stop();});
   document.addEventListener("ear:backupdone",()=>renderSummary());
   await refreshCards();applyOptions();
   if(app.reader.chapter){app.audio.setLearningChunks(app.reader.chapter.chunks);await renderChapter();}
   document.dispatchEvent(new CustomEvent("ear:learningready",{detail:api}));
+  document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));
   return api;
 }
 
 function boot(app){installLearning(app).catch(error=>app.notify("Учебный слой: "+error.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",event=>boot(event.detail||window.earApp),{once:true});
+
 
 

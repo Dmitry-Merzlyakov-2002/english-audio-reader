@@ -1,4 +1,4 @@
-export const SHELL_CACHE = "ear-shell-v20-2";
+export const SHELL_CACHE = "ear-shell-v21-1";
 export const DATA_CACHE = "ear-data-v7b-1";
 export const EXT_CACHE = "ear-dict-ext-v7b-1";
 export const SHELL_PATHS = [
@@ -256,6 +256,31 @@ export function createOfflineManager(app) {
     ready,
     get supported() { return supported; },
     get waiting() { return Boolean(registration?.waiting); },
+    async checkForUpdate() {
+      if (!supported) return { status: "unsupported" };
+      if (navigator.onLine === false) return { status: "offline" };
+      await ready;
+      if (!registration) return { status: "unsupported" };
+      if (registration.waiting) { publish(); return { status: "waiting" }; }
+      try { await registration.update(); } catch { return navigator.onLine === false ? { status: "offline" } : { status: "error" }; }
+      const worker = registration.installing;
+      if (worker && !registration.waiting) {
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, 20000);
+          worker.addEventListener("statechange", () => { if (["installed", "redundant", "activated"].includes(worker.state)) { clearTimeout(timer); resolve(); } });
+        });
+      }
+      if (registration.waiting) { publish(); return { status: "waiting" }; }
+      return { status: "latest" };
+    },
+    async forceRefresh() {
+      if (supported) {
+        for (const name of await caches.keys()) if (name.startsWith("ear-shell-")) await caches.delete(name);
+        try { await fetch("./sw.js", { cache: "reload" }); } catch { /* офлайн: оболочка восстановится при следующем запуске с сетью */ }
+        for (const reg of await navigator.serviceWorker.getRegistrations()) await reg.unregister();
+      }
+      location.reload();
+    },
     get busy() { return Boolean(downloading); },
     subscribe(callback) { observers.add(callback); return () => observers.delete(callback); },
     async getStatus() {
@@ -464,17 +489,50 @@ function mountOffline(app, api) {
   document.getElementById("settings-open")?.addEventListener("click", () => refresh().catch(error => app.notify(error.message)));
 }
 
+export const APP_RELEASE = "2.1";
+function mountShelfTools(app, api) {
+  const lib = document.getElementById("view-library");
+  if (!lib || document.getElementById("shelf-update-tools")) return;
+  const row = node("div", undefined, "shelf-update-tools"); row.id = "shelf-update-tools";
+  const check = node("button", "Проверить обновления", "shelf-tool-btn"); check.type = "button";
+  const force = node("button", "Обновить принудительно (сброс оболочки)", "shelf-tool-btn shelf-tool-secondary"); force.type = "button";
+  const confirmBox = node("div", undefined, "shelf-force-confirm"); confirmBox.hidden = true;
+  confirmBox.append(node("p", "Будут удалены только кэши оболочки приложения (ear-shell-*), затем приложение перезагрузится. Словари (ear-data-*, ear-dict-ext-*), книги и .m4b (OPFS), прогресс, карточки SRS, закладки и ключи ИИ НЕ удаляются."));
+  const yes = node("button", "Да, обновить", "shelf-tool-btn"); yes.type = "button";
+  const no = node("button", "Отмена", "shelf-tool-btn shelf-tool-secondary"); no.type = "button";
+  const bar = node("div", undefined, "shelf-force-actions"); bar.append(yes, no); confirmBox.append(bar);
+  check.addEventListener("click", async () => {
+    check.disabled = true;
+    try {
+      const r = await api.checkForUpdate();
+      if (r.status === "waiting") app.notify("Найдена новая версия. Нажмите «Обновить» в плашке, чтобы установить её.");
+      else if (r.status === "latest") app.notify(`У вас последняя версия (${APP_RELEASE})`);
+      else if (r.status === "offline") app.notify("Нет сети: проверить обновления можно только онлайн.");
+      else if (r.status === "unsupported") app.notify("Обновления доступны после установки на HTTPS.");
+      else app.notify("Не удалось проверить обновления. Попробуйте позже.");
+    } catch (e) { app.notify(e.message); } finally { check.disabled = false; }
+  });
+  force.addEventListener("click", () => { confirmBox.hidden = !confirmBox.hidden; });
+  no.addEventListener("click", () => { confirmBox.hidden = true; });
+  yes.addEventListener("click", () => { yes.disabled = true; api.forceRefresh().catch(e => { yes.disabled = false; app.notify(e.message); }); });
+  row.append(check, force, confirmBox);
+  const h1 = lib.querySelector("h1");
+  if (h1) h1.after(row); else lib.prepend(row);
+}
+
 export function installOffline(app) {
   if (app.offline) return app.offline;
   const api = createOfflineManager(app);
   app.offline = api;
   mountOffline(app, api);
+  mountShelfTools(app, api);
   document.dispatchEvent(new CustomEvent("ear:offlineready", { detail: api }));
   return api;
 }
 function boot(app) { try { installOffline(app); } catch (error) { app.notify("Офлайн-модуль: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

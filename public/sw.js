@@ -1,6 +1,6 @@
 "use strict";
 
-const SHELL_CACHE = "ear-shell-v20-2";
+const SHELL_CACHE = "ear-shell-v21-1";
 const DATA_CACHE = "ear-data-v7b-1";
 const EXT_CACHE = "ear-dict-ext-v7b-1";
 const SHELL_PATHS = [
@@ -100,19 +100,17 @@ self.addEventListener("message", event => {
 });
 
 async function navigation(request) {
+  const shell = await caches.open(SHELL_CACHE);
+  const cached = await shell.match(scoped("./index.html")) || await shell.match(scoped("./"));
+  if (cached) return cached;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 900);
   try {
-    const response = await fetch(request, { signal: controller.signal });
-    if (response.ok) return response;
-    const fallback = await (await caches.open(SHELL_CACHE)).match(scoped("./index.html"));
-    return fallback || response;
+    return await fetch(request, { signal: controller.signal });
   } catch {
-    const cache = await caches.open(SHELL_CACHE);
-    return await cache.match(scoped("./index.html")) || await cache.match(scoped("./")) ||
-      new Response("Офлайн-каркас не найден. Откройте приложение с интернетом и скачайте офлайн-пакет.", {
-        status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" }
-      });
+    return new Response("Офлайн-каркас не найден. Откройте приложение с интернетом и скачайте офлайн-пакет.", {
+      status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" }
+    });
   } finally { clearTimeout(timeout); }
 }
 
@@ -151,9 +149,3 @@ self.addEventListener("fetch", event => {
   }
   if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
 });
-
-
-
-
-
-

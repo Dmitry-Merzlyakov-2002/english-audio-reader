@@ -417,6 +417,30 @@ export class AiError extends Error {
   constructor(message, status = 0, link = "") { super(message); this.status = status; this.link = link; }
 }
 
+export const COOLDOWN_STORAGE_KEY = "ear_ai_cooldowns_v1";
+export function classify429(detail = "", retryAfter = null, now = Date.now()) {
+  const text = String(detail || "").toLowerCase();
+  const minuteHint = /per\s*minute|perminute|rpm|requests per min/.test(text);
+  const daily = /per\s*day|perday|daily|requests_per_day|limit:\s*0/.test(text) || (/quota/.test(text) && !minuteHint);
+  if (daily) {
+    const d = new Date(now); d.setHours(24, 0, 5, 0);
+    const toMidnight = d.getTime() - now, SIX = 6 * 3600000, DAYMS = 24 * 3600000;
+    return { kind: "daily", ms: Math.min(DAYMS, Math.max(SIX, toMidnight > 0 ? Math.min(toMidnight, DAYMS) : SIX)), label: "Дневная квота исчерпана" };
+  }
+  let ms = 0;
+  const ra = Number.parseFloat(retryAfter);
+  if (Number.isFinite(ra) && ra > 0 && ra <= 600) ms = Math.round(ra * 1000);
+  if (!ms) ms = (60 + Math.floor(Math.random() * 31)) * 1000;
+  return { kind: "minute", ms: Math.max(ms, 1000), label: "Минутный лимит" };
+}
+export function loadCooldowns(storage = globalThis.localStorage, now = Date.now()) {
+  const out = new Map(), kinds = new Map();
+  try {
+    const data = JSON.parse(storage?.getItem(COOLDOWN_STORAGE_KEY) || "{}");
+    for (const [k, v] of Object.entries(data || {})) if (/^[a-zA-Z]+:[\w-]+$/.test(k) && Number.isFinite(v?.until) && v.until > now) { out.set(k, v.until); kinds.set(k, String(v.kind || "")); }
+  } catch { /* повреждённое хранилище игнорируем */ }
+  return { out, kinds };
+}
 export const LINK_ORDER = Object.freeze(["gemini", "groq", "openrouter", "geminiLite"]);
 export function buildLinks(keys, models) {
   const e = expandKeys(keys), links = [];
@@ -499,12 +523,22 @@ export class ProviderChain {
   constructor({ getKeys, getModels, fetchImpl, now = () => Date.now(), timeoutMs = REQUEST_TIMEOUT_MS, mainTimeoutMs = MAIN_ANALYSIS_TIMEOUT_MS, getThinking = () => DEFAULT_AI.geminiThinking, onAttempt = null, cooldownMs = COOLDOWN_MS, authCooldownMs = COOLDOWN_AUTH_MS }) {
     this.getKeys = getKeys; this.getModels = getModels; this.fetchImpl = fetchImpl || ((...a) => globalThis.fetch(...a));
     this.now = now; this.timeoutMs = timeoutMs; this.cooldownMs = cooldownMs; this.authCooldownMs = authCooldownMs;
-    this.cooldown = new Map(); this.rr = new Map();
+    const loaded = loadCooldowns(globalThis.localStorage, this.now());
+    this.cooldown = loaded.out; this.cooldownKinds = loaded.kinds; this.rr = new Map();
     this.mainTimeoutMs = mainTimeoutMs; this.getThinking = getThinking; this.onAttempt = onAttempt;
     this.thinkingOverride = new Map(); this.noThinkingModels = new Set(); this.current = null;
     this.lastOk = null; this.lastError = null;
   }
   links() { return buildLinks(this.getKeys(), this.getModels()); }
+  persistCooldowns() {
+    try {
+      const data = {}, t = this.now();
+      for (const [k, until] of this.cooldown) if (until > t) data[k] = { until, kind: this.cooldownKinds.get(k) || "" };
+      globalThis.localStorage?.setItem(COOLDOWN_STORAGE_KEY, JSON.stringify(data));
+    } catch { /* квота/приватный режим */ }
+  }
+  setCooldown(key, until, kind = "") { this.cooldown.set(key, until); this.cooldownKinds.set(key, kind); this.persistCooldowns(); }
+  resetCooldowns() { this.cooldown.clear(); this.cooldownKinds.clear(); try { globalThis.localStorage?.removeItem(COOLDOWN_STORAGE_KEY); } catch { /* ok */ } }
   isCoolingKey(cooldownKey) { return (this.cooldown.get(cooldownKey) || 0) > this.now(); }
   /* Принимает cooldownKey (provider:hash) или id группы (тогда true, если ВСЕ ключи группы на паузе). */
   isCooling(id) {
@@ -540,7 +574,7 @@ export class ProviderChain {
           }
         }
         /* v1.9: статус не маскируется — 400/403/404 остаются собой, сырая причина уходит в диагностику. */
-        throw Object.assign(new AiError("HTTP " + response.status, response.status, link.id), { detail: String(detail).slice(0, 300), raw });
+        throw Object.assign(new AiError("HTTP " + response.status, response.status, link.id), { detail: String(detail).slice(0, 300), raw, retryAfter: response.headers?.get?.("Retry-After") || null });
       }
     } catch (error) {
       if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -575,8 +609,8 @@ export class ProviderChain {
           this.current = null;
           if (error?.name === "AbortError") throw error;
           this.lastError = { provider: link.provider, model: link.model, link: link.id, status: error?.status || 0, message: String(error?.message || error).slice(0, 160), raw: error?.raw || "", timeoutMs: error?.timeoutMs || 0, at: this.now() };
-          if (error?.status === 429) this.cooldown.set(link.cooldownKey, this.now() + this.cooldownMs);
-          else if (error?.status === 401 || error?.status === 403) this.cooldown.set(link.cooldownKey, this.now() + this.authCooldownMs);
+          if (error?.status === 429) { const c = classify429(error.detail || error.raw, error.retryAfter, this.now()); this.setCooldown(link.cooldownKey, this.now() + c.ms, c.kind); }
+          else if (error?.status === 401 || error?.status === 403) this.setCooldown(link.cooldownKey, this.now() + this.authCooldownMs, "auth");
           last = error;
         }
       }
@@ -1386,9 +1420,22 @@ export function installAiTutor(app) {
   const isAsleep = () => shouldSleep(sleepInput());
   const queue = new PrefetchQueue({ isAsleep, onChange: () => paintStatus() });
   /* v1.9: ручные запросы (фраза, Connected Speech, микро-пересказ, тест разбора, сцена) имеют приоритет над фоном. */
+  const waits = { ctls: new Set(), t0: 0, timer: 0 };
+  const paintWait = () => {
+    const p = ui.panel; if (!p?.wait) return;
+    const active = waits.ctls.size > 0;
+    p.wait.hidden = !active; p.cancel.hidden = !active;
+    if (active) p.wait.textContent = `Ожидание ответа ИИ: ${Math.max(0, Math.round((Date.now() - waits.t0) / 1000))} с`;
+  };
+  const cancelCurrent = () => { for (const ctl of [...waits.ctls]) ctl.abort(); queue.abort(); waits.ctls.clear(); clearInterval(waits.timer); waits.timer = 0; paintWait(); };
   const countedRun = async options => {
     bumpUsage("requests"); paintUsage();
-    try { return await chain.run(options); } catch (e) { bumpUsage("errors"); throw e; } finally { paintUsage(); }
+    const ctl = new AbortController(), ext = options?.signal;
+    if (ext) { if (ext.aborted) ctl.abort(); else ext.addEventListener("abort", () => ctl.abort(), { once: true }); }
+    if (!waits.ctls.size) { waits.t0 = Date.now(); waits.timer = setInterval(paintWait, 1000); }
+    waits.ctls.add(ctl); paintWait();
+    try { return await chain.run({ ...options, signal: ctl.signal }); } catch (e) { if (e?.name !== "AbortError") bumpUsage("errors"); throw e; }
+    finally { waits.ctls.delete(ctl); if (!waits.ctls.size) { clearInterval(waits.timer); waits.timer = 0; } paintUsage(); paintWait(); }
   };
   const paintUsage = () => { if (ui.panel?.usage) ui.panel.usage.textContent = `Сегодня запросов ИИ: ${readUsage().requests}`; };
   let consentPromise = null;
@@ -1695,8 +1742,11 @@ export function installAiTutor(app) {
     const rangeOut = $el("output"), rl = $el("label"); rl.append(document.createTextNode("Фильтр показа (из кэша): 5 подробнее — 9 главное "), rangeOut, range);
     const all = $el("button", "ai-mp-all", "Все настройки ИИ…"); all.type = "button";
     const usage = $el("p", "ai-mp-usage", `Сегодня запросов ИИ: ${readUsage().requests}`);
-    panel.append(head, now, toggle, progress, bar, action, load, rl, usage, all);
-    Object.assign(panel, { usage, toggle, progress, bar: fill, now, action, load, range, rangeOut });
+    const wait = $el("p", "ai-mp-line ai-mp-wait"); wait.hidden = true; wait.setAttribute("aria-live", "polite");
+    const cancel = $el("button", "ai-mp-cancel", "Отменить"); cancel.type = "button"; cancel.hidden = true;
+    cancel.addEventListener("click", () => cancelCurrent());
+    panel.append(head, now, toggle, progress, bar, action, wait, cancel, load, rl, usage, all);
+    Object.assign(panel, { wait, cancel, usage, toggle, progress, bar: fill, now, action, load, range, rangeOut });
     host.append(panel); ui.panel = panel;
     btn.addEventListener("click", () => { if (panel.hidden) openPanel(); else closePanel(); });
     close.addEventListener("click", closePanel);
@@ -1872,7 +1922,14 @@ export function installAiTutor(app) {
       if (report.length) { lastReport = buildDiagnosticReport(report, { timeoutMs: PING_TIMEOUT_GEMINI_MS }); copyBtn.hidden = false; }
       test.disabled = false;
     });
-    diag.append(test, result, copyBtn); body.append(diag);
+    const cdStatus = $el("p", "muted small ai-cooldown-status"), cdReset = $el("button", "ai-cooldown-reset", "Сбросить паузы ключей"); cdReset.type = "button";
+    const paintCd = () => {
+      const t = Date.now(), act = [...chain.cooldown].filter(([, until]) => until > t);
+      cdStatus.textContent = act.length ? act.map(([k, until]) => `${k.split(":")[0]}: ${({ daily: "дневная квота", minute: "минутный лимит", auth: "ключ не принят" })[chain.cooldownKinds.get(k)] || "пауза"}, ещё ${Math.ceil((until - t) / 60000)} мин`).join(" · ") : "Паузы ключей: нет";
+    };
+    cdReset.addEventListener("click", () => { chain.resetCooldowns(); paintCd(); app.notify("Паузы ключей сброшены"); });
+    diag.addEventListener("toggle", paintCd); paintCd();
+    diag.append(test, result, copyBtn, cdStatus, cdReset); body.append(diag);
     const help = $el("div", "ai-help"); help.append($el("p", "muted small", AI_ACTIVATION_HELP.enable), $el("p", "muted small", AI_ACTIVATION_HELP.activate));
     body.insertBefore(help, body.firstChild);
     const live = $el("details", "ai-live"); live.id = "ai-live-diag"; live.append($el("summary", undefined, "Диагностика работы репетитора"));
@@ -2111,7 +2168,7 @@ export function installAiTutor(app) {
   const wordSheet = document.getElementById("bottom-sheet-word");
   async function analysePhrase(box, payload) {
     const out = $el("div", "ai-phrase-out"); box.replaceChildren(out);
-    const chapter = reader.chapter, book = reader.book;
+    const chapter = payload.chapter || reader.chapter, book = reader.book;
     const ci = chapter?.chunks.findIndex(c => c.id === payload.chunk.id) ?? -1;
     if (ci < 0) { out.textContent = "Фраза не найдена в текущей главе."; return; }
     const o = store.options, bookId = book.book_id, chunk = chapter.chunks[ci];
@@ -2124,7 +2181,7 @@ export function installAiTutor(app) {
         const res = await manualRun({
           system: buildSystemPrompt({ level: o.level, explainLang: o.explainLang, ignored: [], mode: "phrase" }),
           user: buildPhraseUserPrompt(chapter.chunks, ci, payload.wordText || ""),
-          validate: text => { const n = parseAiJson(text, { allowedIds: new Set([chunk.id]), max: 1 }); if (!n.length) throw new AiParseError("Пустой разбор"); return n[0]; }
+          validate: text => { const n = parseAiJson(text, { allowedIds: new Set([chunk.id]), max: 1 }); if (!n.length) throw new AiParseError("Пустой разбор"); const note0 = n[0]; if (note0.quote && !quoteInChunk(note0.quote, chunk.text)) note0.quote = String(payload.wordText || "").trim() && quoteInChunk(payload.wordText, chunk.text) ? String(payload.wordText).trim().slice(0, 240) : String(chunk.text || "").slice(0, 240); return note0; }
         });
         note = res.result;
         await cache.putPhrase({ bookId, chapterId: chapter.chapter_id, chunkId: chunk.id, level: o.level, explainLang: o.explainLang, note });
@@ -2215,6 +2272,44 @@ export function installAiTutor(app) {
     setKeys: next => { keys = saveKeys({ ...keys, ...next }); applyAll(); return keysView(keys); },
     isAsleep, refresh: () => { renderDots(); ensureRecap(); schedule(300); },
     importNotes: (obj, opts = {}) => cache.importNotes(obj, { resolveChunks, defaultLevel: store.options.level, ...opts }), slowPlayback: slow,
+    hasKeys: () => hasAnyKey(keys),
+    /* v2.1: один короткий новый пример для тренажёра переноса (кэшируется в карточке вызывающим кодом). */
+    async generateTransferExample({ lemma, meaning = "", pos = "" } = {}) {
+      const word = String(lemma || "").trim().slice(0, 80);
+      if (!word) throw new AiError("Нет слова для примера.", 0);
+      if (!store.options.enabled) throw new AiError("ИИ-репетитор выключен.", 0);
+      if (!hasAnyKey(keys)) throw new AiError("Добавьте API-ключ в настройках ИИ.", 0);
+      if (!online()) throw new AiError("Нет сети.", 0);
+      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp("(^|[^\\p{L}\\p{N}])" + escaped + "(?=$|[^\\p{L}\\p{N}])", "iu");
+      const res = await manualRun({
+        system: ["You write one short natural English example sentence for a language learner (level B2–C1).",
+          "Use the target word EXACTLY in the given base form, in the given meaning. 8–22 words. Return ONLY the sentence, no quotes, no translation, no explanations."].join("\n"),
+        user: `Target word: ${word}\nMeaning (Russian): ${String(meaning).slice(0, 120)}\nPart of speech: ${String(pos).slice(0, 20) || "any"}`,
+        validate: text => {
+          const s = String(text || "").trim().split("\n")[0].trim().replace(/^["'`“”]+|["'`“”]+$/g, "").trim();
+          if (s.length < 12 || s.length > 240 || !re.test(s)) throw new AiParseError("Пример не содержит слово в нужной форме");
+          return s;
+        }
+      });
+      return res.result;
+    },
+    /* v2.1: разбор конкретной фразы (очередь «С прогулки»). */
+    async openPhrase({ bookId, chapterIndex, chunkId } = {}) {
+      if (!reader.book || reader.book.book_id !== bookId) throw new AiError("Откройте эту книгу, чтобы разобрать фразу с ИИ.", 0);
+      const chapter = reader.chapter?.chapter_index === chapterIndex ? reader.chapter : await reader.loadChapter(chapterIndex);
+      const chunk = chapter?.chunks?.find(x => x.id === chunkId);
+      if (!chunk) throw new AiError("Фраза не найдена в главе.", 0);
+      const head = $el("div", "sheet-heading"), close = $el("button", undefined, "Закрыть"); close.type = "button";
+      close.addEventListener("click", () => dialog.close());
+      head.append($el("h2", undefined, "ИИ-разбор фразы"), close);
+      const body = $el("div", "ai-note-body"), box = $el("div");
+      body.append($el("blockquote", "ai-quote", chunk.text), box);
+      dialog.replaceChildren(head, body);
+      session.wasPlaying = false; session.pausedByMe = false; session.allowResume = false;
+      if (!dialog.open) dialog.showModal();
+      await analysePhrase(box, { chunk, wordText: "", chapter });
+    },
     /* v1.4Б: короткое напоминание сцены перед текущей точкой (кэш phrases → каскад провайдеров). */
     async recapScene({ bookId, chapter, chunkIndex } = {}) {
       const chunks = chapter?.chunks, chunk = chunks?.[chunkIndex];
@@ -2243,6 +2338,7 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 
 

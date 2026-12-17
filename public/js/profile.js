@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS } from "./art.js";
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "2.0";
+export const APP_VERSION = "2.1";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -63,7 +63,8 @@ export function defaultProfile() {
   return { schema_version: 1, listenSecTotal: 0, listenByDay: {}, listenByBook: {}, listenByPeriod: { morning: 0, day: 0, evening: 0, night: 0 }, handsFreeSecTotal: 0,
     chaptersCompleted: [], booksCompleted: [], blurParagraphsRevealed: 0, loopOrShadowUses: 0, quickWarmupsDone: 0, leechesTamed: 0, nightListenSessions: 0,
     whiteDoorTriggered: false, themesTried: [], dailyDossier: { date: "", listenDone: false, srsDone: false, detailDone: false, detailKey: "" }, goldenDays: [],
-    iceCubes: 0, iceCubeAwardedAtStreak: 0, frozenDates: [], unlockedRelics: {}, backfilled: false, leechKeys: [], pendingReveals: [], casesOpened: {}, shelfEffects: true, sound: { ...DEFAULT_SOUND } };
+    iceCubes: 0, iceCubeAwardedAtStreak: 0, frozenDates: [], unlockedRelics: {}, backfilled: false, leechKeys: [], pendingReveals: [], casesOpened: {}, shelfEffects: true, sound: { ...DEFAULT_SOUND },
+    lastActiveDate: "", comebackAwards: [], pendingComeback: null };
 }
 const count = (v, max = 1e9) => Number.isFinite(Number(v)) ? Math.min(max, Math.max(0, Math.floor(Number(v)))) : 0;
 const uniqueStrings = (list, max, pattern) => [...new Set((Array.isArray(list) ? list : []).filter(x => typeof x === "string" && x && x.length < 200 && (!pattern || pattern.test(x))))].slice(-max);
@@ -72,6 +73,28 @@ function numberMap(raw, keyTest, keep, max = 1e8) {
   const entries = Object.entries(raw && typeof raw === "object" ? raw : {}).filter(([k, v]) => keyTest.test(k) && Number.isFinite(Number(v)) && Number(v) > 0).map(([k, v]) => [k, count(v, max)]);
   entries.sort((a, b) => a[0] < b[0] ? -1 : 1);
   return Object.fromEntries(keep ? entries.slice(-keep) : entries.slice(-500));
+}
+export const COMEBACK_GAP_DAYS = 5;
+function normalizeComeback(x) {
+  if (!x || typeof x !== "object" || !DATE.test(x.date)) return null;
+  const gap = Math.floor(Number(x.gapDays));
+  return Number.isFinite(gap) && gap >= 1 && gap <= 36500 ? { date: x.date, gapDays: gap } : null;
+}
+function normalizeComebacks(list) { return (Array.isArray(list) ? list : []).map(normalizeComeback).filter(Boolean).slice(-50); }
+export function dayDiff(a, b) {
+  const pa = String(a).split("-").map(Number), pb = String(b).split("-").map(Number);
+  return Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000);
+}
+/* Мутирует draft. Возвращает { date, gapDays } при награде за возвращение, иначе null. Без штрафов за паузу. */
+export function registerActiveDay(draft, today) {
+  let award = null;
+  const last = DATE.test(draft.lastActiveDate) ? draft.lastActiveDate : "";
+  if (last && last < today) {
+    const gap = dayDiff(last, today);
+    if (gap >= COMEBACK_GAP_DAYS) { award = { date: today, gapDays: gap }; draft.comebackAwards = [...(draft.comebackAwards || []), award].slice(-50); draft.pendingComeback = award; }
+  }
+  if (!last || last < today) draft.lastActiveDate = today;
+  return award;
 }
 export function normalizeProfile(raw) {
   const base = defaultProfile(), v = raw && typeof raw === "object" ? raw : {};
@@ -90,7 +113,8 @@ export function normalizeProfile(raw) {
     frozenDates: uniqueStrings(v.frozenDates, KEEP_DAYS, DATE), unlockedRelics: relics, backfilled: v.backfilled === true, leechKeys: uniqueStrings(v.leechKeys, 300),
     pendingReveals: uniqueStrings(v.pendingReveals, 60).filter(x => RELIC_IDS.includes(x) || /^case:case_[a-z]+$/.test(x)),
     casesOpened: Object.fromEntries(Object.entries(v.casesOpened && typeof v.casesOpened === "object" ? v.casesOpened : {}).filter(([k, t]) => /^case_[a-z]+$/.test(k) && Number.isFinite(Number(t)) && Number(t) > 0).map(([k, t]) => [k, Number(t)])),
-    shelfEffects: v.shelfEffects !== false, sound: normalizeSound(v.sound)
+    shelfEffects: v.shelfEffects !== false, sound: normalizeSound(v.sound),
+    lastActiveDate: DATE.test(v.lastActiveDate) ? v.lastActiveDate : "", comebackAwards: normalizeComebacks(v.comebackAwards), pendingComeback: normalizeComeback(v.pendingComeback)
   };
 }
 export function applyDelta(profile, delta) {
@@ -502,6 +526,30 @@ export class ProfileController {
     const whole = this.tracker.advance(this.perf()); if (!whole) return 0;
     this.credit(whole, this.now(), audio.chapter, timeMs); return whole;
   }
+  markActive() {
+    const key = dayKey(this.now());
+    if (this.activeMarked === key) return;
+    this.activeMarked = key;
+    this.store.update(draft => registerActiveDay(draft, key)).then(({ result }) => {
+      if (!result) return;
+      this.app.notify?.(`С возвращением! Пауза ${result.gapDays} дн. — и вы снова в книге`);
+      this.store.update(draft => { draft.pendingComeback = null; }).catch(() => {});
+      this.requestRender?.();
+    }).catch(() => { this.activeMarked = ""; });
+  }
+  comebackBadge(p) {
+    const n = p.comebackAwards.length, last = p.comebackAwards.slice(-3).reverse();
+    const box = h("div", "comeback-badge"); box.setAttribute("role", "group"); box.setAttribute("aria-label", "Тропа не остыла");
+    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 48 48"); svg.setAttribute("width", "44"); svg.setAttribute("height", "44"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "comeback-lantern");
+    for (const [tag, attrs] of [["path", { d: "M18 12h12M20 8h8v4h-8z" }], ["path", { d: "M16 14h16l2 20H14z", class: "lantern-body" }], ["path", { d: "M14 34h20v4H14z" }], ["path", { d: "M24 20c3 3 4 6 0 10c-4-4-3-7 0-10z", class: "lantern-flame" }], ["path", { d: "M10 42h28", class: "lantern-trail" }]]) {
+      const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.append(e);
+    }
+    const text = h("div", "comeback-text");
+    text.append(h("b", "", "Тропа не остыла"), h("span", "", `${n} ${plural(n, "возвращение", "возвращения", "возвращений")}`),
+      h("small", "muted", last.map(a => `${a.date} (пауза ${a.gapDays} дн.)`).join(" · ")));
+    box.append(svg, text); return box;
+  }
   credit(seconds, date, chapter, timeMs) {
     const key = dayKey(date), book = this.currentBookId(), period = periodOf(date);
     this.store.addDelta({ listenSec: seconds, day: { [key]: seconds }, book: { [book]: seconds }, period: { [period]: seconds } });
@@ -510,6 +558,7 @@ export class ProfileController {
       if (this.nightRun >= 60 && !this.nightCounted) { this.nightCounted = true; this.bump("nightListenSessions"); }
     }
     const today = (this.store.value.listenByDay[key] || 0) + (this.store.pending.day[key] || 0);
+    if (today >= 60) this.markActive();
     if (today >= DAY_LISTEN_SEC && !this.todayFlags().listen) this.markListen();
     if (chapter?.chapter_id) {
       const id = `${book}::${chapter.chapter_id}`, total = (this.chapterListen.get(id) || 0) + seconds; this.chapterListen.set(id, total);
@@ -534,6 +583,7 @@ export class ProfileController {
     if (detail?.action === "save") { this.markDetail("dictionary"); this.markDetail("newword"); }
     if (detail?.action !== "rate" || !detail.card) { this.snapshotCards(); this.scheduleEvaluate(); return; }
     const card = detail.card, prev = this.prevCards.get(card.key), verdict = classifyRating(prev, card);
+    this.markActive();
     this.sound?.playUi(verdict.type);
     if (this.warmup.armed && Date.now() - this.warmup.armed < 1800000 && ++this.warmup.ratings >= 3) { this.warmup = { armed: 0, ratings: 0 }; this.bump("quickWarmupsDone"); }
     const now = this.now();
@@ -670,6 +720,7 @@ Object.assign(ProfileController.prototype, {
       h("p", "muted small", m.rank.next ? `Освоено: ${m.rank.mastered} / ${m.rank.next.min} — ${m.rank.next.name}` : `Освоено: ${m.rank.mastered} — вершина пройдена`),
       h("p", "muted small", "Освоено = интервал ≥ 90 дн. и ≥ 2 активных повтора (Cloze или На слух)."),
       h("p", "keeper-badge", `До Хранителя Озера: ${Math.min(m.rank.mastered, 10000)} / 10 000`));
+    if (p.comebackAwards?.length) rank.append(this.comebackBadge(p));
     const dossier = h("section", "cabinet-card dossier-card"); dossier.append(h("p", "cabinet-eyebrow", "Досье дня"));
     const tasks = [[d.listenDone, "Слушание", "Прослушать 10 минут или дослушать главу"], [d.srsDone, "Память", "Пройти 5 карточек в тренажёре"], [d.detailDone, "Деталь дня", DETAILS[d.detailKey] || dossierDetail(this.now().getDay()).text]];
     const list = h("ul", "dossier-list");
@@ -955,6 +1006,7 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

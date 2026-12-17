@@ -57,7 +57,7 @@
 .ai-note-card[data-type="tone"] .ai-badge { background: color-mix(in srgb, var(--ai-tone) 18%, transparent); color: var(--ai-tone); }
 .ai-note-card[data-type="culture"] .ai-badge { background: color-mix(in srgb, var(--ai-culture) 18%, transparent); color: var(--ai-culture); }
 .ai-note-card[data-type="false_friend"] .ai-badge { background: color-mix(in srgb, var(--ai-false_friend) 18%, transparent); color: var(--ai-false_friend); }
-.ai-tone { font: 500 13px/1.4 var(--font-ui); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+.ai-tone { font: 500 13px/1.4 var(--font-ui); color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
 .ai-note-hook { margin: 0; font: 600 18px/1.35 var(--font-heading); color: var(--text); }
 .ai-quote {
   margin: 0; padding: 8px 12px; border-left: 3px solid var(--accent); background: var(--surface);
@@ -201,7 +201,7 @@
 
 
 /* ===== Release v2.0 ===== */
-.ai-consent{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:60;padding:14px;border-radius:14px;background:var(--surface,#222);color:var(--text,#eee);border:1px solid var(--line,#555);box-shadow:0 8px 28px rgba(0,0,0,.4)}
+.ai-consent{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:60;padding:14px;border-radius:14px;background:var(--surface,#222);color:var(--text,#eee);border:1px solid var(--border,#555);box-shadow:0 8px 28px rgba(0,0,0,.4)}
 .ai-consent p{margin:0 0 10px;font-size:.9rem;line-height:1.4}
 .ai-consent button{min-height:44px;padding:0 16px;margin-right:8px;border-radius:12px}
 .ai-mp-usage{margin:6px 0;font-size:.8rem;opacity:.75}
@@ -212,3 +212,10 @@
 .ai-practice-verdict{font-weight:600}
 
 :root[data-theme="editorial-light"],:root[data-theme="rusty-parchment"]{--ai-ok:#166534;}
+
+
+/* ===== Release v2.1: ожидание ответа, отмена, паузы ключей ===== */
+#ai-mini-panel .ai-mp-wait { color: var(--muted); font-variant-numeric: tabular-nums; }
+#ai-mini-panel .ai-mp-cancel { background: transparent; color: var(--danger); border: 1px solid var(--danger); min-height: 44px; }
+.ai-cooldown-status { overflow-wrap: anywhere; margin: 8px 0 4px; }
+.ai-cooldown-reset { min-height: 44px; padding: 8px 14px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 14px var(--font-ui); }

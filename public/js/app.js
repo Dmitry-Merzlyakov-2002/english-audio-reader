@@ -682,6 +682,7 @@ async function start() {
     wake.update();
     reader.updateSettings(settings);
     if (view === "profile") renderProfile().catch(() => {});
+    try { paintFontPreview(); } catch { /* превью ещё не смонтировано */ }
     emit("ear:settingschange", { ...settings });
   }
 
@@ -1235,7 +1236,7 @@ async function start() {
   installEmojiIcons(document.body);
   $("mini-open").addEventListener("click", () => navigate("reader"));
   $("mini-toggle").addEventListener("click", () => { audio.pause(); updateUI(true); });
-  $("player-more").addEventListener("click", () => { dedupeMoreSheet(); openSheet("bottom-sheet-more"); });
+  $("player-more").addEventListener("click", () => { dedupeMoreSheet(); mountScenarioRows(); openSheet("bottom-sheet-more"); });
   $("more-settings").addEventListener("click", () => showSettings("reading"));
   $("library-add").addEventListener("click", () => library.openImportPicker?.());
 
@@ -1335,6 +1336,105 @@ async function start() {
     const chapters = progress.reduce((sum, item) => sum + Math.max(0, Number(item.chapter_index) || 0), 0);
     const streak = streakFromHistory(srsRecord?.value?.history || {});
     return { total: cards.length, active: active.length, mastered, chapters, streak };
+  }
+  /* ===== v2.1: живое превью шрифта и сценарии ===== */
+  let fontPreview = null;
+  const PREVIEW_SAMPLE = "\u201cIt was a bright, cold morning,\u201d she said, closing the window with care. \u201cThe clocks, as far as I can tell, are still wrong.\u201d";
+  function previewText() {
+    for (const c of reader.chapter?.chunks || []) {
+      if (c.type === "chapter_header") continue;
+      const t = String(c.text || "").replace(/\s+/g, " ").trim(), w = t ? t.split(" ").length : 0;
+      if (w >= 12 && w <= 42 && /[.!?\u201d"]$/.test(t)) return t;
+    }
+    return PREVIEW_SAMPLE;
+  }
+  function fontLabel() {
+    const f = Array.isArray(FONT_FAMILIES) ? FONT_FAMILIES.find(x => (x?.id ?? x) === settings.fontFamily) : null;
+    return f?.name || f?.label || settings.fontFamily;
+  }
+  function paintFontPreview() {
+    if (!fontPreview) return;
+    const { cap, body } = fontPreview;
+    cap.textContent = `${fontLabel()} \u00b7 ${settings.fontWeight} \u00b7 ${settings.fontSize} px`;
+    const text = previewText();
+    if (text !== fontPreview.text) {
+      fontPreview.text = text;
+      const parts = text.split(/(?<=[.!?\u201d"])\s+/), first = parts.shift(), rest = parts.join(" ");
+      body.replaceChildren(...[first, rest].filter(Boolean).map(t => { const p = make("p"); p.textContent = t; return p; }));
+    }
+  }
+  function mountFontPreview() {
+    const grid = $("setting-font-family");
+    if (!grid || fontPreview) return;
+    const box = make("div", undefined, "font-live-preview"); box.setAttribute("aria-label", "Предпросмотр шрифта");
+    const cap = make("p", undefined, "font-live-caption"), body = make("div", undefined, "font-live-body"); body.lang = "en";
+    box.append(cap, body); grid.before(box);
+    fontPreview = { box, cap, body, text: "" }; paintFontPreview();
+    document.addEventListener("ear:chapterchange", () => paintFontPreview());
+  }
+  const PRESET_LS = "ear_preset_prev_v1", LIGHT_THEMES = ["editorial-light", "rusty-parchment"];
+  const readPreset = () => { try { const v = JSON.parse(localStorage.getItem(PRESET_LS) || "null"); return v && typeof v === "object" ? v : null; } catch { return null; } };
+  const writePreset = v => { try { if (v) localStorage.setItem(PRESET_LS, JSON.stringify(v)); else localStorage.removeItem(PRESET_LS); } catch { /* хранилище недоступно */ } };
+  const SCENARIOS = [["walk", "\ud83d\udeb6 Прогулка"], ["sleep", "\ud83c\udf19 Перед сном"], ["study", "\ud83d\udcda Учёба"]];
+  const scenarioRows = new Set();
+  function snapshotPrefs() {
+    const s = settings, l = api.learning?.options || {}, a = api.aiTutor?.options || {};
+    return { settings: { readingMode: s.readingMode, smartResume: s.smartResume, seekStepSec: s.seekStepSec, oledDimmer: s.oledDimmer, rate: s.rate, theme: s.theme },
+      learning: { blurTextMode: l.blurTextMode, highlightSrsWords: l.highlightSrsWords }, ai: { nightHide: a.nightHide }, sleep: audio.sleep?.mode ?? "off" };
+  }
+  const defined = o => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== undefined));
+  const setSleepSafe = mode => { try { if (audio.loaded) audio.setSleep(mode); } catch { /* без аудио таймер сна недоступен */ } };
+  async function applyScenario(id) {
+    const prev = readPreset()?.prev || snapshotPrefs();
+    let patch, learn, ai, sleep, text;
+    if (id === "walk") { patch = { readingMode: "listen", smartResume: true, seekStepSec: 10 }; learn = { blurTextMode: false }; sleep = "off"; text = "Сценарий «Прогулка»: слушаем, текст не размыт."; }
+    else if (id === "sleep") { patch = { readingMode: "listen", oledDimmer: 60 }; if (LIGHT_THEMES.includes(settings.theme)) patch.theme = "rammstein"; ai = { nightHide: true }; sleep = 30; text = "Сценарий «Перед сном»: таймер 30 мин, тёмный экран. Ночной экран — кнопка в строке «Сценарий»."; }
+    else { patch = { readingMode: "sync", rate: 1 }; learn = { blurTextMode: false, highlightSrsWords: true }; ai = { nightHide: false }; sleep = "off"; text = "Сценарий «Учёба»: текст вместе со звуком, слова SRS подсвечены."; }
+    writePreset({ active: id, prev });
+    await api.updateSettings(patch);
+    if (learn) await api.learning?.setOptions?.(learn);
+    if (ai) await api.aiTutor?.setOptions?.(ai);
+    setSleepSafe(sleep); paintScenarios(); notify(text);
+  }
+  async function revertScenario() {
+    const prev = readPreset()?.prev; if (!prev) { writePreset(null); paintScenarios(); return; }
+    await api.updateSettings(defined(prev.settings));
+    if (Object.keys(defined(prev.learning)).length) await api.learning?.setOptions?.(defined(prev.learning));
+    if (Object.keys(defined(prev.ai)).length) await api.aiTutor?.setOptions?.(defined(prev.ai));
+    setSleepSafe(prev.sleep ?? "off"); writePreset(null); paintScenarios(); notify("Личные настройки возвращены.");
+  }
+  function paintScenarios() {
+    const active = readPreset()?.active || "";
+    for (const row of scenarioRows) {
+      if (!row.isConnected) { scenarioRows.delete(row); continue; }
+      for (const b of row.querySelectorAll("[data-scenario]")) b.setAttribute("aria-pressed", String(b.dataset.scenario === active));
+      row.querySelector(".scenario-revert").hidden = !active;
+      row.querySelector(".scenario-night").hidden = active !== "sleep";
+    }
+  }
+  function buildScenarioRow() {
+    const row = make("div", undefined, "scenario-row"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "Сценарий");
+    row.append(make("span", "Сценарий", "scenario-label"));
+    for (const [id, label] of SCENARIOS) {
+      const b = make("button", label, "scenario-chip"); b.type = "button"; b.dataset.scenario = id;
+      b.addEventListener("click", () => applyScenario(id).catch(e => notify(e.message)));
+      row.append(b);
+    }
+    const back = make("button", "\u21a9 Вернуть", "scenario-chip scenario-revert"); back.type = "button"; back.hidden = true;
+    back.addEventListener("click", () => revertScenario().catch(e => notify(e.message)));
+    const night = make("button", "\ud83c\udf19 Ночной экран", "scenario-chip scenario-night"); night.type = "button"; night.hidden = true;
+    night.addEventListener("click", () => { closeSheets(); $("night-open")?.click(); });
+    row.append(back, night); scenarioRows.add(row); paintScenarios(); return row;
+  }
+  function mountScenarioRows() {
+    const body = document.querySelector("#settings-group-appearance .settings-body");
+    if (body && !body.querySelector(".scenario-row")) body.prepend(buildScenarioRow());
+    const sheet = $("bottom-sheet-more");
+    if (sheet && !sheet.querySelector(".scenario-row")) {
+      const train = sheet.querySelector(".phrase-training");
+      if (train) train.before(buildScenarioRow()); else sheet.querySelector(".sheet-heading")?.after(buildScenarioRow());
+    }
+    paintScenarios();
   }
   function setAppearance(patch) { if (patch && "fontFamily" in patch) writeExtFont(patch.fontFamily); Object.assign(settings, patch); applySettings(); persistSettings(); }
   async function renderProfile() {
@@ -1539,6 +1639,7 @@ async function start() {
   }
 
   window.earApp = api;
+  mountFontPreview(); mountScenarioRows();
   initHeaderDeclutter();
   updateShelfButton();
   if (api.offline) bindOfflineIndicator(api.offline);
@@ -1563,6 +1664,7 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+
 
 
 

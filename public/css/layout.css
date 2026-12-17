@@ -330,7 +330,7 @@ button[data-view="srs"][data-srs-count]::after { top: 4px; left: calc(50% + 8px)
 #ai-status-open .ai-st-count:not(:empty) { margin-left: 3px; font-size: 11px; line-height: 1; }
 /* Нижний резерв при мини-плеере (~58 px + запас) */
 #app.has-mini-player .view { padding-bottom: calc(var(--nav-h) + var(--space-5) + 64px); }
-#app.has-mini-player .update-hint { bottom: calc(var(--nav-h) + var(--space-2) + 66px); }
+#app.has-mini-player .update-hint { bottom: calc(var(--nav-h) + 74px); }
 /* Тост: снизу над доком/мини-плеером, чтобы не накрывать верхние карточки */
 #toast { top: auto; bottom: calc(var(--nav-h, 84px) + var(--player-h, 0px) + 16px); }
 html:has(#app.has-mini-player) #toast { bottom: calc(var(--nav-h, 84px) + var(--player-h, 0px) + 82px); }
@@ -366,3 +366,38 @@ html:has(#app.has-mini-player) #toast { bottom: calc(var(--nav-h, 84px) + var(--
 .phrase-training-speed>span{flex:1 0 100%}
 .phrase-chip{flex:1 1 0;min-height:44px;min-width:0;border-radius:12px}
 .phrase-chip[aria-pressed="true"]{outline:2px solid var(--accent,#c9a45a);font-weight:700}
+
+
+/* ===== Release v2.1: обновление на Полке ===== */
+.shelf-update-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.shelf-tool-btn { min-height: 44px; padding: 8px 14px; border-radius: var(--radius-box, 14px); border: 1px solid transparent; background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); font: 600 13.5px/1.2 var(--font-ui); }
+.shelf-tool-btn.shelf-tool-secondary { background: var(--surface-raised); color: var(--text); border-color: var(--border); }
+.shelf-tool-btn:disabled { opacity: .6; }
+.shelf-force-confirm { flex: 1 1 100%; padding: 12px 14px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); }
+.shelf-force-confirm p { margin: 0 0 10px; font: 400 13px/1.45 var(--font-ui); color: var(--text); overflow-wrap: anywhere; }
+.shelf-force-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ===== Release v2.1: очередь «С прогулки» ===== */
+.walk-filter { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; }
+.walk-filter-btn { min-height: 44px; padding: 8px 14px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 13.5px var(--font-ui); }
+.walk-filter-btn[aria-pressed="true"] { background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); border-color: transparent; }
+.walk-quote { display: block; width: 100%; text-align: left; background: transparent; border: 0; padding: 4px 0; color: var(--text); font: 500 15px/1.45 var(--font-book, var(--font-ui)); overflow-wrap: anywhere; }
+.walk-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.walk-act { min-height: 44px; padding: 8px 10px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 13.5px/1.2 var(--font-ui); }
+.walk-act:last-child { color: var(--ai-ok, #4fd18b); border-color: var(--ai-ok, #4fd18b); }
+.walk-queue-chip { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 14px; margin-left: 8px; border-radius: var(--radius-pill, 999px); border: 1px solid transparent; background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); font: 600 13px var(--font-ui); }
+.walk-queue-chip[hidden] { display: none !important; }
+
+/* ===== Release v2.1: сценарии и превью шрифта ===== */
+.scenario-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
+.scenario-label { flex: 1 1 100%; font: 600 12px var(--font-ui); color: var(--muted); }
+.scenario-chip { min-height: 44px; padding: 8px 12px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 13px/1.2 var(--font-ui); }
+.scenario-chip[aria-pressed="true"] { background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); border-color: transparent; }
+.scenario-chip[hidden] { display: none !important; }
+.font-live-preview { margin: 0 0 12px; padding: 12px 14px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-box, 14px); }
+.font-live-caption { margin: 0 0 8px; font: 500 11.5px var(--font-ui); color: var(--muted); letter-spacing: .02em; }
+.font-live-body { font-family: var(--font-book); font-size: var(--font-size); line-height: var(--line-height); font-weight: var(--font-weight, 400); text-align: var(--text-align, justify); hyphens: var(--hyphens, auto); -webkit-hyphens: var(--hyphens, auto); color: var(--text); overflow-wrap: break-word; padding-inline: calc(var(--reader-pad-x, 18px) * .5 - 4px); }
+.font-live-body p { margin: 0; }
+:root[data-paragraph="indent"] .font-live-body p { text-indent: 1.6em; }
+:root[data-paragraph="indent"] .font-live-body p:first-child { text-indent: 0; }
+:root:not([data-paragraph="indent"]) .font-live-body p + p { margin-top: .6em; }

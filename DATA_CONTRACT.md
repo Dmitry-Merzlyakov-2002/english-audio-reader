@@ -4464,3 +4464,49 @@ sw.js activate удаляет все кэши с префиксами ear-shell-
 - `srs.js`: `studyStage(card, mode, options)` — автопереход зрелых карточек в активный режим только при `options.autoDifficulty === true`; бейдж источника аудио по факту воспроизведения; «Всего ждёт» — due + learning + relearning выбранной колоды.
 - `learning.bookmark({ silent })` — тихий режим без тоста; «Отложить фразу» показывает один тост.
 - `SHELL_CACHE = "ear-shell-v20-2"`; `SHELL_PATHS` (59), `DATA_CACHE`, `EXT_CACHE` без изменений.
+
+## 36. Релиз v2.1 — Атомарное обновление SW, кнопка обновления на Полке, перенос контекста, многозначность, очередь с прогулки, L1→L2, контрастные пары, пресеты, превью шрифта и награда за возвращение
+
+### 36.1. Границы и кэши
+
+- `SHELL_CACHE = "ear-shell-v21-1"` в `public/sw.js` и `public/js/offline.js`; `SHELL_PATHS` — 59 путей, `./data/library.json` последний. `DATA_CACHE = "ear-data-v7b-1"` и `EXT_CACHE = "ear-dict-ext-v7b-1"` не менялись. `f19.woff2` / `f20.woff2` в список не входят.
+- `ear_pwa_db` v1 и `ear_ai_cache_db` v2 не мигрируются; все новые поля опциональны и обратно совместимы.
+- `navigate`: сначала `index.html` / `./` из `SHELL_CACHE`, сеть только при промахе кэша (без смеси нового HTML и старых модулей).
+
+### 36.2. Обновление на Полке
+
+- `#shelf-update-tools` над списком книг: «Проверить обновления» (`app.offline.checkForUpdate()` → `waiting` / `latest` / `offline` / `unsupported` / `error`, тост «У вас последняя версия (2.1)») и «Обновить принудительно (сброс оболочки)» (`app.offline.forceRefresh()`).
+- Принудительное обновление удаляет только кэши `ear-shell-*`, перезагружает `./sw.js` с `{ cache: "reload" }`, снимает регистрацию и перезагружает страницу. Не удаляются `ear-data-*`, `ear-dict-ext-*`, книги и `.m4b` (OPFS), прогресс, карточки SRS, закладки, ключи ИИ.
+
+### 36.3. SRS: расписание, Undo, перенос, многозначность
+
+- `scheduleCard`: `again` на `review` / `mastered` обнуляет `active_passes`.
+- `sameSchedule(a, b)` сравнивает `updated_at` и поля `status, fsrs_state, due_at, stability, difficulty, step_index, repetitions, lapses, consecutive_good, active_passes`; `undoLast` использует его вместо `JSON.stringify`.
+- Опциональные поля `srs_cards`: `senses[]`, `contexts[]`, `alt_meanings[]` (до 12), `transfer_example`. Ключи омонимов: `card:<lemma>::<senseSlug>`; `getCardKey(lemma)` не менялся. `validateBackup` / `planMerge` принимают эти поля и ключи.
+- `checkMeaningAnswer(userInput, card, { activeSense, direction })`: `ru` → `exact` / `other_sense` / `miss`; `en` → `exact` / `close` / `miss`. Другое сохранённое значение той же леммы — не ошибка.
+- `pickTransferContext(card)`: для зрелых карточек (`repetitions >= 3` или `stability >= 7` или `interval_days >= 7`) в режимах «Актив» и `L1 → L2` берёт другой контекст из `contexts[]` / `senses[]`, затем `en_example`, затем `transfer_example`; иначе `card.context`. Метки «Новый контекст (перенос)» / «Контекст из книги», кнопка «Показать исходную фразу из книги».
+- `app.aiTutor.generateTransferExample({ lemma, meaning, pos })` и `app.srs.patchCard(key, patch)` (только `transfer_example`, `senses`, `contexts`, `alt_meanings`).
+- При дубле слова: «Добавить к существующей карточке» (расписание не сбрасывается) / «Создать отдельную карточку для этого значения» / «Отмена». Бейджи `N знач.` / `M прим.` в списке слов.
+
+### 36.4. Очередь «Разобрать с прогулки»
+
+- «🔖 Отложить фразу» пишет в `bookmarks` поля `inbox: true`, `inboxStatus: "pending"`, `source: "listen"`, `chunk_start_ms`, `chunk_end_ms`. Обычные закладки не меняются.
+- `app.learning.walkQueue()`, `walkQueueCount()`, `markWalkDone(key)`, `openWalkQueue()`; событие `ear:walkqueuechange`. Фильтр «Все закладки» | «С прогулки (N)» в `#bottom-sheet-toc`. Чип «Очередь: N» в `.listen-view` и карточка «🎧 Разобрать с прогулки · N» на экране «Слова».
+- Действия: «🎧 Послушать» (изолированный `ExcerptPlayer`), «✦ С ИИ» (`app.aiTutor.openPhrase`), «+ В словарь» (`app.srs.openAddWithContext`), «✓ Готово» (`inboxStatus: "done"`).
+
+### 36.5. L1 → L2 и контрастные пары
+
+- Режим сессии `l1_to_l2`: русское значение, POS, контекст с пропуском, подсказки (EN-определение без слова, 1-я буква), ввод и «🎤 Надиктовать (EN)». `good` / `easy` увеличивают `active_passes`.
+- `#srs-contrasts-v21` «Различение похожих (N)»: карточки с `lapses >= leechThreshold` или непустым `confusable_with`; выбор A / B и сравнение бок о бок без изменения интервалов.
+
+### 36.6. Сценарии и превью шрифта
+
+- Строка «Сценарий»: «🚶 Прогулка», «🌙 Перед сном», «📚 Учёба» в `#bottom-sheet-more` и в «Настройки → Чтение». Снимок личных настроек — `localStorage["ear_preset_prev_v1"]` (не входит в бэкап); «↩ Вернуть» восстанавливает его.
+- `.font-live-preview` над `#setting-font-family`: подпись «шрифт · насыщенность · размер», абзацы используют те же CSS-переменные, что и `#reader-content`.
+
+### 36.7. ИИ-репетитор, звук, профиль
+
+- `localStorage["ear_ai_cooldowns_v1"]`: паузы по `provider:keyHash` (сырые ключи не хранятся). 429 минутный → `Retry-After` или 60–90 с; дневной / квотный → 6 ч … до полуночи (не более 24 ч). Кнопка «Сбросить паузы ключей»; в `#ai-mini-panel` таймер ожидания и «Отменить» (`AbortController`).
+- Проверка `quote` теперь и в разборе одной фразы; `.ai-tone` переносится без обрезки; `#app.has-mini-player #update-hint` — `bottom: calc(var(--nav-h) + 74px)`.
+- `sound.js`: таймеры погодных событий очищаются при `stopAmbient()`, скрытии страницы и `pagehide`.
+- `settings/profile`: `lastActiveDate`, `comebackAwards[]` (до 50), `pendingComeback`. Награда при паузе `>= 5` дней и первом значимом действии (≥ 60 с слушания или оценка SRS); плашка «Тропа не остыла». `APP_VERSION = "2.1"`; `RELIC_IDS.length === 68` (`art.js` не менялся).
