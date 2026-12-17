@@ -44,13 +44,14 @@ export function normalizeSRSSettings(v={}){
 }
 export function intervalAt(stage,intervals){const i=int(stage);return i<intervals.length?intervals[i]:Math.min(MAX_HOURS,intervals.at(-1)*1.5**Math.min(100,i-intervals.length+1));}
 const migrateCache=new WeakMap();
+const MIGRATE_KEYS=["updated_at","due_at","last_review_at","fsrs_state","stability","difficulty","status","repetitions","lapses","consecutive_good","active_passes","step_index","interval_days"];
 export function migrateCard(raw,now=Date.now()){
   /* v2.7: результат кэшируется по ссылке на исходный объект (проверяются поля, влияющие на результат). */
   const cacheable=raw&&typeof raw==="object"&&Number.isFinite(raw.due_at);
   if(cacheable){const hit=migrateCache.get(raw);
-    if(hit&&hit.u===raw.updated_at&&hit.d===raw.due_at&&hit.l===raw.last_review_at&&hit.f===raw.fsrs_state&&hit.s===raw.stability&&hit.st===raw.status&&hit.r===raw.repetitions)return hit.v;}
+    if(hit&&MIGRATE_KEYS.every(k=>Object.is(hit.k[k],raw[k])))return {...hit.v};}
   const v=migrateCardRaw(raw,now);
-  if(cacheable)migrateCache.set(raw,{u:raw.updated_at,d:raw.due_at,l:raw.last_review_at,f:raw.fsrs_state,s:raw.stability,st:raw.status,r:raw.repetitions,v});
+  if(cacheable){const k={};for(const f of MIGRATE_KEYS)k[f]=raw[f];migrateCache.set(raw,{k,v:{...v}});}
   return v;
 }
 function migrateCardRaw(raw,now){
@@ -1427,6 +1428,7 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
 
 
 

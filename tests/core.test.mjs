@@ -1,4 +1,4 @@
-// Автотесты ядра earApp (v2.7). Только node:test и node:assert/strict, без внешних зависимостей.
+// Автотесты ядра earApp (v2.8). Только node:test и node:assert/strict, без внешних зависимостей.
 // Запуск: node --test tests/core.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -64,7 +64,7 @@ test("retrievability: last_review_at приоритетнее", () => {
 });
 test("migrateCard кэширует результат для того же объекта", () => {
   const raw = { key: "card:x", lemma: "x", due_at: 1000, updated_at: 5 };
-  assert.equal(srs.migrateCard(raw), srs.migrateCard(raw));
+  assert.deepEqual(srs.migrateCard(raw), srs.migrateCard(raw));
 });
 
 test("pickTransferContext: срабатывает при repetitions >= 2 и ротирует", () => {
@@ -154,4 +154,90 @@ test("judgeClozeBatch: сбой судьи не помечает verified", asyn
 });
 test("hasBandScore ловит Band 7.5", () => {
   assert.ok(ielts.hasBandScore("Your answer is Band 7.5")); assert.ok(!ielts.hasBandScore("Natural collocation choice."));
+});
+
+// ===== v2.8: регрессии 3-го аудита =====
+const aiTutor = await import("../public/js/ai_tutor.js");
+let readingMod = null; try { readingMod = await import("../public/js/reading.js"); } catch { /* модуль зависит от окружения приложения */ }
+
+test("v2.8: parseSpeakingCheck / parseRegisterCheck не принимают пустой {}", () => {
+  assert.throws(() => ielts.parseSpeakingCheck({}, "hello world"));
+  assert.throws(() => ielts.parseRegisterCheck({}, "hello world"));
+  assert.throws(() => ielts.parseSpeakingCheck(null, "hello world"));
+  assert.throws(() => ielts.parseRegisterCheck({ verdict_ru: "ок", target_used: true }, "hello world", "x"));
+  const s = ielts.parseSpeakingCheck({ verdict_ru: "Хорошо", naturalness_ru: "Естественно", target_usage: [] }, "I mitigate risk", ["mitigate"]);
+  assert.equal(s.target_usage[0].used, true);
+  const r = ielts.parseRegisterCheck({ verdict_ru: "Хорошо", target_used: true, register_ok: true }, "It may mitigate risk.", "mitigate");
+  assert.equal(r.target_used, true);
+});
+test("v2.8: hasBandScore ловит русские оценки и не срабатывает на «3 слова»", () => {
+  assert.equal(ielts.hasBandScore("Оценка: 7,5"), true);
+  assert.equal(ielts.hasBandScore("Ваш балл 6 из 9"), true);
+  assert.equal(ielts.hasBandScore("Использованы 3 слова"), false);
+  assert.equal(ielts.hasBandScore("Осталось 45 секунд"), false);
+});
+test("v2.8: OUTPUT_CHECK_MAX_TOKENS = 6144", () => { assert.equal(ielts.OUTPUT_CHECK_MAX_TOKENS, 6144); });
+
+const pPassage = "Researchers found that urban green spaces substantially reduce summer temperatures in dense neighbourhoods. However, the effect depends on tree density, and small isolated parks contributed little to overall cooling in the study area.";
+const longProof = "the effect depends on tree density, and small isolated parks contributed little";
+const mkPara = (proof, a, b, c) => ({ cardKey: "card:mitigate", senseId: "", passage: pPassage, target_word: "reduce", proof_sentence: proof, options: [
+  { id: "A", text: a, is_correct: true, trap_type: "", why_ru: "в" }, { id: "B", text: b, is_correct: false, trap_type: "quantifier", why_ru: "в" }, { id: "C", text: c, is_correct: false, trap_type: "false", why_ru: "в" }] });
+test("v2.8: validateParaphraseDrill отклоняет дословную копию ≥ 6 слов и length_bias", () => {
+  const copy = ielts.validateParaphraseDrill(mkPara(longProof, "The effect depends on tree density, and small parks matter.", "All parks cool cities equally well here.", "Tree density is caused by cooler weather."), card);
+  assert.equal(copy.ok, false); assert.equal(copy.reason, "verbatim_copy");
+  const bias = ielts.validateParaphraseDrill(mkPara("the effect depends on tree density", "Cooling in a city depends mostly on how many mature trees are growing there overall.", "All parks cool.", "Trees cause cold."), card);
+  assert.equal(bias.ok, false); assert.equal(bias.reason, "length_bias");
+  const fine = ielts.validateParaphraseDrill(mkPara(longProof, "Cooling relies on how many trees grow nearby and park size.", "All parks cool cities equally well here.", "Tree density is caused by cooler weather."), card);
+  assert.equal(fine.ok, true);
+});
+test("v2.8: selectTargets пропускает шаблонные леммы для collocation_cloze", () => {
+  const pool = [{ key: "card:a", lemma: "take sth for granted", translation: "x" }, { key: "card:b", lemma: "blame someone for", translation: "x" }, { key: "card:c", lemma: "play ... role", translation: "x" }, { key: "card:d", lemma: "mitigate", translation: "смягчать" }];
+  assert.deepEqual(ielts.selectTargets(pool, "collocation_cloze", 8).map(x => x.cardKey), ["card:d"]);
+  assert.equal(ielts.selectTargets(pool, "paraphrase_match", 8).length, 4);
+});
+test("v2.8: sanitizeDrillRecord принимает валидные и отклоняет битые payload", () => {
+  const rec = (type, payload) => ({ key: `drill:${type}:card:x:main:v1`, type, card_key: "card:x", sense_id: "", payload, verified: true, created_at: 1, last_used_at: 0 });
+  const good = {
+    collocation_cloze: { stem: "A ____ b", answer: "x", distractors: [{ word: "a" }, { word: "b" }, { word: "c" }] },
+    paraphrase_match: { passage: "text", options: [{ text: "a", is_correct: true }, { text: "b", is_correct: false }, { text: "c", is_correct: false }] },
+    speaking_prompt: { question_en: "Describe a place", target_lemmas: ["mitigate"] },
+    register_upgrade: { b1_sentence: "It is bad.", model_c1: "It may be harmful." } };
+  for (const [t, p] of Object.entries(good)) assert.ok(aiTutor.sanitizeDrillRecord(rec(t, p)), t);
+  assert.equal(aiTutor.sanitizeDrillRecord(rec("collocation_cloze", { stem: "a", answer: "x" })), null);
+  assert.equal(aiTutor.sanitizeDrillRecord(rec("paraphrase_match", { passage: "t" })), null);
+  assert.equal(aiTutor.sanitizeDrillRecord(rec("paraphrase_match", { passage: "t", options: [{ text: "a" }, { text: "b" }, { text: "c" }] })), null);
+  assert.equal(aiTutor.sanitizeDrillRecord(rec("speaking_prompt", { question_en: "q", target_lemmas: [] })), null);
+  assert.equal(aiTutor.sanitizeDrillRecord(rec("register_upgrade", { model_c1: "x" })), null);
+});
+test("v2.8: sanitizeRecapReview вычищает числовые Band-оценки", () => {
+  const r = aiTutor.sanitizeRecapReview({ native_version: "Good.", praise: ["Band 7.5 overall", "Хорошая структура", "Оценка: 7,5"], fixes: [{ original: "a b", better: "c d", reason: "Это тянет на Band 6" }] });
+  assert.deepEqual(r.praise, ["Хорошая структура"]); assert.equal(r.fixes[0].reason, "");
+});
+test("v2.8: buildLinks дедуплицирует geminiDeep === geminiMain и даёт отдельный cooldownKey", () => {
+  const keys = { geminiKey: "AIzaFakeKey000000000000000000000001" };
+  const same = aiTutor.buildLinks(keys, { geminiDeep: "m1", geminiMain: "m1", groqMain: "g", openrouterMain: "o", geminiLite: "l" });
+  assert.equal(same.filter(x => x.id === "geminiDeep").length, 0);
+  const diff = aiTutor.buildLinks(keys, { geminiDeep: "m2", geminiMain: "m1", groqMain: "g", openrouterMain: "o", geminiLite: "l" });
+  const deep = diff.find(x => x.id === "geminiDeep"), main = diff.find(x => x.id === "gemini");
+  assert.ok(deep.cooldownKey.startsWith("geminiDeep:")); assert.notEqual(deep.cooldownKey, main.cooldownKey);
+});
+test("v2.8: migrateCard инвалидирует кэш по полям расписания и защищён от мутации", () => {
+  const raw = { key: "card:x", lemma: "x", due_at: 1000, updated_at: 5, active_passes: 0, difficulty: 5, lapses: 0, interval_days: 1 };
+  const a = srs.migrateCard(raw); a.lemma = "mutated"; a.active_passes = 99;
+  assert.equal(srs.migrateCard(raw).lemma, "x"); assert.equal(srs.migrateCard(raw).active_passes, 0);
+  for (const [f, v] of [["active_passes", 2], ["difficulty", 8], ["lapses", 3], ["interval_days", 9]]) {
+    const before = srs.migrateCard(raw)[f]; raw[f] = v;
+    assert.equal(srs.migrateCard(raw)[f], f === "difficulty" ? 8 : v, f); assert.notEqual(srs.migrateCard(raw)[f], before, f);
+  }
+});
+test("v2.8: FluencyCore — защита < 20 с, WPM, cancel → повторный запуск", { skip: !readingMod?.FluencyCore }, () => {
+  const { FluencyCore, calcWpm } = readingMod;
+  let t = 0, pos = 0; const chunks = Array.from({ length: 50 }, () => ({ words: new Array(10).fill("w") }));
+  const mkCore = () => new FluencyCore({ getChunks: () => chunks, getPosition: () => pos, now: () => t, setInterval: () => 1, clearInterval: () => {} });
+  const c = mkCore(); assert.ok(c.start()); t = 10_000; pos = 5;
+  assert.equal(c.finish(false), null);
+  t = 60_000; pos = 20; const r = c.finish(false);
+  assert.equal(r.words, 200); assert.equal(r.sec, 60); assert.equal(r.wpm, 200); assert.equal(calcWpm(200, 60), 200);
+  const c2 = mkCore(); t = 0; pos = 0; assert.ok(c2.start()); c2.destroy(); assert.equal(c2.state, "cancelled"); assert.equal(c2.start(), false);
+  const c3 = mkCore(); assert.ok(c3.start()); assert.equal(c3.state, "running");
 });

@@ -488,8 +488,8 @@ export class ReadingController {
     const refresh = () => { this.applyMode(); this.decorateTitle(); };
     this.doc.addEventListener("ear:settingschange", refresh, sg);
     this.doc.addEventListener("ear:navigate", () => { this.measure(); this.updateAll(true); }, sg);
-    this.doc.addEventListener("ear:bookchange", () => { this.measured = {}; this.wordsCache.clear(); this.buildSegments(); this.updateAll(true); }, sg);
-    this.doc.addEventListener("ear:chapterchange", event => this.onChapter(event.detail?.chapter), sg);
+    this.doc.addEventListener("ear:bookchange", () => { this.clearFluencyResults(); this.measured = {}; this.wordsCache.clear(); this.buildSegments(); this.updateAll(true); }, sg);
+    this.doc.addEventListener("ear:chapterchange", event => { this.clearFluencyResults(); this.onChapter(event.detail?.chapter); }, sg);
     const a = this.app.audio;
     for (const name of ["tick", "state", "sleepchange", "chunkloopchange"]) a.addEventListener(name, () => this.updateListen(name !== "tick"), sg);
     this.scroll.addEventListener("scroll", () => this.onScroll(), { passive: true, ...sg });
@@ -510,7 +510,7 @@ export class ReadingController {
     return this;
   }
   destroy() {
-    this.fluencyStop?.(); this.fluencyStop = null;
+    this.fluencyStop?.(); this.fluencyStop = null; this.fluency = null; this.clearFluencyResults();
     this.ac?.abort(); this.ro?.disconnect?.(); this.mo?.disconnect?.(); this.rmo?.disconnect?.(); this.navAc?.abort();
     this.timers.clearInterval(this.refreshTimer); this.refreshTimer = 0; this.timers.clearTimeout(this.idleTimer); this.productivity?.catchup?.hide?.();
   }
@@ -535,8 +535,13 @@ export class ReadingController {
     this.view.prepend(strip); this.strip = strip;
   }
   setMode(mode) { if (mode === this.mode) return; return this.app.updateSettings({ readingMode: mode }); }
+  clearFluencyResults() { try { (this.view || this.$("view-reader"))?.querySelectorAll?.(".fluency-result").forEach(el => el.remove()); } catch { /* DOM недоступен */ } }
   applyMode(initial = false) {
     const mode = this.mode;
+    if (mode !== "read") {
+      if (this.fluency && (this.fluency.state === "running" || this.fluency.state === "paused")) this.fluencyStop?.();
+      this.clearFluencyResults();
+    }
     this.view?.classList?.toggle("is-clean-read", mode === "read");
     this.view?.querySelector?.("#reader-content")?.classList.toggle("is-clean-read", mode === "read");
     for (const b of this.strip.querySelectorAll(".mode-chip")) { const on = b.dataset.mode === mode; b.setAttribute("aria-checked", String(on)); b.classList.toggle("is-active", on); }
@@ -680,9 +685,17 @@ export class ReadingController {
     const anchor = sheet.querySelector(".phrase-training") || sheet.querySelector(".scenario-row");
     if (anchor) anchor.after(b); else sheet.append(b);
   }
-  startFluency() {
-    if (this.fluency && this.fluency.state !== "done") { this.app.notify?.("Беглое чтение уже идёт."); return; }
-    if (this.mode !== "read") { this.app.notify?.("Включите режим «Читать»: темп считается по вашей прокрутке."); return; }
+  async startFluency() {
+    if (this.fluency && (this.fluency.state === "running" || this.fluency.state === "paused")) { this.app.notify?.("Беглое чтение уже идёт."); return; }
+    if (this.mode !== "read") {
+      try { this.app.audio?.pause?.(); } catch { /* аудио недоступно */ }
+      try { await this.app.updateSettings({ readingMode: "read" }); } catch { /* применим режим ниже */ }
+      if (this.mode !== "read") return;
+      this.applyMode();
+      this.app.notify?.("Переключили в «Читать» для беглого чтения");
+      if (this.fluency && (this.fluency.state === "running" || this.fluency.state === "paused")) return;
+    }
+    this.clearFluencyResults();
     const reader = this.app.reader; if (!reader?.chapter?.chunks?.length) { this.app.notify?.("Сначала откройте главу."); return; }
     const chapter = reader.chapter, bookId = reader.book?.book_id || "", chapterIndex = chapter.chapter_index ?? 0;
     const bar = this.el("div", "fluency-bar"); bar.setAttribute("role", "timer");
@@ -699,12 +712,12 @@ export class ReadingController {
         const prevBest = Math.max(0, ...((app.profile?.value?.fluencyRuns) || []).map(x => Number(x.wpm) || 0));
         teardown(false); bar.className = "fluency-bar fluency-result";
         if (!r.words) { bar.replaceChildren(this.el("span", "fluency-summary", "Не удалось засечь прочитанное: прокручивайте текст по ходу чтения."), this.button("Закрыть", "fluency-btn", () => bar.remove())); return; }
-        bar.replaceChildren(this.el("span", "fluency-summary", `${r.words} слов за ${fmtClock(r.sec).replace(/^0/, "")} · ${r.wpm} слов/мин`), this.el("small", "fluency-compare", compareWpm(r.wpm, prevBest)), this.button("Закрыть", "fluency-btn", () => bar.remove()));
+        bar.replaceChildren(this.el("span", "fluency-summary", `${r.words} слов за ${fmtClock(r.sec).replace(/^0/, "")} · ~${r.wpm} слов/мин (оценка по прокрутке)`), this.el("small", "fluency-compare", compareWpm(r.wpm, prevBest)), this.button("Закрыть", "fluency-btn", () => bar.remove()));
         try { Promise.resolve(app.profile?.recordFluencyRun?.({ bookId, chapterIndex, words: r.words, sec: r.sec, wpm: r.wpm })).catch(() => {}); } catch { /* профиль недоступен */ }
       }
     });
-    const teardown = removeBar => { ac.abort(); this.app_root?.classList.remove("fluency-on"); (this.$("app") || this.doc.body)?.classList.remove("fluency-on"); if (removeBar) bar.remove(); if (this.fluency === core) this.fluencyStop = null; };
-    this.fluencyStop = () => { core.destroy(); teardown(true); };
+    const teardown = removeBar => { ac.abort(); this.app_root?.classList.remove("fluency-on"); (this.$("app") || this.doc.body)?.classList.remove("fluency-on"); if (removeBar) bar.remove(); if (this.fluency === core) { this.fluency = null; this.fluencyStop = null; } };
+    this.fluencyStop = () => { core.destroy(); teardown(true); this.clearFluencyResults(); };
     (this.$("app") || this.doc.body).classList.add("fluency-on");
     const sg = { signal: ac.signal };
     this.scroll.addEventListener("click", e => { if (core.state === "idle" || core.state === "done") return; e.stopPropagation(); e.preventDefault(); const t = Date.now(); if (t - lastToast > 4000) { lastToast = t; app.notify?.("Режим беглости: не тормози на словах"); } }, { capture: true, ...sg });
@@ -748,6 +761,7 @@ export function installReading(app) {
 function boot(app) { try { installReading(app); } catch (error) { app.notify?.("Режимы чтения: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

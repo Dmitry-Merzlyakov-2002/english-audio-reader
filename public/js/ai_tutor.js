@@ -1052,6 +1052,9 @@ export function sanitizeRecapTask(raw) {
   const words = (Array.isArray(raw.target_words) ? raw.target_words : []).map(w => str(w, 60)).filter(Boolean).slice(0, 4);
   return question && words.length ? { question, target_words: words } : null;
 }
+const BAND_EN_RE = /\b(?:ielts\s*)?band(?:\s*score)?\s*[:—-]?\s*[0-9](?:[.,][05])?/i;
+const BAND_RU_RE = /(?:оценк[аи]|балл[ао]?в?)\s*[:—-]?\s*[0-9](?:[.,][05])?(?:\s*(?:из|\/)\s*9)?/i;
+const hasBandText = s => BAND_EN_RE.test(s) || BAND_RU_RE.test(s);
 export function sanitizeRecapReview(raw, answer = null) {
   if (!isObj(raw)) return null;
   const haystack = typeof answer === "string" && answer.trim() ? answer.replace(/\s+/g, " ").toLocaleLowerCase() : null;
@@ -1062,9 +1065,9 @@ export function sanitizeRecapReview(raw, answer = null) {
   for (const f of Array.isArray(raw.fixes) ? raw.fixes : []) {
     if (!isObj(f)) continue;
     const original = str(f.original, 300), better = str(f.better, 300);
-    if (original && better && (!haystack || haystack.includes(original.replace(/\s+/g, " ").toLocaleLowerCase()))) fixes.push({ original, better, reason: str(f.reason, 300) });
+    if (original && better && (!haystack || haystack.includes(original.replace(/\s+/g, " ").toLocaleLowerCase()))) { const reason = str(f.reason, 300); fixes.push({ original, better, reason: hasBandText(reason) ? "" : reason }); }
   }
-  const review = { praise: praiseSrc.map(p => str(p, 320)).filter(Boolean).slice(0, 2), native_version, fixes: fixes.slice(0, 3) };
+  const review = { praise: praiseSrc.map(p => str(p, 320)).filter(p => p && !hasBandText(p)).slice(0, 2), native_version, fixes: fixes.slice(0, 3) };
   if (isObj(raw.useful_pattern) && str(raw.useful_pattern.template, 140)) {
     review.useful_pattern = { template: str(raw.useful_pattern.template, 140),
       examples_en: (Array.isArray(raw.useful_pattern.examples_en) ? raw.useful_pattern.examples_en : []).map(e => str(e, 200)).filter(Boolean).slice(0, 3) };
@@ -1184,6 +1187,12 @@ export function sanitizeDrillRecord(r) {
   if (!isObj(r) || typeof r.key !== "string" || r.key.length > 300) return null;
   const m = r.key.match(/^drill:(collocation_cloze|paraphrase_match|speaking_prompt|register_upgrade):(.+):v1$/);
   if (!m || r.type !== m[1] || !isObj(r.payload)) return null;
+  const ne = v => typeof v === "string" && v.trim().length > 0, p = r.payload;
+  const okPayload = r.type === "collocation_cloze" ? ne(p.stem) && ne(p.answer) && Array.isArray(p.distractors) && p.distractors.length === 3 && p.distractors.every(d => isObj(d) && ne(d.word))
+    : r.type === "paraphrase_match" ? ne(p.passage) && Array.isArray(p.options) && p.options.length === 3 && p.options.every(o => isObj(o) && ne(o.text) && typeof o.is_correct === "boolean")
+    : r.type === "speaking_prompt" ? ne(p.question_en) && Array.isArray(p.target_lemmas) && p.target_lemmas.length > 0 && p.target_lemmas.every(ne)
+    : ne(p.b1_sentence) && ne(p.model_c1);
+  if (!okPayload) return null;
   let size = 0; try { size = JSON.stringify(r.payload).length; } catch { return null; }
   if (size > 8000) return null;
   const ts = v => (Number.isFinite(v) && v >= 0 ? v : 0);
@@ -1793,7 +1802,7 @@ export function installAiTutor(app) {
     const p = buildPracticePrompts({ level: store.options.level, explainLang: store.options.explainLang, template: note.pattern?.template, quote: note.quote, sentence });
     const scope = beginScope("practice");
     try {
-      const res = await manualRun({ system: p.system, user: p.user, validate: parsePracticeReview, signal: scope.signal, profile: "deep", maxOutputTokens: 2048 });
+      const res = await manualRun({ system: p.system, user: p.user, validate: parsePracticeReview, signal: scope.signal, profile: "deep", maxOutputTokens: 4096 });
       if (!scope.alive()) throw Object.assign(new Error("Проверка отменена."), { name: "AbortError" });
       return res.result;
     } finally { if (scopes.get("practice") === scope) scopes.delete("practice"); }
@@ -2662,6 +2671,7 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 
 

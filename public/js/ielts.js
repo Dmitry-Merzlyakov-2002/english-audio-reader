@@ -1,11 +1,11 @@
 // Release v2.4: IELTS Lab — Academic Collocation Cloze & Paraphrase Match.
-// Весь DOM строится через createElement / textContent / createTextNode. Без innerHTML.
+// Весь DOM строится через createElement / textContent / createTextNode. Без небезопасной HTML-вставки.
 
 /* v2.6: бюджеты запросов — скрытые токены рассуждений не должны обрезать JSON. */
 export const GEN_MAX_TOKENS = 8192, GEN_TIMEOUT_MS = 105000, GEN_TEMPERATURE = 0.25;
 export const JUDGE_MAX_TOKENS = 6144, JUDGE_TIMEOUT_MS = 95000;
 export const OUTPUT_GEN_MAX_TOKENS = 6144, OUTPUT_GEN_TIMEOUT_MS = 95000;
-export const OUTPUT_CHECK_MAX_TOKENS = 4096, OUTPUT_CHECK_TIMEOUT_MS = 85000, OUTPUT_CHECK_TEMPERATURE = 0.15;
+export const OUTPUT_CHECK_MAX_TOKENS = 6144, OUTPUT_CHECK_TIMEOUT_MS = 85000, OUTPUT_CHECK_TEMPERATURE = 0.15;
 export const DRILL_TTL_MS = 45 * 24 * 3600 * 1000;
 export const DRILL_TYPES = Object.freeze(["collocation_cloze", "paraphrase_match", "speaking_prompt", "register_upgrade"]);
 export const TRAP_LABELS = Object.freeze({ quantifier: "Подмена квантора", reverse_cause: "Обратная причина", not_given: "Not Given", false: "False" });
@@ -25,11 +25,18 @@ export function shuffle(list, rng = Math.random) {
 }
 
 /* ---------------- отбор целевых слов ---------------- */
+const TEMPLATE_LEMMA_RE = /\.\.\.|…|\[|\]|\bsomeone\b|\bsomebody\b|\bone's\b|\bsth\b|\bsb\b/i;
+const longestRun = (a, b) => {
+  let best = 0; const prev = new Array(b.length + 1).fill(0);
+  for (let i = 1; i <= a.length; i++) for (let j = b.length; j >= 1; j--) { prev[j] = a[i - 1] === b[j - 1] ? prev[j - 1] + 1 : 0; if (prev[j] > best) best = prev[j]; }
+  return best;
+};
 export function selectTargets(pool, type, limit = 8, { drills = [], now = Date.now(), ttl = DRILL_TTL_MS } = {}) {
   const fresh = new Set(drills.filter(d => d?.verified === true && d.type === type && now - (d.created_at || 0) < ttl).map(d => d.key));
   const entries = [];
   for (const c of Array.isArray(pool) ? pool : []) {
     if (!c || c.status === "known" || !c.key || !c.lemma) continue;
+    if (type === "collocation_cloze" && TEMPLATE_LEMMA_RE.test(String(c.lemma))) continue;
     const base = { cardKey: c.key, lemma: String(c.lemma), pos: strOf(c.pos, 20), en_def: strOf(c.en_def, 300) };
     const hint = strOf(c.en_example, 140);
     const variants = [{ senseId: "", meaning_ru: strOf(c.translation, 200) }];
@@ -138,6 +145,13 @@ export function validateParaphraseDrill(item, card = {}, meta = {}) {
     options.push({ id: ids[i], text, is_correct: o.is_correct, trap_type: o.is_correct ? "" : (Object.keys(TRAP_LABELS).includes(strOf(o.trap_type, 30)) ? strOf(o.trap_type, 30) : "false"), why_ru: why });
   }
   if (correct !== 1) return fail("correct_count");
+  {
+    const right = options.find(o => o.is_correct), wrong = options.filter(o => !o.is_correct);
+    const rw = wordsOf(right.text);
+    if (proofWords.length >= 8 && longestRun(rw, proofWords) >= 6) return fail("verbatim_copy");
+    const avgWrong = wrong.reduce((n, o) => n + wordsOf(o.text).length, 0) / wrong.length;
+    if (avgWrong > 0 && rw.length > avgWrong * 1.75) return fail("length_bias");
+  }
   const type = "paraphrase_match", cardKey = strOf(item.cardKey, 300) || card.key, senseId = strOf(item.senseId, 120);
   if (!cardKey || (card.key && cardKey !== card.key)) return fail("card_mismatch");
   return { ok: true, drill: { key: drillKey(type, cardKey, senseId), type, card_key: cardKey, sense_id: senseId, verified: false, created_at: meta.now ?? Date.now(), last_used_at: 0, provider: meta.provider || "", model: meta.model || "",
@@ -411,7 +425,7 @@ export function buildSpeakingPrompt(groups) {
   return { system, user: `GROUPS:\n${JSON.stringify(groups)}\n\nReturn JSON: {"items": [ ... ]}` };
 }
 const hash8 = s => { let h = 5381; for (const ch of String(s)) h = ((h << 5) + h + ch.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
-export const hasBandScore = s => /\b(?:ielts\s*)?band\b[^.\n]{0,12}\d|\b[4-9](?:\.5)?\s*\/\s*9\b|\bbands?\s+score/i.test(String(s || ""));
+export const hasBandScore = s => /\b(?:ielts\s*)?band\b[^.\n]{0,12}\d|\b[4-9](?:\.5)?\s*\/\s*9\b|\bbands?\s+score|(?:оценк[аи]|балл[ао]?в?)\s*[:—-]?\s*[0-9](?:[.,][05])?(?:\s*(?:из|\/)\s*9)?/i.test(String(s || ""));
 export function validateSpeakingPrompt(item, groups, meta = {}) {
   const fail = reason => ({ ok: false, reason });
   if (!isObj(item)) return fail("not_object");
@@ -473,8 +487,11 @@ export function buildSpeakingCheckPrompt({ question, part, targets, text }) {
   ].join("\n");
   return { system, user: JSON.stringify({ part, question, target_words: targets, learner_text: String(text).slice(0, 2000) }) };
 }
-export function parseSpeakingCheck(data, userText, lemmas) {
-  const d = isObj(data) ? data : {}, usage = [];
+export function parseSpeakingCheck(data, userText, lemmas = []) {
+  if (!isObj(data)) throw new Error("Невалидный ответ модели: ожидался объект");
+  const hasUsage = Array.isArray(data.target_usage) && data.target_usage.some(isObj);
+  if (!strOf(data.verdict_ru, 500) || !(strOf(data.naturalness_ru, 500) || hasUsage)) throw new Error("Невалидный ответ модели: нет вердикта");
+  const d = data, usage = [];
   const byLemma = new Map((Array.isArray(d.target_usage) ? d.target_usage : []).filter(isObj).map(u => [norm(u.lemma), u]));
   for (const lemma of lemmas) {
     const m = byLemma.get(norm(lemma)), used = usesLemma(userText, lemma);
@@ -491,7 +508,8 @@ export function buildRegisterCheckPrompt({ b1, target, text, hint, attempt = 1 }
   return { system, user: JSON.stringify({ original_b1: b1, target_word: target, hedging_hint: hint, attempt, learner_text: String(text).slice(0, 1000) }) };
 }
 export function parseRegisterCheck(data, userText, lemma) {
-  const d = isObj(data) ? data : {}, used = usesLemma(userText, lemma);
+  if (!isObj(data) || !strOf(data.verdict_ru, 500) || typeof data.target_used !== "boolean" || typeof data.register_ok !== "boolean") throw new Error("Невалидный ответ модели: неполная проверка");
+  const d = data, used = usesLemma(userText, lemma);
   return { verdict_ru: clean(d.verdict_ru), target_used: used && d.target_used === true, register_ok: d.register_ok === true, hedging_ok: d.hedging_ok === true, good_ru: clean(d.good_ru), quote_fix: verifyQuoteFix(d.quote_fix, userText) };
 }
 
@@ -553,10 +571,14 @@ export function installIelts(app) {
   let session = null, out = null, dict = null, countdown = null, genCtl = null, running = false, genText = "", lastResult = "";
   const disposeOutput = () => { try { dict?.dispose?.(); } catch { /* ok */ } dict = null; countdown?.destroy(); countdown = null; };
 
+  let checkCtl = null, checkSeq = 0;
+  const cancelChecks = () => { checkCtl?.abort(); checkSeq++; checkCtl = null; };
+  const beginCheck = () => { cancelChecks(); checkCtl = new AbortController(); return { seq: checkSeq, signal: checkCtl.signal }; };
+  const alive = seq => seq === checkSeq && dlg.open;
   const stopGen = () => { genCtl?.abort(); genCtl = null; };
   const close = () => { try { dlg.close(); } catch { /* уже закрыт */ } };
-  dlg.addEventListener("close", () => { stopGen(); disposeOutput(); running = false; session = null; out = null; });
-  window.addEventListener("pagehide", () => { stopGen(); disposeOutput(); });
+  dlg.addEventListener("close", () => { cancelChecks(); stopGen(); disposeOutput(); running = false; session = null; out = null; });
+  window.addEventListener("pagehide", () => { cancelChecks(); stopGen(); disposeOutput(); });
 
   function header(counter) {
     const head = h("div", "ielts-head");
@@ -616,18 +638,25 @@ export function installIelts(app) {
       const go = btn("✦ Проверить в ИИ", "ielts-secondary", async () => {
         if (!canAi()) { res.textContent = "Нужна сеть и API-ключ ИИ."; return; }
         go.disabled = true; res.textContent = "Проверяю…";
+        const { seq, signal } = beginCheck(), submittedText = String(d.user_text || "").trim();
         try {
           if (d.mode === "speaking") {
-            const p = buildSpeakingCheckPrompt({ question: d.question_en, part: "", targets: d.target_lemmas, text: d.user_text }), r = await app.aiTutor.callJson({ system: p.system, user: p.user, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
-            const c = parseSpeakingCheck(r.data, d.user_text, d.target_lemmas); res.textContent = [c.verdict_ru, c.naturalness_ru, c.quote_fix ? `«${c.quote_fix.bad_quote}» → «${c.quote_fix.better}»` : ""].filter(Boolean).join(" · ");
+            const p = buildSpeakingCheckPrompt({ question: d.question_en, part: "", targets: d.target_lemmas, text: submittedText }), r = await app.aiTutor.callJson({ system: p.system, user: p.user, signal, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
+            if (!alive(seq)) return;
+            const c = parseSpeakingCheck(r.data, submittedText, d.target_lemmas); res.textContent = [c.verdict_ru, c.naturalness_ru, c.quote_fix ? `«${c.quote_fix.bad_quote}» → «${c.quote_fix.better}»` : ""].filter(Boolean).join(" · ");
             const good = c.target_usage.filter(u => u.used && u.natural).map(u => u.lemma); if (good.length) reportOutputUsage(app, { lemmas: good, cardKeys: d.target_keys, mode: "speaking" });
           } else {
-            const lemma = d.target_lemmas[0] || "", p = buildRegisterCheckPrompt({ b1: d.b1_sentence, target: lemma, text: d.user_text, hint: "" }), r = await app.aiTutor.callJson({ system: p.system, user: p.user, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
-            const c = parseRegisterCheck(r.data, d.user_text, lemma); res.textContent = [c.verdict_ru, c.good_ru, c.quote_fix ? `«${c.quote_fix.bad_quote}» → «${c.quote_fix.better}»` : ""].filter(Boolean).join(" · ");
+            const lemma = d.target_lemmas[0] || "", p = buildRegisterCheckPrompt({ b1: d.b1_sentence, target: lemma, text: submittedText, hint: "" }), r = await app.aiTutor.callJson({ system: p.system, user: p.user, signal, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
+            if (!alive(seq)) return;
+            const c = parseRegisterCheck(r.data, submittedText, lemma); res.textContent = [c.verdict_ru, c.good_ru, c.quote_fix ? `«${c.quote_fix.bad_quote}» → «${c.quote_fix.better}»` : ""].filter(Boolean).join(" · ");
             if (c.target_used && c.register_ok) reportOutputUsage(app, { lemmas: [lemma], cardKeys: d.target_keys, mode: "register" });
           }
+          if (!alive(seq)) return;
           removeDraft(localStorage, d.id);
-        } catch (e) { res.textContent = "Не удалось проверить: " + (e?.message || e); go.disabled = false; }
+        } catch (e) {
+          if (e?.name === "AbortError" || !alive(seq)) return;
+          res.textContent = "Не удалось проверить (черновик сохранён): " + (e?.message || e); go.disabled = false;
+        }
       });
       if (!online()) go.disabled = true;
       row.append(go, btn("Удалить", "ielts-secondary", () => { removeDraft(localStorage, d.id); render(); }), res); box.append(row);
@@ -711,9 +740,11 @@ export function installIelts(app) {
     if (canAi()) {
       const check = btn("✦ Проверить естественность", "ielts-primary", async () => {
         if (!needText()) return; try { dict?.stop?.(); } catch { /* ok */ } countdown.pause(); check.disabled = true; note.textContent = "Проверяю…";
+        const submittedText = ta.value.trim(), { seq, signal } = beginCheck();
         try {
-          const p = buildSpeakingCheckPrompt({ question: it.question_en, part: it.part, targets: lemmas, text: ta.value }), r = await app.aiTutor.callJson({ system: p.system, user: p.user, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
-          const c = parseSpeakingCheck(r.data, ta.value, lemmas), nodes = [];
+          const p = buildSpeakingCheckPrompt({ question: it.question_en, part: it.part, targets: lemmas, text: submittedText }), r = await app.aiTutor.callJson({ system: p.system, user: p.user, signal, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
+          if (!alive(seq)) return;
+          const c = parseSpeakingCheck(r.data, submittedText, lemmas), nodes = [];
           if (c.verdict_ru) nodes.push(h("p", "ielts-verdict", c.verdict_ru)); if (c.naturalness_ru) nodes.push(h("p", "ielts-muted", c.naturalness_ru));
           const ul = h("ul", "ielts-why"); const good = [];
           for (const u of c.target_usage) { const li = h("li"), ok = u.used && u.natural; li.append(h("strong", ok ? "ielts-ok" : "", `${ok ? "✓" : "○"} ${u.lemma}`), document.createTextNode(u.note_ru ? " — " + u.note_ru : u.used ? "" : " — не использовано")); if (!ok) li.append(weakChip(it.targets.find(t => t.lemma === u.lemma)?.cardKey || "")); else good.push(u.lemma); ul.append(li); }
@@ -722,7 +753,7 @@ export function installIelts(app) {
           if (c.stronger_phrase_en) nodes.push(h("p", "ielts-anchor", "Сильнее: " + c.stronger_phrase_en));
           if (good.length) reportOutputUsage(app, { lemmas: good, cardKeys: good.map(l => keys[lemmas.indexOf(l)]), mode: "speaking" });
           note.textContent = ""; showResult(nodes);
-        } catch (e) { check.disabled = false; note.textContent = "Не удалось проверить: " + (e?.message || e); }
+        } catch (e) { if (e?.name === "AbortError" || !alive(seq)) return; check.disabled = false; note.textContent = "Не удалось проверить: " + (e?.message || e); }
       });
       actions.append(check);
     } else {
@@ -753,9 +784,11 @@ export function installIelts(app) {
     if (canAi()) {
       const check = btn("✦ Проверить", "ielts-primary", async () => {
         if (!needText()) return; check.disabled = true; note.textContent = "Проверяю…";
+        const submittedText = ta.value.trim(), { seq, signal } = beginCheck();
         try {
-          const pr = buildRegisterCheckPrompt({ b1: p.b1_sentence, target: lemma, text: ta.value, hint: p.hedging_cue_en, attempt }), r = await app.aiTutor.callJson({ system: pr.system, user: pr.user, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
-          const c = parseRegisterCheck(r.data, ta.value, lemma), nodes = [];
+          const pr = buildRegisterCheckPrompt({ b1: p.b1_sentence, target: lemma, text: submittedText, hint: p.hedging_cue_en, attempt }), r = await app.aiTutor.callJson({ system: pr.system, user: pr.user, signal, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
+          if (!alive(seq)) return;
+          const c = parseRegisterCheck(r.data, submittedText, lemma), nodes = [];
           if (c.verdict_ru) nodes.push(h("p", "ielts-verdict", c.verdict_ru));
           nodes.push(h("p", c.target_used ? "ielts-ok" : "ielts-muted", (c.target_used ? "✓ " : "○ ") + `слово ${lemma}`), h("p", c.register_ok ? "ielts-ok" : "ielts-muted", (c.register_ok ? "✓ " : "○ ") + "регистр C1"), h("p", c.hedging_ok ? "ielts-ok" : "ielts-muted", (c.hedging_ok ? "✓ " : "○ ") + "hedging"));
           if (c.good_ru) nodes.push(h("p", "ielts-muted", c.good_ru));
@@ -765,7 +798,7 @@ export function installIelts(app) {
           if (c.quote_fix) { const q = h("p", "ielts-anchor"); q.append(document.createTextNode("«" + c.quote_fix.bad_quote + "» → "), h("strong", "", "«" + c.quote_fix.better + "»"), document.createTextNode(c.quote_fix.why_ru ? " — " + c.quote_fix.why_ru : "")); nodes.push(q); }
           if (c.quote_fix && attempt === 1) nodes.push(rewrite()); else { nodes.push(...reveal(), finishRow()); }
           note.textContent = ""; check.disabled = false; show(nodes);
-        } catch (e) { check.disabled = false; note.textContent = "Не удалось проверить: " + (e?.message || e); }
+        } catch (e) { if (e?.name === "AbortError" || !alive(seq)) return; check.disabled = false; note.textContent = "Не удалось проверить: " + (e?.message || e); }
       });
       actions.append(check);
     } else {
@@ -904,6 +937,7 @@ export function installIelts(app) {
     dlg.replaceChildren(header(""), body);
   }
   function render() {
+    cancelChecks();
     disposeOutput();
     if (out) {
       if (out.index >= out.items.length) { void finishOutput(); return; }
@@ -935,5 +969,6 @@ export function installIelts(app) {
 function boot(app) { try { installIelts(app); } catch (error) { app?.notify?.("IELTS Lab: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 

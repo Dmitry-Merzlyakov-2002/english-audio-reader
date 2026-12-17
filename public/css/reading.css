@@ -165,10 +165,11 @@
 .fluency-bar { position: absolute; z-index: 31; left: 0; right: 0; top: var(--topbar-h); min-height: var(--modes-h, 42px); display: flex; align-items: center; gap: 8px; padding: 4px 12px; background: var(--bg); border-bottom: 1px solid var(--border); font: 600 13.5px var(--font-ui); color: var(--text); }
 .fluency-clock { font: 700 16px var(--font-ui); font-variant-numeric: tabular-nums; }
 .fluency-words { flex: 1; min-width: 0; color: var(--muted); font-weight: 500; }
-.fluency-btn { min-height: 36px; padding: 4px 12px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 13px var(--font-ui); }
+.fluency-btn { min-height: 40px; padding: 4px 12px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 13px var(--font-ui); }
 .fluency-end { border-color: transparent; background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); }
 .fluency-result { flex-wrap: wrap; }
 .fluency-summary { flex: 1 1 100%; color: var(--ai-ok, #4fd18b); font-weight: 700; }
 .fluency-compare { flex: 1; color: var(--muted); font: 500 12.5px var(--font-ui); }
 .fluency-entry { display: block; width: 100%; min-height: 48px; margin: 8px 0; padding: 10px 14px; text-align: left; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 14px var(--font-ui); }
 #app.fluency-on .ai-margin-dot { display: none !important; }
+

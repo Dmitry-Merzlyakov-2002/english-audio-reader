@@ -1,8 +1,8 @@
-# CURRENT_SPEC — earApp v2.7
+# CURRENT_SPEC — earApp v2.8
 
 ## Кэши и SW
-`SHELL_CACHE=ear-shell-v27-1` (61 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
-`forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")`; `reg.update()` + `SKIP_WAITING`; затем оболочка пересобирается и удаляются только чужие `ear-shell-*`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
+`SHELL_CACHE=ear-shell-v28-1` (61 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
+`forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")` с точной сверкой `reg.scope === new URL("./", location.href).href`; `reg.update()`, при появлении `reg.installing` — ожидание `installed`/`redundant` (15 с), затем `SKIP_WAITING` (ошибка `postMessage` → статус `false`); оболочка пересобирается и чужие `ear-shell-*` удаляются только если нет активного `reg.installing`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
 
 ## Хранилища
 - `ear_pwa_db` v1: `settings`, `progress`, `bookmarks`, `srs_cards` (+ книги/аудио в OPFS).
@@ -83,10 +83,13 @@
 - Батарея: `DailyThread` и таймер `.listen-view` не работают при `document.hidden`; `positionState()` — throttle ~1 с и дедупликация по `(round(duration), rate, floor(position))`, явные события — немедленно.
 - Тесты: `tests/core.test.mjs` (`node --test`, только `node:test` и `node:assert/strict`), вне `public/` и вне `SHELL_PATHS`. CI: шаг WCAG Contrast Check (`--text`/`--bg` ≥ 7, `--text`/`--surface-raised` ≥ 7, `--muted`/`--surface-raised` ≥ 4.5, `--accent`/`--surface-raised` ≥ 4.5, `--on-accent`/`--accent-fill` ≥ 4.5, наличие `color-scheme`) и шаг Unit Tests.
 
+## Финальный хотфикс v2.8 (3-й аудит v2.7)
+- IELTS Lab: единый `checkCtl` (`AbortController`) + монотонный `checkSeq` для Speaking 45s, Register Upgrade и проверки черновиков; отмена при закрытии диалога, смене экрана/задания, новом запуске и `pagehide`; `signal` передаётся во все `callJson`; текст фиксируется снимком `submittedText` до `await`; после ответа проверяется `mySeq === checkSeq && dlg.open` — при отмене ничего не рендерится, `recordOutputUsage` и `removeDraft` не вызываются.
+- Строгая схема: `parseSpeakingCheck` бросает ошибку без `verdict_ru` и без (`naturalness_ru` или непустого `target_usage`); `parseRegisterCheck` — без `verdict_ru`, булевых `target_used` и `register_ok`; пустой `{}` не принимается, черновик остаётся в `ear_ielts_drafts_v1`. `OUTPUT_CHECK_MAX_TOKENS = 6144`. `hasBandScore` ловит русские оценки («Оценка: 7,5», «балл 6 из 9»). `validateParaphraseDrill`: `verbatim_copy` (≥ 6 слов подряд из `proof_sentence` при длине доказательства ≥ 8 слов) и `length_bias` (верный вариант > 1.75× средней длины неверных). `selectTargets` для `collocation_cloze` пропускает шаблонные леммы (`...`, `…`, `[ ]`, `someone`, `somebody`, `one's`, `sth`, `sb`).
+- ИИ: `runPractice` — `maxOutputTokens 4096`; `sanitizeDrillRecord` строго проверяет `payload` по 4 типам ( `ielts_drills` ); `sanitizeRecapReview` убирает числовые Band-оценки из `praise[]` и `fixes[].reason`.
+- SRS: ключ кэша `migrateCard` включает все поля расписания; возвращается копия `{ ...hit.v }`, мутация результата не портит кэш.
+- Fluency (`reading.js`): `teardown()` обнуляет `this.fluency`; «уже идёт» только при `running`/`paused`; `.fluency-result` удаляются при новом старте, смене главы/книги, выходе из «Читать» и `destroy()`; из `listen`/`sync` кнопка ставит аудио на паузу, переключает режим на «Читать» и запускает таймер; темп подписан как `~N слов/мин (оценка по прокрутке)`; `.fluency-btn { min-height: 40px }`.
+- OLED-диммер `rammstein` распространяется на `.ielts-dialog` и `#dialog-ai-consent`. `ear_pwa_db` v1 и `ear_ai_cache_db` v3 не мигрируются.
+
 ## CI (pages.yml, Sanity Check)
 Оболочка sw.js ≡ offline.js; fonts.css; Zero-XSS guard (`js/*.js`, `sw.js`); CSS semantic guard (нет `--accent-2` в правилах успеха ai_tutor.css, нет `accent-contrast` и голого `background: var(--accent)` у кнопок/вкладок вне themes/fonts); Spec & Version sync (`SHELL_CACHE`, число путей, `APP_VERSION` ↔ заголовок спецификации); `node --check` для JS.
-
-
-
-
-

@@ -190,6 +190,8 @@
 :root[data-theme="rammstein"] { --font-heading: var(--font-ui); }
 :root[data-theme="rammstein"] #app,
 :root[data-theme="rammstein"] .bottom-sheet,
+:root[data-theme="rammstein"] .ielts-dialog,
+:root[data-theme="rammstein"] #dialog-ai-consent,
 :root[data-theme="rammstein"] #night-peek,
 :root[data-theme="rammstein"] #toast { filter: brightness(var(--oled-brightness)); }
 :root[data-theme="rusty-parchment"] body { background-image: radial-gradient(circle at 20% 0%, rgb(255 255 255 / 35%), transparent 45%); }
@@ -269,3 +271,4 @@
 :root[data-theme="editorial-light"] { --radius-pill: 999px; --radius-card: 20px; --card-radius: 20px; --radius-box: 16px; --radius-relic: 18px; }
 :root:not([data-theme]) { --radius-card: 14px; --card-radius: 14px; --radius-box: 12px; --radius-relic: 12px; }
 :root { --radius-box: 14px; --radius-relic: 14px; }
+

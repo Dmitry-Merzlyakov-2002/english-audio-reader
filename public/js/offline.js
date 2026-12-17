@@ -1,4 +1,4 @@
-export const SHELL_CACHE = "ear-shell-v27-1";
+export const SHELL_CACHE = "ear-shell-v28-1";
 export const DATA_CACHE = "ear-data-v7b-1";
 export const EXT_CACHE = "ear-dict-ext-v7b-1";
 export const SHELL_PATHS = [
@@ -302,18 +302,35 @@ export function createOfflineManager(app) {
       /* 2) Только регистрация текущего scope. */
       let reg = null;
       try { reg = await navigator.serviceWorker.getRegistration("./"); } catch {}
+      try {
+        if (reg && reg.scope !== new URL("./", location.href).href) reg = null;
+      } catch { reg = null; }
       if (reg) {
         try { await reg.update(); } catch {}
+        if (reg.installing && !reg.waiting) {
+          const worker = reg.installing;
+          await new Promise(resolve => {
+            let timer = 0;
+            const finish = () => { clearTimeout(timer); worker.removeEventListener("statechange", onChange); resolve(); };
+            const onChange = () => { if (worker.state === "installed" || worker.state === "redundant" || worker.state === "activated") finish(); };
+            timer = setTimeout(finish, 15000);
+            worker.addEventListener("statechange", onChange);
+            onChange();
+          });
+        }
         if (reg.waiting) {
           const activated = await new Promise(resolve => {
             const timer = setTimeout(() => { navigator.serviceWorker.removeEventListener("controllerchange", done); resolve(false); }, 6000);
             const done = () => { clearTimeout(timer); navigator.serviceWorker.removeEventListener("controllerchange", done); resolve(true); };
             navigator.serviceWorker.addEventListener("controllerchange", done);
-            try { reg.waiting.postMessage({ type: "SKIP_WAITING" }); } catch { done(); }
+            try { reg.waiting.postMessage({ type: "SKIP_WAITING" }); } catch { clearTimeout(timer); navigator.serviceWorker.removeEventListener("controllerchange", done); resolve(false); }
           });
           /* Новая версия уже содержит собственную полную оболочку (install) — просто перезагружаем. */
           if (activated) { location.reload(); return { status: "update_ready", reloaded: true }; }
         }
+      }
+      if (reg?.installing) {
+        return cancelWith("failed", "Новая версия ещё устанавливается — повторите сброс через минуту, кэш не тронут");
       }
       /* 3) Сеть подтверждена: пересобираем текущую оболочку поверх существующей и только потом удаляем чужие ear-shell-*. */
       try {
@@ -583,6 +600,7 @@ export function installOffline(app) {
 function boot(app) { try { installOffline(app); } catch (error) { app.notify("Офлайн-модуль: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 
