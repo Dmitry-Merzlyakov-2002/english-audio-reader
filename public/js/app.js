@@ -1767,5 +1767,3 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
-
-
