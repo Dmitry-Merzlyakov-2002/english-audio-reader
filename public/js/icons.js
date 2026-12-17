@@ -33,7 +33,8 @@ export const APP_ICONS = Object.freeze([
   { id: "cube", name: "Чёрный куб", icon: "./icons/icon-cube.svg", manifest: "./manifest-cube.webmanifest" },
   { id: "monolith", name: "Монолит", icon: "./icons/icon-monolith.svg", manifest: "./manifest-monolith.webmanifest" },
   { id: "wave", name: "Ночная волна", icon: "./icons/icon-wave.svg", manifest: "./manifest-wave.webmanifest" },
-  { id: "editorial", name: "Минимализм", icon: "./icons/icon-editorial.svg", manifest: "./manifest-editorial.webmanifest" }
+  { id: "editorial", name: "Минимализм", icon: "./icons/icon-editorial.svg", manifest: "./manifest-editorial.webmanifest" },
+  { id: "zone", name: "КПК Зоны", icon: "./icons/icon-zone.svg", manifest: "./manifest-zone.webmanifest" }
 ]);
 /* Builds a labelled radio-style picker. onPick(id) is called on tap. Text only (textContent). */
 export function fontPicker(doc, current, onPick, compact = false) {

@@ -1,6 +1,6 @@
 "use strict";
 
-const SHELL_CACHE = "ear-shell-v30-1";
+const SHELL_CACHE = "ear-shell-v31-1";
 const DATA_CACHE = "ear-data-v7b-1";
 const EXT_CACHE = "ear-dict-ext-v7b-1";
 const SHELL_PATHS = [
@@ -12,12 +12,14 @@ const SHELL_PATHS = [
   "./manifest-monolith.webmanifest",
   "./manifest-wave.webmanifest",
   "./manifest-editorial.webmanifest",
+  "./manifest-zone.webmanifest",
   "./icons/icon.svg",
   "./icons/icon-raven.svg",
   "./icons/icon-cube.svg",
   "./icons/icon-monolith.svg",
   "./icons/icon-wave.svg",
   "./icons/icon-editorial.svg",
+  "./icons/icon-zone.svg",
   "./css/fonts.css",
   "./css/themes.css",
   "./css/layout.css",

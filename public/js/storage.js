@@ -11,7 +11,7 @@ export const FONT_WEIGHTS = Object.freeze([400, 500, 600]);
 export const READING_MODE_IDS = Object.freeze(["sync", "listen", "read"]);
 export const PROGRESS_SCOPE_IDS = Object.freeze(["chapter", "book"]);
 export const PROGRESS_UNIT_IDS = Object.freeze(["percent", "pages"]);
-export const APP_ICON_IDS = Object.freeze(["default", "raven", "cube", "monolith", "wave", "editorial"]);
+export const APP_ICON_IDS = Object.freeze(["default", "raven", "cube", "monolith", "wave", "editorial", "zone"]);
 const SANS_FAMILIES = Object.freeze(["inter", "jetbrains"]);
 const LEGACY_THEMES = Object.freeze({ oled: "rammstein", sepia: "rusty-parchment", light: "editorial-light" });
 const DEFAULTS = Object.freeze({
@@ -235,8 +235,8 @@ class Storage {
 
   fallbackMap(name) {
     if (this.backend === "localStorage") {
-      const raw = localStorage.getItem("ear:" + name);
-      return new Map(raw ? JSON.parse(raw) : []);
+      try { const raw = localStorage.getItem("ear:" + name); return new Map(raw ? JSON.parse(raw) : []); }
+      catch { return new Map(); }
     }
     return this.memory.get(name);
   }

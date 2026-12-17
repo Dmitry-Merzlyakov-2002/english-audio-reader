@@ -1,12 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Минимализм">
-  <rect width="512" height="512" fill="#ffffff"/>
-  <rect x="28" y="28" width="456" height="456" rx="64" fill="none" stroke="#111111" stroke-width="4"/>
-  <circle cx="256" cy="256" r="168" fill="#c6f432"/>
-  <path d="M146 300 C146 188 200 128 256 128 S366 188 366 300" fill="none" stroke="#111111" stroke-width="22" stroke-linecap="round"/>
-  <rect x="124" y="288" width="52" height="112" rx="26" fill="#111111"/>
-  <rect x="336" y="288" width="52" height="112" rx="26" fill="#111111"/>
-  <path d="M214 232 H298 M214 268 H298 M214 304 H270" stroke="#111111" stroke-width="12" stroke-linecap="round"/>
-  <circle cx="256" cy="256" r="196" fill="none" stroke="#111111" stroke-width="3" stroke-dasharray="2 14" stroke-linecap="round"/>
-  <path d="M392 28 V104 L424 80 L456 104 V28Z" fill="#111111"/>
-  <path d="M60 452 H452" stroke="#111111" stroke-width="6" stroke-linecap="round"/>
+  <rect width="512" height="512" fill="#f4f0e5"/>
+  <circle cx="256" cy="256" r="188" fill="#fbf8ef"/>
+  <path d="M158 150h142c28 0 50 22 50 50v194H208c-28 0-50-22-50-50z" fill="#101010"/>
+  <path d="M178 170h122c16 0 30 14 30 30v174H208c-17 0-30-13-30-30z" fill="#fbf8ef"/>
+  <path d="M209 201h91M209 231h75M209 261h91M209 291h62" stroke="#111" stroke-width="9" stroke-linecap="round"/>
+  <circle cx="330" cy="170" r="60" fill="#d4ff00"/>
+  <path d="M330 140v60M300 170h60" stroke="#111" stroke-width="8" stroke-linecap="round"/>
+  <path d="M166 366h168" stroke="#111" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="330" cy="170" r="60" fill="none" stroke="#111" stroke-width="5"/>
 </svg>

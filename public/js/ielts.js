@@ -90,13 +90,60 @@ export function buildParaphrasePrompt(items) {
 }
 
 /* ---------------- слой 2: локальные валидаторы ---------------- */
-const inflectionOk = (answer, card) => {
+/* v3.1: регулярные и нерегулярные формы не должны давать ложные answer_mismatch. */
+export const IRREGULAR_FORMS = Object.freeze({
+  be: ["am", "is", "are", "was", "were", "been", "being"], have: ["has", "had", "having"], do: ["does", "did", "done", "doing"],
+  go: ["goes", "went", "gone", "going"], say: ["says", "said", "saying"], make: ["made", "making"], know: ["knew", "known", "knowing"],
+  think: ["thought", "thinking"], take: ["took", "taken", "taking"], see: ["saw", "seen", "seeing"], come: ["came", "coming"],
+  get: ["got", "gotten", "getting"], give: ["gave", "given", "giving"], find: ["found", "finding"], tell: ["told", "telling"],
+  become: ["became", "becoming"], show: ["shown", "showing"], leave: ["left", "leaving"], feel: ["felt", "feeling"],
+  put: ["putting"], bring: ["brought", "bringing"], begin: ["began", "begun", "beginning"], keep: ["kept", "keeping"],
+  hold: ["held", "holding"], write: ["wrote", "written", "writing"], stand: ["stood", "standing"], hear: ["heard", "hearing"],
+  let: ["letting"], mean: ["meant", "meaning"], set: ["setting"], meet: ["met", "meeting"], run: ["ran", "running"],
+  pay: ["paid", "paying"], sit: ["sat", "sitting"], speak: ["spoke", "spoken", "speaking"], lie: ["lay", "lain", "lying"],
+  lead: ["led", "leading"], read: ["reading"], grow: ["grew", "grown", "growing"], lose: ["lost", "losing"],
+  fall: ["fell", "fallen", "falling"], send: ["sent", "sending"], build: ["built", "building"], understand: ["understood", "understanding"],
+  draw: ["drew", "drawn", "drawing"], break: ["broke", "broken", "breaking"], spend: ["spent", "spending"], cut: ["cutting"],
+  rise: ["rose", "risen", "rising"], drive: ["drove", "driven", "driving"], buy: ["bought", "buying"], wear: ["wore", "worn", "wearing"],
+  choose: ["chose", "chosen", "choosing"], seek: ["sought", "seeking"], throw: ["threw", "thrown", "throwing"], catch: ["caught", "catching"],
+  deal: ["dealt", "dealing"], win: ["won", "winning"], forget: ["forgot", "forgotten", "forgetting"], eat: ["ate", "eaten", "eating"],
+  drink: ["drank", "drunk", "drinking"], sleep: ["slept", "sleeping"], swim: ["swam", "swum", "swimming"], fly: ["flew", "flown", "flying"],
+  teach: ["taught", "teaching"], fight: ["fought", "fighting"], strike: ["struck", "striking"], hang: ["hung", "hanging"],
+  shake: ["shook", "shaken", "shaking"], sing: ["sang", "sung", "singing"], ring: ["rang", "rung", "ringing"], sink: ["sank", "sunk", "sinking"],
+  spring: ["sprang", "sprung", "springing"], steal: ["stole", "stolen", "stealing"], bear: ["bore", "borne", "bearing"], beat: ["beaten", "beating"],
+  bend: ["bent", "bending"], bite: ["bit", "bitten", "biting"], blow: ["blew", "blown", "blowing"], burn: ["burnt", "burning"],
+  cost: ["costing"], dig: ["dug", "digging"], feed: ["fed", "feeding"], hide: ["hid", "hidden", "hiding"], hit: ["hitting"],
+  hurt: ["hurting"], lend: ["lent", "lending"], light: ["lit", "lighting"], ride: ["rode", "ridden", "riding"], sell: ["sold", "selling"],
+  shut: ["shutting"], spread: ["spreading"], stick: ["stuck", "sticking"], tear: ["tore", "torn", "tearing"], wake: ["woke", "woken", "waking"],
+  child: ["children"], person: ["people"], man: ["men"], woman: ["women"], mouse: ["mice"], goose: ["geese"], foot: ["feet"], tooth: ["teeth"],
+  ox: ["oxen"], datum: ["data"], criterion: ["criteria"], phenomenon: ["phenomena"], analysis: ["analyses"], thesis: ["theses"], crisis: ["crises"],
+  index: ["indices", "indexes"], matrix: ["matrices"], leaf: ["leaves"], life: ["lives"], knife: ["knives"], wife: ["wives"], wolf: ["wolves"],
+  half: ["halves"], shelf: ["shelves"], self: ["selves"], thief: ["thieves"], loaf: ["loaves"], calf: ["calves"], good: ["better", "best"],
+  bad: ["worse", "worst"], far: ["farther", "farthest", "further", "furthest"]
+});
+const vowel = ch => "aeiou".includes(ch);
+const addS = w => /(?:s|x|z|ch|sh|o)$/.test(w) ? w + "es" : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ies" : w + "s";
+const addEd = w => w.endsWith("e") ? w + "d" : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ied" : (w.length > 2 && !vowel(w.at(-3)) && vowel(w.at(-2)) && !vowel(w.at(-1)) && !"wxy".includes(w.at(-1)) ? w + w.at(-1) : w) + "ed";
+const addIng = w => w.endsWith("ie") ? w.slice(0, -2) + "ying" : w.endsWith("e") && !w.endsWith("ee") ? w.slice(0, -1) + "ing" : (w.length > 2 && !vowel(w.at(-3)) && vowel(w.at(-2)) && !vowel(w.at(-1)) && !"wxy".includes(w.at(-1)) ? w + w.at(-1) : w) + "ing";
+const addVes = w => w.endsWith("fe") ? w.slice(0, -2) + "ves" : w.endsWith("f") ? w.slice(0, -1) + "ves" : "";
+const addEr = w => w.endsWith("e") ? w + "r" : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ier" : (w.length > 2 && !vowel(w.at(-3)) && vowel(w.at(-2)) && !vowel(w.at(-1)) && !"wxy".includes(w.at(-1)) ? w + w.at(-1) : w) + "er";
+const addEst = w => w.endsWith("e") ? w + "st" : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "iest" : (w.length > 2 && !vowel(w.at(-3)) && vowel(w.at(-2)) && !vowel(w.at(-1)) && !"wxy".includes(w.at(-1)) ? w + w.at(-1) : w) + "est";
+function formsFromMap(formsMap, lemma) {
+  if (!formsMap) return [];
+  try {
+    const value = formsMap instanceof Map ? formsMap.get(lemma) : (formsMap && typeof formsMap === "object" ? formsMap[lemma] : null);
+    return Array.isArray(value) ? value.map(stripTo).filter(Boolean) : [];
+  } catch { return []; }
+}
+export function inflectionOk(answer, card = {}, formsMap = null) {
   const a = stripTo(answer), l = stripTo(card?.lemma || ""), s = stripTo(card?.surface || "");
   if (!a || !l) return false;
   if (a === l || a === s) return true;
   if (/\s/.test(l)) return a === l;
-  const stem = l.length > 4 ? l.slice(0, l.length - 2) : l;
-  return a.startsWith(stem) && a.length <= l.length + 4;
+  const irregular = [...(IRREGULAR_FORMS[l] || []), ...formsFromMap(formsMap, l), ...formsFromMap(card?.formsMap, l)].map(stripTo);
+  if (irregular.includes(a)) return true;
+  const regular = [addS(l), addEd(l), addIng(l), addVes(l), addEr(l), addEst(l), addS(addEd(l))].filter(Boolean);
+  return regular.includes(a);
 };
 const wholeWordIn = (text, word) => {
   const w = norm(word); if (!w) return false;
@@ -110,7 +157,7 @@ export function validateClozeDrill(item, card = {}, meta = {}) {
   if (!stem || blanks(stem) !== 1) return fail("blank_count");
   const wc = wordsOf(stem.replace(/_{3,}/g, " ")).length;
   if (wc < 7 || wc > 40) return fail("stem_length");
-  if (!answer || !inflectionOk(answer, card)) return fail("answer_mismatch");
+  if (!answer || !inflectionOk(answer, card, meta.formsMap)) return fail("answer_mismatch");
   if (wholeWordIn(stem.replace(/_{3,}/g, " "), answer) || wholeWordIn(stem.replace(/_{3,}/g, " "), card.lemma || "")) return fail("answer_in_stem");
   if (!anchor) return fail("no_anchor");
   if (!Array.isArray(item.distractors) || item.distractors.length !== 3) return fail("distractor_count");
@@ -640,6 +687,18 @@ export function installIelts(app) {
   const canAi = () => online() && Boolean(app.aiTutor?.hasKeys?.()) && typeof app.aiTutor?.callJson === "function";
   const poolNow = () => app.srs?.getIeltsPool?.() || [];
   const meaningOf = key => (poolNow().find(c => c.key === key)?.translation) || "";
+  function archiveOutputButton(getPayload) {
+    const button = btn("★ В Архив фраз", "ielts-archive-phrase", async () => {
+      if (!app.zone?.savePhrase) { app.notify("Архив фраз ещё загружается."); return; }
+      const payload = getPayload();
+      if (!String(payload?.text || "").trim()) { app.notify("Сначала сохраните свой ответ."); return; }
+      button.disabled = true;
+      try { await app.zone.savePhrase({ sourceType: "ielts", ...payload }); }
+      catch (error) { app.notify("Не удалось сохранить фразу: " + error.message); }
+      finally { button.disabled = false; }
+    });
+    return button;
+  }
   function draftsPanel(drafts) {
     const box = h("details", "ielts-drafts"); box.append(h("summary", "", `Черновики на проверку: ${drafts.length}`));
     for (const d of drafts) {
@@ -733,10 +792,12 @@ export function installIelts(app) {
     actions.append(mic);
     const result = h("div", "ielts-feedback"); result.hidden = true; body.append(result);
     const lemmas = it.targets.map(t => t.lemma), keys = it.targets.map(t => t.cardKey);
-    const showResult = (nodes) => { result.hidden = false; result.replaceChildren(...nodes, h("p", "ielts-muted", "Распознавание речи автокорректирует текст — проверяем выбор слов, сочетаемость и естественность устной речи, а не произношение."), btn(out.index + 1 >= out.items.length ? "Завершить" : "Дальше", "ielts-primary", outputNext)); result.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); };
+    let firstAttempt = "";
+    const archive = () => archiveOutputButton(() => ({ text: ta.value.trim(), firstAttempt: firstAttempt || ta.value.trim(), source: "IELTS Speaking 45s", note: it.question_en, targetLemmas: lemmas }));
+    const showResult = (nodes) => { result.hidden = false; result.replaceChildren(...nodes, h("p", "ielts-muted", "Распознавание речи автокорректирует текст — проверяем выбор слов, сочетаемость и естественность устной речи, а не произношение."), archive(), btn(out.index + 1 >= out.items.length ? "Завершить" : "Дальше", "ielts-primary", outputNext)); result.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); };
     const needText = () => { if (ta.value.trim().length < 8) { note.textContent = "Сначала скажите или напишите ответ."; return false; } return true; };
     const selfCheck = btn("Самопроверка слов", "ielts-secondary", () => {
-      if (!needText()) return; try { dict?.stop?.(); } catch { /* ok */ } countdown.pause();
+      if (!needText()) return; try { dict?.stop?.(); } catch { /* ok */ } countdown.pause(); if (!firstAttempt) firstAttempt = ta.value.trim();
       const det = markUsed(), nodes = [h("p", "ielts-verdict", "Какие слова вы применили естественно?")], boxes = [];
       for (const t of it.targets) {
         const row = h("label", "ielts-toggle"), cb = h("input"); cb.type = "checkbox"; cb.disabled = !det[t.lemma]; boxes.push([t, cb]);
@@ -750,7 +811,7 @@ export function installIelts(app) {
     if (canAi()) {
       const check = btn("✦ Проверить естественность", "ielts-primary", async () => {
         if (!needText()) return; try { dict?.stop?.(); } catch { /* ok */ } countdown.pause(); check.disabled = true; note.textContent = "Проверяю…";
-        const submittedText = ta.value.trim(), { seq, signal } = beginCheck();
+        const submittedText = ta.value.trim(), { seq, signal } = beginCheck(); if (!firstAttempt) firstAttempt = submittedText;
         try {
           const p = buildSpeakingCheckPrompt({ question: it.question_en, part: it.part, targets: lemmas, text: submittedText }), r = await app.aiTutor.callJson({ system: p.system, user: p.user, signal, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
           if (!alive(seq)) return;
@@ -776,7 +837,7 @@ export function installIelts(app) {
   const fmt = sec => { const s = Math.max(0, Math.ceil(sec)); return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
   function renderRegister() {
     const d = out.items[out.index], p = d.payload, lemma = p.target_lemma, body = h("div", "ielts-body");
-    let attempt = 1, revealed = false, lastFix = null;
+    let attempt = 1, revealed = false, lastFix = null, firstAttempt = "";
     body.append(h("span", "ielts-badge", "Writing Task 2 · B1 → C1"), h("p", "ielts-stem", p.b1_sentence));
     if (p.task_hint_ru) body.append(h("p", "ielts-muted", p.task_hint_ru));
     const chipRow = h("div", "ielts-chips"), chip = btn(lemma, "ielts-chip"), hint = h("span", "ielts-chip-hint", meaningOf(d.card_key)); hint.hidden = true;
@@ -788,13 +849,14 @@ export function installIelts(app) {
     const { mic } = micFor(ta, false); actions.append(mic);
     const reveal = () => { revealed = true; const nodes = [h("p", "ielts-verdict", "Эталон C1"), h("p", "ielts-anchor", p.model_c1)]; const ul = h("ul", "ielts-why"); for (const c of p.checklist_ru) ul.append(h("li", "", c)); nodes.push(ul); return nodes; };
     const finishRow = () => btn(out.index + 1 >= out.items.length ? "Завершить" : "Дальше", "ielts-primary", outputNext);
-    const show = nodes => { result.hidden = false; result.replaceChildren(...nodes); result.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); };
+    const archive = () => archiveOutputButton(() => ({ text: ta.value.trim(), firstAttempt: firstAttempt || ta.value.trim(), source: "IELTS Register Upgrade", note: p.b1_sentence, targetLemmas: [lemma], cardKey: d.card_key }));
+    const show = nodes => { result.hidden = false; result.replaceChildren(...nodes, archive()); result.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); };
     const needText = () => { if (ta.value.trim().length < 8) { note.textContent = "Сначала напишите свой вариант."; return false; } return true; };
     const rewrite = () => btn("↻ Переписать с учётом правки (2-я попытка)", "ielts-primary", () => { attempt = 2; result.hidden = true; note.textContent = "Доработайте вариант с учётом правки."; ta.focus(); });
     if (canAi()) {
       const check = btn("✦ Проверить", "ielts-primary", async () => {
         if (!needText()) return; check.disabled = true; note.textContent = "Проверяю…";
-        const submittedText = ta.value.trim(), { seq, signal } = beginCheck();
+        const submittedText = ta.value.trim(), { seq, signal } = beginCheck(); if (!firstAttempt) firstAttempt = submittedText;
         try {
           const pr = buildRegisterCheckPrompt({ b1: p.b1_sentence, target: lemma, text: submittedText, hint: p.hedging_cue_en, attempt }), r = await app.aiTutor.callJson({ system: pr.system, user: pr.user, signal, profile: "deep", temperature: OUTPUT_CHECK_TEMPERATURE, timeoutMs: OUTPUT_CHECK_TIMEOUT_MS, maxTokens: OUTPUT_CHECK_MAX_TOKENS });
           if (!alive(seq)) return;
@@ -816,7 +878,7 @@ export function installIelts(app) {
       actions.append(btn("💾 Сохранить черновик", "ielts-secondary", () => { if (!needText()) return; saveDraft(localStorage, { mode: "register", question_en: p.b1_sentence, b1_sentence: p.b1_sentence, target_keys: [d.card_key], target_lemmas: [lemma], user_text: ta.value }); note.textContent = "Черновик сохранён."; app.notify("Черновик сохранён"); }));
     }
     actions.append(btn("Самопроверка", "ielts-secondary", () => {
-      if (!needText()) return; const nodes = [...reveal()], det = usesLemma(ta.value, lemma);
+      if (!needText()) return; if (!firstAttempt) firstAttempt = ta.value.trim(); const nodes = [...reveal()], det = usesLemma(ta.value, lemma);
       const row = h("label", "ielts-toggle"), cb = h("input"); cb.type = "checkbox"; cb.disabled = !det; row.append(cb, document.createTextNode(` ${lemma} — ${det ? "применено; естественно ли?" : "не найдено в тексте"}`)); nodes.push(row);
       if (!det) nodes.push(weakChip(d.card_key));
       nodes.push(btn("Засчитать", "ielts-secondary", () => { if (cb.checked && !out.used.has(d.key)) { out.used.add(d.key); reportOutputUsage(app, { lemmas: [lemma], cardKeys: [d.card_key], mode: "register" }); app.notify("Слово учтено в профиле"); } }), finishRow()); show(nodes);

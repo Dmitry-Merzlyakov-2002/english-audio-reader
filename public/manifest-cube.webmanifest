@@ -2,19 +2,32 @@
   "id": "./",
   "name": "Ночной аудиоридер",
   "short_name": "Аудиоридер",
-  "description": "Чтение и прослушивание английских книг перед сном · иконка «Чёрный куб»",
+  "description": "Ночной аудиоридер v3.1: книги, слух, SRS и Зона · иконка «Чёрный куб»",
   "lang": "ru",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "theme_color": "#050507",
-  "background_color": "#050507",
+  "theme_color": "#151a1d",
+  "background_color": "#151a1d",
   "icons": [
     {
       "src": "./icons/icon-cube.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-cube.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Вылазка · 60 сек",
+      "short_name": "Вылазка",
+      "url": "./?expedition=1"
     }
   ]
 }

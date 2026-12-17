@@ -431,3 +431,49 @@ html:has(#app.has-mini-player) #toast { bottom: calc(var(--nav-h, 84px) + var(--
 .settings-advanced > :not(summary) { margin-left: 14px; margin-right: 14px; }
 .settings-advanced > :last-child { margin-bottom: 14px; }
 .walk-clear-done { min-height: 44px; margin: 0 0 12px; padding: 8px 14px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--muted); font: 600 13px var(--font-ui); }
+
+/* ===== v3.1 tactile controls and archive actions ===== */
+.ai-archive-phrase,
+.ielts-archive-phrase {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 9px 13px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius-control, 12px);
+  background: var(--surface-raised, var(--surface));
+  color: var(--text);
+  font: inherit;
+  font-weight: 650;
+  white-space: normal;
+  touch-action: manipulation;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.ai-archive-phrase:hover,
+.ielts-archive-phrase:hover { border-color: var(--accent); }
+.ai-archive-phrase:active,
+.ielts-archive-phrase:active { transform: translateY(1px) scale(.99); }
+.ai-archive-phrase:focus-visible,
+.ielts-archive-phrase:focus-visible { outline: 3px solid var(--focus, var(--accent)); outline-offset: 2px; }
+.ai-archive-phrase:disabled,
+.ielts-archive-phrase:disabled { opacity: .55; cursor: default; transform: none; }
+
+.tb-button,
+.icon-btn,
+.topbar button,
+.bottom-sheet button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tb-button:active,
+.icon-btn:active { transform: translateY(1px) scale(.985); }
+
+:root:not([data-theme="editorial-light"]):not([data-theme="rusty-parchment"]) :is(.topbar, .bottom-sheet, .zone-panel) {
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-archive-phrase, .ielts-archive-phrase, .tb-button, .icon-btn { transition: none; }
+  .ai-archive-phrase:active, .ielts-archive-phrase:active, .tb-button:active, .icon-btn:active { transform: none; }
+}

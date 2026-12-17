@@ -50,8 +50,6 @@ export const MODEL_PRESETS = Object.freeze({
   groqMain: Object.freeze([
     { id: "openai/gpt-oss-120b", note: "по умолчанию, ~500 tok/s" },
     { id: "openai/gpt-oss-20b", note: "самая быстрая, ~1000 tok/s" },
-    { id: "llama-3.1-8b-instant", note: "~560 tok/s" },
-    { id: "llama-3.3-70b-versatile", note: "~280 tok/s, на части аккаунтов 404" },
     { id: "qwen/qwen3.8-27b", note: "preview, ~450 tok/s" },
     { id: "minimaxai/minimax-m2.7", note: "preview, ~260 tok/s" },
     { id: "meta-models/muse-spark-open", note: "preview, ~350 tok/s" }
@@ -301,7 +299,7 @@ export const LEVEL_PROFILES = Object.freeze({
   A2: "CATCH: Past Continuous vs Past Simple; will vs going to; introductory Present Perfect (ever/never/just/yet); comparatives and superlatives; must / have to / should; countable and uncountable nouns; easily confused core verbs (say/tell, borrow/lend); frequent everyday phrasal verbs (look for, find out, turn off); possessive apostrophe (Tom's vs friends'); basic connectors (because, so, although). IGNORE: A1 basics.",
   B1: "CATCH: Present Perfect vs Past Simple/Continuous; Past Perfect; Conditionals 0/1/2; core Passive; Reported Speech; used to; Gerund vs Infinitive (stop doing/to do); relative clauses; common verb-noun collocations (make a decision, take advantage); frequent figurative phrasal verbs (give up, run out of, put up with); commas in introductory clauses and direct speech quotes; discourse connectors (however, in fact, by the way). IGNORE: A1–A2 basics.",
   B2: "CATCH: Past modals (must have / should have / can't have); 3rd and Mixed Conditionals; passive with modals/reporting (is said to); wish / if only / would rather; participle clauses; precise academic and book collocations and preposition patterns; idiomatic phrasal verbs (come off as, make do with, stumble upon); meaning-changing punctuation (restrictive vs non-restrictive commas, colon vs semicolon, em-dash); discourse markers (whereas, nonetheless, mind you, sentence-final though); register contrasts and false friends. IGNORE: B1 and below.",
-  C1: "CATCH: negative inversion (Rarely have…, Not only…); cleft sentences (What strikes me is…); formal conditionals (Were they to…, Had it not been for…); subjunctive; ellipsis and substitution (does so); hedging (tend to, arguably, is liable to, may well); fine synonym distinctions; rare idioms and figurative senses of common words (settle, charge, mean, fabric); semicolon for contrast and rhetorical dash; pragmatics, indirect politeness, irony and register shifts (IELTS 7.5–8.5 core). IGNORE: standard B2 grammar and everyday idioms.",
+  C1: "CATCH: negative inversion (Rarely have…, Not only…); cleft sentences (What strikes me is…); formal conditionals (Were they to…, Had it not been for…); subjunctive; ellipsis and substitution (does so); hedging (tend to, arguably, is liable to, may well); fine synonym distinctions; rare idioms and figurative senses of common words (settle, charge, mean, fabric); semicolon for contrast and rhetorical dash; pragmatics, indirect politeness, irony and register shifts. IGNORE: standard B2 grammar and everyday idioms.",
   C2: "CATCH: authorial syntax; fronting; complex appositions; historic present and distancing past; archaisms and dialect/literary lexis; wordplay, puns and double irony; literary allusions; stylistic punctuation (ironic quotes, rhythmic pacing); deep implicature (what is left unsaid); British understatement and subtle cultural realia. IGNORE: anything a fluent C1 reader processes effortlessly."
 });
 export const CATEGORY_RULES = [
@@ -1434,7 +1432,7 @@ const $el = (tag, cls, text) => {
 const TYPE_LABELS = { grammar: "Грамматика", collocation: "Сочетаемость", idiom: "Идиома", punctuation: "Пунктуация", tone: "Тон", culture: "Культура", false_friend: "Ложный друг" };
 const LEVEL_LABELS = {
   A1: "A1 — Начальный", A2: "A2 — Элементарный", B1: "B1 — Средний",
-  B2: "B2 — Выше среднего", C1: "C1 — Продвинутый (IELTS 7.5–8.5)", C2: "C2 — Мастер / Литература"
+  B2: "B2 — Выше среднего", C1: "C1 — Продвинутый (ориентир под IELTS)", C2: "C2 — Мастер / Литература"
 };
 
 
@@ -1655,7 +1653,18 @@ function renderNote(app, note, ctx, { onIgnore, onPractice, onDispose } = {}) {
       }
       catch (error) { add.disabled = false; app.notify("Не удалось сохранить: " + error.message); }
     });
-    b.append(add);
+    const archive = $el("button", "ai-archive-phrase", "★ В Архив фраз");
+    archive.type = "button";
+    archive.addEventListener("click", async () => {
+      const text = String(note.quote || note.pattern?.template || "").trim();
+      if (!text) { app.notify("Нет фразы для Архива."); return; }
+      if (!app.zone?.savePhrase) { app.notify("Архив фраз ещё загружается."); return; }
+      archive.disabled = true;
+      try { await app.zone.savePhrase({ text, source: "ИИ-заметка", sourceType: "ai", bookTitle: app.reader?.book?.title || app.reader?.book?.name || "", chapterTitle: app.reader?.chapter?.title || app.reader?.chapter?.name || "", note: note.hook || "" }); }
+      catch (error) { app.notify("Не удалось сохранить фразу: " + error.message); }
+      finally { archive.disabled = false; }
+    });
+    b.append(add, archive);
     card.append(b);
     if (onPractice) {
       const det = $el("details", "ai-practice");

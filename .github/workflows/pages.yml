@@ -150,7 +150,7 @@ jobs:
           if m_release and f"APP_RELEASE={m_release.group(1)}" not in spec.replace(" ", ""):
               errors.append("CURRENT_SPEC.md: нет APP_RELEASE, равного APP_RELEASE из offline.js")
 
-          # 8) v3.0: шестая тема и отдельные реестры 68 реликвий / 12 артефактов
+          # 8) v3.1: тема Зоны, отдельные реестры 68/12, 65 путей, 7 иконок и манифестов
           storage_js = (pub / "js/storage.js").read_text(encoding="utf-8")
           icons_js = (pub / "js/icons.js").read_text(encoding="utf-8")
           app_js = (pub / "js/app.js").read_text(encoding="utf-8")
@@ -163,6 +163,49 @@ jobs:
           for needle in ('id: "stalker-pda"', '"stalker-pda": "#0b0f0c"'):
               if needle not in icons_js + app_js:
                   errors.append(f"v3.0: не найден реестровый маркер {needle}")
+          if len(sw_paths) != 65:
+              errors.append(f"v3.1: SHELL_PATHS должен содержать 65 путей, найдено {len(sw_paths)}")
+          for new_path in ("./icons/icon-zone.svg", "./manifest-zone.webmanifest"):
+              if sw_paths.count(new_path) != 1:
+                  errors.append(f"v3.1: {new_path} должен встречаться в SHELL_PATHS ровно один раз")
+          if sw_cache != "ear-shell-v31-1":
+              errors.append(f"v3.1: SHELL_CACHE должен быть ear-shell-v31-1, найден {sw_cache}")
+          manifests = sorted(pub.glob("manifest*.webmanifest"))
+          if len(manifests) != 7:
+              errors.append(f"v3.1: ожидалось 7 манифестов, найдено {len(manifests)}")
+          expected_manifest_icons = {
+              "manifest.webmanifest": "./icons/icon.svg", "manifest-raven.webmanifest": "./icons/icon-raven.svg",
+              "manifest-cube.webmanifest": "./icons/icon-cube.svg", "manifest-monolith.webmanifest": "./icons/icon-monolith.svg",
+              "manifest-wave.webmanifest": "./icons/icon-wave.svg", "manifest-editorial.webmanifest": "./icons/icon-editorial.svg",
+              "manifest-zone.webmanifest": "./icons/icon-zone.svg"}
+          import json
+          for mf in manifests:
+              data = json.loads(mf.read_text(encoding="utf-8"))
+              want = expected_manifest_icons.get(mf.name)
+              if not want:
+                  errors.append(f"v3.1: неожиданный манифест {mf.name}")
+                  continue
+              if data.get("start_url") != "./" or data.get("scope") != "./" or data.get("id") != "./":
+                  errors.append(f"{mf.name}: start_url/scope/id должны быть ./")
+              if not data.get("theme_color") or not data.get("background_color"):
+                  errors.append(f"{mf.name}: нет theme_color/background_color")
+              icons = data.get("icons") if isinstance(data.get("icons"), list) else []
+              if len(icons) != 2 or {x.get("purpose") for x in icons} != {"any", "maskable"} or any(x.get("src") != want for x in icons):
+                  errors.append(f"{mf.name}: нужны ровно any+maskable для {want}")
+              shortcuts = data.get("shortcuts") if isinstance(data.get("shortcuts"), list) else []
+              if not any(x.get("url") == "./?expedition=1" and "Вылазка" in str(x.get("name", "")) for x in shortcuts):
+                  errors.append(f"{mf.name}: нет shortcut «Вылазка · 60 сек»")
+          icon_files = sorted((pub / "icons").glob("*.svg"))
+          if len(icon_files) != 7:
+              errors.append(f"v3.1: ожидалось 7 SVG-иконок, найдено {len(icon_files)}")
+          for icon in icon_files:
+              head = icon.read_text(encoding="utf-8")[:1000]
+              if 'viewBox="0 0 512 512"' not in head:
+                  errors.append(f"{icon.name}: нет viewBox 0 0 512 512")
+          if './icons/icon-zone.svg' not in icons_js or './manifest-zone.webmanifest' not in icons_js or 'name: "КПК Зоны"' not in icons_js:
+              errors.append("icons.js: нет седьмой иконки «КПК Зоны»")
+          if '"zone"' not in storage_js or 'APP_ICON_IDS' not in storage_js:
+              errors.append("storage.js: appIcon zone не зарегистрирован")
           def shape_count(name):
               block = re.search(rf"export const {name} = \{{(.*?)\n\}};", art_js, re.S)
               return len(re.findall(r"^  [a-z0-9_]+:", block.group(1), re.M)) if block else -1

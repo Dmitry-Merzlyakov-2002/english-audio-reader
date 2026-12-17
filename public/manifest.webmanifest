@@ -2,19 +2,32 @@
   "id": "./",
   "name": "Ночной аудиоридер",
   "short_name": "Аудиоридер",
-  "description": "Ночной аудиоридер v3.0: книги, слух, SRS и Зона",
+  "description": "Ночной аудиоридер v3.1: книги, слух, SRS и Зона · иконка «Исходная»",
   "lang": "ru",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "theme_color": "#000000",
-  "background_color": "#000000",
+  "theme_color": "#050507",
+  "background_color": "#050507",
   "icons": [
     {
       "src": "./icons/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    },
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Вылазка · 60 сек",
+      "short_name": "Вылазка",
+      "url": "./?expedition=1"
     }
   ]
 }

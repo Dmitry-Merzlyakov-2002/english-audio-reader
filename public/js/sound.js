@@ -211,8 +211,8 @@ export class SoundEngine {
       return Boolean(nav.vibrate([...pattern]));
     } catch { return false; }
   }
-  playRelic() { return this.playUi("relic", { force: true }); }
-  playTvStatic() { return this.playUi("tv", { force: true }); }
+  playRelic() { return this.playUi("relic"); }
+  playTvStatic() { return this.playUi("tv"); }
   voice(event, t0, bus, send) {
     const c = this.ctx, start = t0 + (event.start || 0), end = start + event.dur, peak = Math.max(EPS * 2, event.gain);
     const env = c.createGain(); env.gain.setValueAtTime(EPS, start);

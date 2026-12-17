@@ -2,19 +2,32 @@
   "id": "./",
   "name": "Ночной аудиоридер",
   "short_name": "Аудиоридер",
-  "description": "Чтение и прослушивание английских книг перед сном · иконка «Минимализм»",
+  "description": "Ночной аудиоридер v3.1: книги, слух, SRS и Зона · иконка «Минимализм»",
   "lang": "ru",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "theme_color": "#ffffff",
-  "background_color": "#ffffff",
+  "theme_color": "#f4f0e5",
+  "background_color": "#f4f0e5",
   "icons": [
     {
       "src": "./icons/icon-editorial.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-editorial.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Вылазка · 60 сек",
+      "short_name": "Вылазка",
+      "url": "./?expedition=1"
     }
   ]
 }

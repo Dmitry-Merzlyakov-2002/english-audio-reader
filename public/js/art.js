@@ -297,7 +297,7 @@ export const RELIC_SHAPES = {
   blue_vial: [
     R(24, 3, 16, 6, "f-wood s-ink", 1.5), R(27, 9, 10, 10, "f-glass s-ink"), P("M27 19 L10 52 C8 58 13 61 19 61 H45 C51 61 56 58 54 52 L37 19 Z", "f-glass s-ink"),
     P("M17 40 C24 36 40 44 47 40 L54 52 C56 58 51 61 45 61 H19 C13 61 8 58 10 52 Z", "f-blue hl s-none"), L(27, 25, 37, 25, "s-ink e-thin"), L(24, 31, 40, 31, "s-ink e-thin o-soft"),
-    C(24, 52, 2.4, "f-white hl"), C(32, 47, 1.6, "f-white hl"), C(39, 54, 2, "f-white hl"), P("M31 3 C30 -2 34 -4 36 -2", "f-none s-teal e-thin o-soft"), P("M16 50 L26 30", "f-none s-light e-thin"), P("M8 63 H56", "f-none s-gold e-thin")
+    C(24, 52, 2.4, "f-white hl"), C(32, 47, 1.6, "f-white hl"), C(39, 54, 2, "f-white hl"), P("M31 6 C31 4 34 3 36 5", "f-none s-teal e-thin o-soft"), P("M16 50 L26 30", "f-none s-light e-thin"), P("M8 61 H56", "f-none s-gold e-thin")
   ],
   candle_flame: [
     E(32, 59, 17, 3, "f-gold s-ink"), P("M19 56 C20 52 44 52 45 56 Z", "f-gold s-ink"), R(29, 40, 6, 13, "f-gold s-ink", 1), ...hatch(29.5, 42, 34.5, 42, 3, 0, 3.5, "s-ink e-thin"),
@@ -384,7 +384,7 @@ export const RELIC_SHAPES = {
   seashell_echo: [
     P("M12 42 C8 26 20 10 36 10 C52 12 60 28 52 42 C46 54 28 56 18 50 Z", "f-paper s-ink"), P("M36 10 C48 16 50 34 38 40 C28 44 22 34 29 28 C34 24 40 28 36 33 C34 35 31 33 32 31", "f-none s-ink"),
     P("M16 44 C14 36 18 28 24 22 M22 50 C18 42 20 32 28 24 M30 54 C26 46 26 36 33 28", "f-none s-ink e-thin"), P("M12 42 C10 50 14 54 20 54 L18 50 Z", "f-brown s-ink e-thin"), P("M13 44 C16 50 18 52 19 52", "f-none s-red e-thin"),
-    ...hatch(40, 14, 52, 24, 4, 2, 2.8, "s-ink e-thin o-soft"), P("M6 44 C2 48 2 54 6 58", "f-none s-teal e-thin"), P("M3 41 C-3 48 -3 56 3 62", "f-none s-teal e-thin o-soft"), P("M46 12 L56 6 L52 18", "f-none s-ink e-thin"), C(24, 20, 1.2, "f-white hl")
+    ...hatch(40, 14, 52, 24, 4, 2, 2.8, "s-ink e-thin o-soft"), P("M7 44 C4 48 4 54 7 58", "f-none s-teal e-thin"), P("M7 42 C3 47 3 54 8 59", "f-none s-teal e-thin o-soft"), P("M46 12 L56 6 L52 18", "f-none s-ink e-thin"), C(24, 20, 1.2, "f-white hl")
   ],
   typewriter_key: [
     R(18, 4, 28, 24, "f-paper s-ink", 1), ...hatch(22, 9, 42, 9, 5, 0, 3.4, "s-ink e-thin"), P("M24 28 L26 22", "f-none s-ink e-thin"), R(8, 26, 48, 8, "f-gray s-ink", 3), E(32, 28, 20, 2, "f-black s-ink e-thin"), C(7, 30, 3.4, "f-gold s-ink"), C(57, 30, 3.4, "f-gold s-ink"),
@@ -418,6 +418,7 @@ export const RELIC_SHAPES = {
   ]
 };
 export const RELIC_IDS = Object.freeze(Object.keys(RELIC_SHAPES));
+const FIT_RELIC_IDS = new Set(["rusty_match", "mirror_shard", "inkwell_quill", "black_diamond", "candle_flame", "all_seeing_eye", "film_reel", "tea_cup", "lantern_lake", "silver_bell", "old_radio", "windmill_blade", "music_box"]);
 
 /* ===== Release v3.0: twelve Zone artifacts. These are a separate registry and never alter the 68 relics. ===== */
 export const ARTIFACT_SHAPES = {
@@ -533,11 +534,11 @@ function create(tag, attrs, doc) {
   for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, String(v));
   return el;
 }
-function build(shapes, { silhouette = false, size = 64, className = "", title = "", doc = globalThis.document } = {}) {
+function build(shapes, { silhouette = false, size = 64, className = "", title = "", fit = false, doc = globalThis.document } = {}) {
   const svg = create("svg", { viewBox: "0 0 64 64", width: size, height: size, role: title ? "img" : "presentation", focusable: "false", "aria-hidden": title ? "false" : "true" }, doc);
   svg.setAttribute("class", ("relic-art " + (silhouette ? "relic-silhouette " : "") + className).trim());
   if (title) { const t = create("title", {}, doc); t.textContent = title; svg.append(t); }
-  const group = create("g", { "stroke-linecap": "round", "stroke-linejoin": "round" }, doc);
+  const group = create("g", { "stroke-linecap": "round", "stroke-linejoin": "round", ...(fit ? { transform: "translate(32 32) scale(.9) translate(-32 -32)" } : {}) }, doc);
   for (const [tag, attrs, cls = ""] of shapes) {
     if (silhouette) {
       if (!/\bf-/.test(cls) || /\bf-none\b|\bhl\b/.test(cls)) continue;
@@ -551,7 +552,7 @@ function build(shapes, { silhouette = false, size = 64, className = "", title = 
 export function relicSvg(id, options = {}) {
   const shapes = RELIC_SHAPES[id];
   if (!shapes) throw new Error("Неизвестная реликвия: " + id);
-  return build(shapes, options);
+  return build(shapes, { ...options, fit: options.fit ?? FIT_RELIC_IDS.has(id) });
 }
 export function artifactSvg(id, options = {}) {
   const shapes = ARTIFACT_SHAPES[id];

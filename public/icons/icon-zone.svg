@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="КПК Зоны">
+  <defs><linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#182015"/><stop offset="1" stop-color="#080c07"/></linearGradient><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#28371d"/><stop offset="1" stop-color="#11180d"/></linearGradient></defs>
+  <rect width="512" height="512" fill="url(#b)"/>
+  <circle cx="256" cy="256" r="188" fill="#10170c"/>
+  <rect x="154" y="108" width="204" height="296" rx="30" fill="url(#s)" stroke="#a8833c" stroke-width="7"/>
+  <rect x="171" y="139" width="170" height="194" rx="16" fill="#0a1007" stroke="#54663a" stroke-width="4"/>
+  <path d="M188 234a68 68 0 1 1 136 0 68 68 0 1 1-136 0" fill="none" stroke="#b9974e" stroke-width="5"/>
+  <path d="M256 174v120M196 234h120M214 192l84 84M298 192l-84 84" stroke="#7fa64f" stroke-width="4" opacity=".8"/>
+  <path d="M256 204l12 30 30 0-24 19 8 31-26-18-26 18 8-31-24-19 30 0z" fill="#b7d879" stroke="#d3b56a" stroke-width="3"/>
+  <path d="M198 160c16-20 36-20 52 0M310 160c-16-20-36-20-52 0" fill="none" stroke="#8fa95a" stroke-width="5" stroke-linecap="round" opacity=".8"/>
+  <rect x="190" y="351" width="132" height="26" rx="12" fill="#090d07" stroke="#8d743b" stroke-width="4"/>
+  <path d="M206 364h58" stroke="#b7d879" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="318" cy="364" r="8" fill="#d3b56a"/>
+  <path d="M240 124h32M256 96v12" stroke="#c7a45d" stroke-width="5" stroke-linecap="round"/>
+  <path d="M154 226h-14M358 226h14M154 286h-14M358 286h14" stroke="#c7a45d" stroke-width="4" stroke-linecap="round" opacity=".8"/>
+</svg>

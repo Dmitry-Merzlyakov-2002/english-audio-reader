@@ -360,7 +360,7 @@ test("v2.9: APP_RELEASE offline.js равен APP_VERSION profile.js", () => {
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
   const release = offline.match(/APP_RELEASE\s*=\s*"([^"]+)"/)?.[1];
   const version = profile.match(/APP_VERSION\s*=\s*"([^"]+)"/)?.[1];
-  assert.equal(release, version); assert.equal(release, "3.0");
+  assert.equal(release, version); assert.equal(release, "3.1");
 });
 
 
@@ -441,41 +441,41 @@ test("v3.0: пояс вмещает максимум два разблокиро
   const unlocked = { medusa: 1, compass: 1, crystal: 1 };
   assert.deepEqual(zone30.normalizeBelt(["medusa", "compass", "crystal"], unlocked), ["medusa", "compass"]);
   assert.deepEqual(zone30.normalizeBelt(["bogus", "crystal", "crystal"], unlocked), ["crystal"]);
-  assert.deepEqual(zone30.toggleBelt({ zoneArtifacts: unlocked, zoneBelt: ["medusa", "compass"] }, "crystal").profile.zoneBelt, ["compass", "crystal"]);
+  assert.deepEqual(zone30.toggleBelt({ zoneArtifacts: unlocked, artifactBelt: ["medusa", "compass"] }, "crystal").profile.artifactBelt, ["compass", "crystal"]);
 });
 
 test("v3.0: mergeProfileValue не теряет артефакты, пояс, журнал, фразы и срезы", () => {
-  const local = { zoneArtifacts: { compass: 500 }, zoneBelt: ["compass"], zoneJournal: [{ id: "j1", date: "2026-03-01", text: "local" }], zonePhrases: [{ id: "p1", text: " local wording " }], monthlySnapshots: [{ month: "2026-03", mastered: 9 }], zoneSurprises: [{ id: "s1", date: "2026-03-01" }], zoneStashes: [{ id: "st1" }] };
-  const imported = { zoneArtifacts: { medusa: 100, compass: 400 }, zoneBelt: ["medusa"], zoneJournal: [{ id: "j2", date: "2026-02-01", text: "imported" }], zonePhrases: [{ id: "p2", text: "imported" }], monthlySnapshots: [{ month: "2026-02", mastered: 5 }], zoneSurprises: [{ id: "s2", date: "2026-02-01" }], zoneStashes: [{ id: "st2" }] };
+  const local = { zoneArtifacts: { compass: 500 }, artifactBelt: ["compass"], zoneJournal: [{ id: "j1", date: "2026-03-01", text: "local" }], phraseArchive: [{ id: "p1", text: " local wording " }], monthlySnapshots: [{ month: "2026-03", mastered: 9 }], zoneSurprises: [{ id: "s1", date: "2026-03-01" }], stashesFound: [{ id: "st1" }] };
+  const imported = { zoneArtifacts: { medusa: 100, compass: 400 }, artifactBelt: ["medusa"], zoneJournal: [{ id: "j2", date: "2026-02-01", text: "imported" }], phraseArchive: [{ id: "p2", text: "imported" }], monthlySnapshots: [{ month: "2026-02", mastered: 5 }], zoneSurprises: [{ id: "s2", date: "2026-02-01" }], stashesFound: [{ id: "st2" }] };
   const merged = mergeProfileValue(local, imported);
-  assert.deepEqual(merged.zoneArtifacts, { compass: 400, medusa: 100 }); assert.deepEqual(merged.zoneBelt, ["compass"]);
-  assert.equal(merged.zoneJournal.length, 2); assert.equal(merged.zonePhrases.length, 2); assert.equal(merged.monthlySnapshots.length, 2);
-  assert.equal(merged.zoneSurprises.length, 2); assert.equal(merged.zoneStashes.length, 2);
+  assert.deepEqual(merged.zoneArtifacts, { compass: 400, medusa: 100 }); assert.deepEqual(merged.artifactBelt, ["compass"]);
+  assert.equal(merged.zoneJournal.length, 2); assert.equal(merged.phraseArchive.length, 2); assert.equal(merged.monthlySnapshots.length, 2);
+  assert.equal(merged.zoneSurprises.length, 2); assert.equal(merged.stashesFound.length, 2);
 });
 
 test("v3.0: planMerge сохраняет новые поля профиля Зоны из обеих сторон", () => {
-  const imp = mk({ settings: [{ key: "profile", value: { zoneArtifacts: { medusa: 100 }, zoneBelt: ["medusa"], zoneJournal: [{ id: "j2", date: "2026-02-01", text: "i" }], zonePhrases: [{ id: "p2", text: "i" }], monthlySnapshots: [{ month: "2026-02", mastered: 2 }] } }] });
-  const loc = mk({ settings: [{ key: "profile", value: { zoneArtifacts: { compass: 200 }, zoneBelt: ["compass"], zoneJournal: [{ id: "j1", date: "2026-03-01", text: "l" }], zonePhrases: [{ id: "p1", text: "l" }], monthlySnapshots: [{ month: "2026-03", mastered: 4 }] } }] });
+  const imp = mk({ settings: [{ key: "profile", value: { zoneArtifacts: { medusa: 100 }, artifactBelt: ["medusa"], zoneJournal: [{ id: "j2", date: "2026-02-01", text: "i" }], phraseArchive: [{ id: "p2", text: "i" }], monthlySnapshots: [{ month: "2026-02", mastered: 2 }] } }] });
+  const loc = mk({ settings: [{ key: "profile", value: { zoneArtifacts: { compass: 200 }, artifactBelt: ["compass"], zoneJournal: [{ id: "j1", date: "2026-03-01", text: "l" }], phraseArchive: [{ id: "p1", text: "l" }], monthlySnapshots: [{ month: "2026-03", mastered: 4 }] } }] });
   const value = planMerge(imp, loc).writes.settings[0].value;
-  assert.equal(Object.keys(value.zoneArtifacts).length, 2); assert.deepEqual(value.zoneBelt, ["compass"]);
-  assert.equal(value.zoneJournal.length, 2); assert.equal(value.zonePhrases.length, 2); assert.equal(value.monthlySnapshots.length, 2);
+  assert.equal(Object.keys(value.zoneArtifacts).length, 2); assert.deepEqual(value.artifactBelt, ["compass"]);
+  assert.equal(value.zoneJournal.length, 2); assert.equal(value.phraseArchive.length, 2); assert.equal(value.monthlySnapshots.length, 2);
 });
 
 test("v3.0: validateBackup принимает новые поля профиля без миграции схемы", () => {
-  const backup = { type: "ear_full_backup", schema_version: "1.0", exported_at: 1, settings: [{ key: "profile", value: { zoneArtifacts: { compass: 1 }, zonePhrases: [{ id: "p", text: "keep" }], monthlySnapshots: [{ month: "2026-03" }] } }], progress: [], bookmarks: [], srs_cards: [] };
+  const backup = { type: "ear_full_backup", schema_version: "1.0", exported_at: 1, settings: [{ key: "profile", value: { zoneArtifacts: { compass: 1 }, phraseArchive: [{ id: "p", text: "keep" }], monthlySnapshots: [{ month: "2026-03" }] } }], progress: [], bookmarks: [], srs_cards: [] };
   assert.doesNotThrow(() => validateBackup(backup));
 });
 
 test("v3.0: normalizeProfile сохраняет формулировку фраз и ограничивает архив 150", () => {
   const phrases = Array.from({ length: 155 }, (_, i) => ({ id: `p${i}`, text: `  exact wording ${i}  `, source: "book", date: "2026-01-01" }));
-  const value = profile30.normalizeProfile({ zonePhrases: phrases });
-  assert.equal(value.zonePhrases.length, 150); assert.equal(value.zonePhrases.at(-1).text, "  exact wording 154  ");
+  const value = profile30.normalizeProfile({ phraseArchive: phrases });
+  assert.equal(value.phraseArchive.length, 150); assert.equal(value.phraseArchive.at(-1).text, "  exact wording 154  ");
 });
 
 test("v3.0: normalizeProfile ограничивает месячные срезы 24 и пояс двумя", () => {
   const snapshots = Array.from({ length: 30 }, (_, i) => ({ month: `2024-${String(i % 12 + 1).padStart(2, "0")}` }));
-  const value = profile30.normalizeProfile({ monthlySnapshots: snapshots, zoneArtifacts: { compass: 1, medusa: 2 }, zoneBelt: ["compass", "medusa", "flash"] });
-  assert.equal(value.monthlySnapshots.length, 24); assert.deepEqual(value.zoneBelt, ["compass", "medusa"]);
+  const value = profile30.normalizeProfile({ monthlySnapshots: snapshots, zoneArtifacts: { compass: 1, medusa: 2 }, artifactBelt: ["compass", "medusa", "flash"] });
+  assert.equal(value.monthlySnapshots.length, 24); assert.deepEqual(value.artifactBelt, ["compass", "medusa"]);
 });
 
 test("v3.0: тайник главы создаётся детерминированно и только после сессии", () => {
@@ -494,7 +494,7 @@ test("v3.0: сюрприз детерминирован, ждёт активны
 });
 
 test("v3.0: месячный срез считает WPM и не выдумывает Band", () => {
-  const snapshot = zone30.buildMonthlySnapshot({ fluencyRuns: [{ date: "2026-03-01", wpm: 100 }, { date: "2026-03-02", wpm: 120 }], outputWordsUsed: [{ lemma: "a" }], zonePhrases: [] }, [], Date.UTC(2026, 2, 12));
+  const snapshot = zone30.buildMonthlySnapshot({ fluencyRuns: [{ date: "2026-03-01", wpm: 100 }, { date: "2026-03-02", wpm: 120 }], outputWordsUsed: [{ lemma: "a" }], phraseArchive: [] }, [], Date.UTC(2026, 2, 12));
   assert.equal(snapshot.month, "2026-03"); assert.equal(snapshot.medianWpm, 110); assert.ok(!("band" in snapshot));
 });
 
@@ -507,6 +507,74 @@ test("v3.0: sound.js знает пятую погоду zone и UI stash/expedit
 });
 
 test("v3.0: profile APP_VERSION и THEME_LIST синхронны релизу", () => {
-  assert.equal(profile30.APP_VERSION, "3.0"); assert.equal(profile30.PROFILE_META.version, "3.0");
+  assert.equal(profile30.APP_VERSION, "3.1"); assert.equal(profile30.PROFILE_META.version, "3.1");
   assert.deepEqual([...profile30.THEME_LIST], ["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light", "stalker-pda"]);
+});
+
+// ===== v3.1: контракт фраз, сюрпризов, бэкапов и настроек =====
+test("v3.1: inflectionOk принимает неправильные, регулярные и formsMap формы", () => {
+  assert.equal(ielts.inflectionOk("went", { lemma: "go" }), true);
+  assert.equal(ielts.inflectionOk("studies", { lemma: "study" }), true);
+  assert.equal(ielts.inflectionOk("studied", { lemma: "study" }), true);
+  assert.equal(ielts.inflectionOk("wolves", { lemma: "wolf" }), true);
+  assert.equal(ielts.inflectionOk("running", { lemma: "run" }), true);
+  assert.equal(ielts.inflectionOk("customform", { lemma: "custom" }, { custom: ["customform"] }), true);
+  assert.equal(ielts.inflectionOk("unknown", { lemma: "go" }), false);
+});
+
+test("v3.1: appendPhraseToArchive сохраняет формулировку, источник и первую попытку", () => {
+  const first = zone30.appendPhraseToArchive([], {
+    text: "  I was   absolutely furious.  ", source: "Book", sourceType: "book",
+    bookTitle: "Book", chapterTitle: "Chapter", firstAttempt: "I was furious.",
+    targetLemmas: ["furious", "furious", ""], note: "my wording"
+  }, 1000);
+  assert.equal(first.added, true);
+  assert.equal(first.record.text, "I was   absolutely furious.");
+  assert.equal(first.record.firstAttempt, "I was furious.");
+  assert.deepEqual(first.record.targetLemmas, ["furious"]);
+  assert.equal(first.record.sourceType, "book");
+  const duplicate = zone30.appendPhraseToArchive(first.list, { text: "i was absolutely furious.", sourceType: "manual" }, 2000);
+  assert.equal(duplicate.added, false); assert.equal(duplicate.list.length, 1);
+  assert.throws(() => zone30.appendPhraseToArchive([], { text: "x", sourceType: "other" }), /sourceType/);
+});
+
+test("v3.1: appendPhraseToArchive ограничивает архив 150 записями", () => {
+  let list = [];
+  for (let i = 0; i < 155; i++) list = zone30.appendPhraseToArchive(list, { text: `phrase ${i}`, sourceType: "manual" }, i + 1).list;
+  assert.equal(list.length, 150); assert.equal(list.at(-1).text, "phrase 154");
+});
+
+test("v3.1: checkDailySurprise ждёт активные дни, не повторяет день и учитывает SRS/listen/fluency", () => {
+  const profile = { listenByDay: { "2026-01-01": 60 }, fluencyRuns: [{ date: "2026-01-02" }], zoneLastSurpriseDate: "", zoneSurpriseBag: zone30.surpriseBag("seed") };
+  const active = zone30.activeDatesFor(profile, ["2026-01-03"], { "2026-01-04": 2 });
+  assert.deepEqual(active, ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"]);
+  assert.equal(zone30.checkDailySurprise(profile, { today: "2026-01-02", activeDates: active.slice(0, 2) }), null);
+  const first = zone30.checkDailySurprise(profile, { today: "2026-01-10", activeDates: Array.from({ length: 10 }, (_, i) => `2026-01-${String(i + 1).padStart(2, "0")}`) });
+  assert.ok(first?.id); assert.equal(zone30.checkDailySurprise(profile, { today: "2026-01-10", activeDates: active }), null);
+});
+
+test("v3.1: validateBackup проверяет канонические поля Зоны и отклоняет мусор", () => {
+  const backup = value => ({ type: "ear_full_backup", schema_version: "1.0", exported_at: 1, settings: [{ key: "profile", value }], progress: [], bookmarks: [], srs_cards: [] });
+  assert.doesNotThrow(() => validateBackup(backup({ phraseArchive: [{ id: "p", text: "keep", sourceType: "ielts" }], zoneJournal: [{ id: "j", date: "2026-01-01", text: "ok" }], stashesFound: [{ id: "s" }], monthlySnapshots: [{ month: "2026-01" }], artifactBelt: ["compass"] })));
+  assert.throws(() => validateBackup(backup({ phraseArchive: [{ id: "p", text: "bad", sourceType: "other" }] })), /sourceType/);
+  assert.throws(() => validateBackup(backup({ phraseArchive: [{ id: "p", text: 42 }] })), /phraseArchive/);
+  assert.throws(() => validateBackup(backup({ artifactBelt: ["compass", "medusa", "crystal"] })), /artifactBelt|пояс/);
+  assert.throws(() => validateBackup(backup(JSON.parse('{"__proto__":{"polluted":true}}'))), /Недопустимый ключ/);
+});
+
+test("v3.1: storage fallback переживает битый localStorage JSON", () => {
+  const original = globalThis.localStorage;
+  try {
+    globalThis.localStorage = { getItem: () => "{" };
+    storage30.storage.backend = "localStorage";
+    assert.deepEqual([...storage30.storage.fallbackMap("settings")], []);
+  } finally {
+    if (original === undefined) delete globalThis.localStorage; else globalThis.localStorage = original;
+    storage30.storage.backend = "memory";
+  }
+});
+
+test("v3.1: normalizeSettings принимает appIcon zone", () => {
+  assert.equal(storage30.normalizeSettings({ appIcon: "zone" }).appIcon, "zone");
+  assert.equal(storage30.normalizeSettings({ appIcon: "unknown" }).appIcon, "default");
 });

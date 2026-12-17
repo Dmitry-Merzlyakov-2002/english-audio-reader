@@ -352,6 +352,7 @@ export function validateBackup(input){
         if(!plain(r.value))throw Error("Неверные настройки");
         if(r.key==="app")r.value=normalizeSettings(r.value);
         if(["profile","learning","ai"].includes(r.key))scanSafe(r.value);
+        if(r.key==="profile")validateZoneProfile(r.value);
         if(r.key==="srs")r.value=normalizeSRSSettings(r.value);
         if(r.key==="dictionary"&&typeof r.value.autoPauseOnWordTap!=="boolean")throw Error("Неверная автопауза");
       }
@@ -388,6 +389,30 @@ export function validateBackup(input){
   }return out;
 }
 const DATE_RE=/^\d{4}-\d{2}-\d{2}$/;
+
+function validateZoneProfile(v){
+  if(!plain(v))throw Error("Неверный профиль");
+  const list=(key,max)=>{
+    const x=v[key];if(x===undefined)return null;
+    if(!Array.isArray(x)||x.length>max)throw Error("Неверный список профиля: "+key);
+    return x;
+  };
+  const text=(x,max,label)=>{if(typeof x!=="string"||!x||x.length>max)throw Error("Неверное поле профиля: "+label);return x;};
+  const phrases=list("phraseArchive",150);
+  if(phrases)for(const x of phrases){if(!plain(x))throw Error("Неверная фраза");text(x.id,160,"phraseArchive.id");text(x.text,1500,"phraseArchive.text");if(x.sourceType!==undefined&&!["book","ai","ielts","manual"].includes(x.sourceType))throw Error("Неверный sourceType");for(const k of ["source","bookTitle","chapterTitle","firstAttempt","note","date","cardKey"])if(x[k]!==undefined&&typeof x[k]!=="string")throw Error("Неверный текст фразы: "+k);if(x.targetLemmas!==undefined&&(!Array.isArray(x.targetLemmas)||x.targetLemmas.length>20||x.targetLemmas.some(t=>typeof t!=="string"||t.length>120)))throw Error("Неверные targetLemmas");}
+  const journal=list("zoneJournal",120);
+  if(journal)for(const x of journal){if(!plain(x)||typeof x.id!=="string"||!x.id||x.id.length>160||typeof x.date!=="string"||!DATE_RE.test(x.date)||typeof x.text!=="string"||x.text.length>1000)throw Error("Неверная запись журнала");if(x.artifactId!==undefined&&typeof x.artifactId!=="string")throw Error("Неверный artifactId");}
+  const stashes=list("stashesFound",120);
+  if(stashes)for(const x of stashes){if(!plain(x)||typeof x.id!=="string"||!x.id||x.id.length>180)throw Error("Неверный тайник");for(const k of ["bookId","chapterId"])if(x[k]!==undefined&&typeof x[k]!=="string")throw Error("Неверный текст тайника: "+k);for(const k of ["rare","oldFriends"])if(x[k]!==undefined&&(!Array.isArray(x[k])||x[k].length>6||x[k].some(t=>typeof t!=="string"||t.length>120)))throw Error("Неверный список тайника: "+k);}
+  const snaps=list("monthlySnapshots",24);
+  if(snaps)for(const x of snaps){if(!plain(x)||typeof x.month!=="string"||!/^\d{4}-\d{2}$/.test(x.month))throw Error("Неверный месячный срез");if(x.samplePhraseId!==undefined&&typeof x.samplePhraseId!=="string")throw Error("Неверный samplePhraseId");}
+  const belt=list("artifactBelt",2);
+  if(belt&&belt.some(x=>typeof x!=="string"||!x||x.length>120))throw Error("Неверный пояс артефактов");
+  const artifacts=v.zoneArtifacts;
+  if(artifacts!==undefined){if(!plain(artifacts))throw Error("Неверные артефакты");for(const [k,t]of Object.entries(artifacts))if(POLLUTION.has(k)||!Number.isFinite(Number(t))||Number(t)<=0)throw Error("Неверный артефакт");}
+  const surprises=list("zoneSurprises",80);
+  if(surprises)for(const x of surprises)if(!plain(x)||typeof x.id!=="string"||!x.id||typeof x.date!=="string"||!DATE_RE.test(x.date))throw Error("Неверный сюрприз");
+}
 const POLLUTION=new Set(["__proto__","constructor","prototype"]),RAW_KEYS=new Set(["geminiKey","groqKey","openrouterKey"]);
 function scanSafe(v,depth=0){
   if(depth>8)throw Error("Слишком глубокая вложенность настроек");
@@ -439,14 +464,14 @@ export function mergeProfileValue(local,imported){
     outputWordsUsed:mergeOutputWords(L.outputWordsUsed,I.outputWordsUsed),outputSessionsDone:maxN("outputSessionsDone"),
     fluencyRuns:mergeFluencyRuns(L.fluencyRuns,I.fluencyRuns),
     zoneArtifacts:minStampMap(L.zoneArtifacts,I.zoneArtifacts),
-    zoneBelt:(Array.isArray(L.zoneBelt)&&L.zoneBelt.length?uniqArr(L.zoneBelt,[],50).slice(0,2):uniqArr(I.zoneBelt,[],50).slice(0,2)),
+    artifactBelt:(Array.isArray(L.artifactBelt)&&L.artifactBelt.length?uniqArr(L.artifactBelt,[],50).slice(0,2):uniqArr(I.artifactBelt,[],50).slice(0,2)),
     zoneJournal:mergeZoneRecords(L.zoneJournal,I.zoneJournal,120,"id"),
-    zonePhrases:mergeZoneRecords(L.zonePhrases,I.zonePhrases,150,"id"),
+    phraseArchive:mergeZoneRecords(L.phraseArchive,I.phraseArchive,150,"id"),
     monthlySnapshots:mergeZoneRecords(L.monthlySnapshots,I.monthlySnapshots,24,"month"),
     zoneSurprises:mergeZoneRecords(L.zoneSurprises,I.zoneSurprises,80,"id"),
     zoneSurpriseBag:(Array.isArray(L.zoneSurpriseBag)&&L.zoneSurpriseBag.length?uniqArr(L.zoneSurpriseBag,[],48):uniqArr(I.zoneSurpriseBag,[],48)),
     zoneLastSurpriseDate:[L.zoneLastSurpriseDate,I.zoneLastSurpriseDate].filter(d=>typeof d==="string"&&DATE_RE.test(d)).sort().pop()||"",
-    zoneStashes:mergeZoneRecords(L.zoneStashes,I.zoneStashes,120,"id")};
+    stashesFound:mergeZoneRecords(L.stashesFound,I.stashesFound,120,"id")};
   for(const f of ["listenSecTotal","handsFreeSecTotal","blurParagraphsRevealed","loopOrShadowUses","quickWarmupsDone","leechesTamed","nightListenSessions"])out[f]=maxN(f);
   return out;
 }

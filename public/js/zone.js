@@ -7,6 +7,8 @@ const MAX_PHRASES = 150;
 const ZONE_JOURNAL_MAX = 120;
 const STASH_MAX = 120;
 const SNAPSHOT_MAX = 24;
+const SOURCE_TYPES = Object.freeze(["book", "ai", "ielts", "manual"]);
+const SOURCE_LABELS = Object.freeze({ book: "Книга", ai: "ИИ", ielts: "IELTS", manual: "Вручную" });
 
 const RARE_STASH = Object.freeze([
   "Медная гильза", "Сухая ветка", "Стеклянный осколок", "Ржавая гайка",
@@ -138,9 +140,9 @@ export function evaluateArtifacts(profile = {}, metrics = {}, now = Date.now()) 
 
 export function toggleBelt(profile = {}, id = "") {
   if (!ARTIFACT_IDS.includes(id) || !profile.zoneArtifacts?.[id]) return { profile, changed: false };
-  const current = normalizeBelt(profile.zoneBelt, profile.zoneArtifacts);
+  const current = normalizeBelt(profile.artifactBelt, profile.zoneArtifacts);
   const belt = current.includes(id) ? current.filter(x => x !== id) : [...current, id].slice(-2);
-  return { profile: { ...profile, zoneBelt: belt }, changed: true };
+  return { profile: { ...profile, artifactBelt: belt }, changed: true };
 }
 
 export function makeStash(detail = {}, profile = {}, now = Date.now(), tools = {}) {
@@ -150,6 +152,47 @@ export function makeStash(detail = {}, profile = {}, now = Date.now(), tools = {
   const oldFriends = unlocked.length ? [artifactName(unlocked[hash % unlocked.length])] : [];
   const day = tools.day || dayOf(now);
   return { id: `stash:${detail.id}`, date: day, bookId: String(detail.bookId || ""), chapterId: String(detail.id), rare, oldFriends };
+}
+
+export function appendPhraseToArchive(list = [], payload = {}, now = Date.now()) {
+  const current = Array.isArray(list) ? list : [];
+  const rawText = typeof payload.text === "string" ? payload.text.trim() : "";
+  if (!rawText) return { list: current, added: false, record: null };
+  const sourceType = payload.sourceType === undefined ? "manual" : payload.sourceType;
+  if (!SOURCE_TYPES.includes(sourceType)) throw new Error("Неверный sourceType фразы");
+  const text = rawText.slice(0, 1000);
+  const norm = value => String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
+  const key = norm(text);
+  if (current.some(x => norm(x?.text) === key)) return { list: current, added: false, record: null };
+  const record = {
+    id: `phrase:${now.toString(36)}:${hash32(text).toString(36)}`, text,
+    source: String(payload.source || "").slice(0, 160), sourceType,
+    bookTitle: String(payload.bookTitle || "").slice(0, 180), chapterTitle: String(payload.chapterTitle || "").slice(0, 180),
+    firstAttempt: String(payload.firstAttempt || "").slice(0, 1500),
+    targetLemmas: [...new Set((Array.isArray(payload.targetLemmas) ? payload.targetLemmas : []).filter(x => typeof x === "string" && x.trim()).map(x => x.trim().slice(0, 120)))].slice(0, 20),
+    note: String(payload.note || "").slice(0, 500),
+    date: dayOf(now), cardKey: String(payload.cardKey || "").slice(0, 300)
+  };
+  return { list: [...current, record].slice(-MAX_PHRASES), added: true, record };
+}
+
+export function activeDatesFor(profile = {}, extraDates = [], srsHistory = {}) {
+  const out = new Set();
+  const add = day => { if (/^\d{4}-\d{2}-\d{2}$/.test(day)) out.add(day); };
+  for (const [day, seconds] of Object.entries(profile.listenByDay || {})) if (Number(seconds) > 0) add(day);
+  for (const [day, count] of Object.entries(srsHistory || {})) if (Number(count) > 0) add(day);
+  for (const run of Array.isArray(profile.fluencyRuns) ? profile.fluencyRuns : []) add(run?.date);
+  for (const stash of Array.isArray(profile.stashesFound) ? profile.stashesFound : []) add(stash?.date);
+  for (const word of Array.isArray(profile.outputWordsUsed) ? profile.outputWordsUsed : []) add(word?.lastUsedDate);
+  if (profile.lastActiveDate) add(profile.lastActiveDate);
+  for (const day of Array.isArray(extraDates) ? extraDates : []) add(day);
+  return [...out].sort();
+}
+
+export function checkDailySurprise(profile = {}, context = {}) {
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(context.today || "") ? context.today : dayOf(context.now || Date.now());
+  const active = Array.isArray(context.activeDates) ? context.activeDates : activeDatesFor(profile, context.extraDates, context.srsHistory);
+  return surpriseForDay(profile, today, active, context.bag);
 }
 
 export function surpriseForDay(profile = {}, today = "", activeDates = [], bag = null) {
@@ -187,7 +230,7 @@ export function surpriseBag(seed = "") {
 export function buildMonthlySnapshot(profile = {}, cards = [], now = Date.now()) {
   const month = dayOf(now).slice(0, 7), growth = growthStats(cards), horizon = memoryHorizon(cards, now);
   const runs = wpmTrend(profile.fluencyRuns);
-  const sample = [...(profile.zonePhrases || [])].reverse()[0];
+  const sample = [...(profile.phraseArchive || [])].reverse()[0];
   return { month, activeWords: horizon.reduce((n, x) => n + x.count, 0), strongWords: growth.activePass2, activePasses2: growth.activePass2,
     mastered: growth.mastered, outputWords: (profile.outputWordsUsed || []).length, medianWpm: median(runs.map(x => x.wpm)), samples: runs.length,
     samplePhraseId: sample?.id || "" };
@@ -264,9 +307,39 @@ export function installZone(app) {
   if (!app || app.zone) return app?.zone || null;
   const dialog = h("dialog", "zone-dialog"); dialog.id = "dialog-zone-expedition"; dialog.setAttribute("aria-label", "Вылазка в Зону");
   const copy = h("div", "zone-dialog-copywrap"); dialog.append(copy); document.body.append(dialog);
-  let tab = "artifacts"; let host = null; let panel = null;
+  let tab = "artifacts"; let host = null; let panel = null; let phraseFilter = "all"; let surpriseBusy = false;
+  async function savePhrase(payload = {}) {
+    if (!app.profile?.store) return false;
+    if (!String(payload.text || "").trim()) return false;
+    const now = Date.now();
+    let added = false;
+    await app.profile.store.update(draft => {
+      const result = appendPhraseToArchive(draft.phraseArchive, payload, now);
+      if (!result.added) return;
+      draft.phraseArchive = result.list;
+      added = true;
+    });
+    if (added) app.notify?.("Сохранено в Архив фраз");
+    return added;
+  }
+  async function runDailySurprise(extraDates = []) {
+    if (surpriseBusy) return null;
+    const profile = profileValue(); if (!profile || !Object.keys(profile).length || !app.profile?.store) return null;
+    const picked = checkDailySurprise(profile, { today: dayOf(Date.now()), extraDates, srsHistory: app.srs?.options?.history || {} });
+    if (!picked) return null;
+    surpriseBusy = true;
+    try {
+      await app.profile.store.update(draft => {
+        if (draft.zoneLastSurpriseDate === picked.date) return;
+        draft.zoneSurprises = [...(draft.zoneSurprises || []), { id: picked.id, date: picked.date, text: picked.text }].slice(-80);
+        draft.zoneSurpriseBag = picked.remaining; draft.zoneLastSurpriseDate = picked.lastDate;
+      });
+      return picked;
+    } finally { surpriseBusy = false; }
+  }
   const api = {
     openExpedition: () => openDialog(app, dialog, copy), plan: () => zonePlan(app), artifacts: () => ARTIFACTS.map(x => ({ ...x, unlockedAt: app.profile?.value?.zoneArtifacts?.[x.id] || 0 })),
+    savePhrase, checkDailySurprise: (profile = profileValue(), context = {}) => checkDailySurprise(profile, { ...context, srsHistory: context.srsHistory || app.srs?.options?.history || {} }),
     render: () => renderPanel(), close: () => dialog.open && dialog.close()
   };
   app.zone = api;
@@ -303,7 +376,7 @@ export function installZone(app) {
 
   function tabRow() {
     const row = h("div", "zone-tabs"); row.setAttribute("role", "tablist"); row.setAttribute("aria-label", "Зона и рост");
-    for (const [key, label] of [["artifacts", "Артефакты"], ["belt", "Пояс"], ["journal", "Журнал"], ["growth", "Рост"], ["archive", "Фразы"]]) {
+    for (const [key, label] of [["artifacts", "Артефакты"], ["path", "Путь и рост"], ["archive", "Фразы"]]) {
       const button = btn(label, "zone-tab", () => { tab = key; renderPanel(); }); button.setAttribute("role", "tab"); button.dataset.tab = key; button.setAttribute("aria-selected", String(tab === key)); row.append(button);
     }
     return row;
@@ -312,13 +385,13 @@ export function installZone(app) {
   function artifactCard(profile, artifact) {
     const unlockedAt = profile.zoneArtifacts?.[artifact.id];
     const card = h("article", `zone-artifact${unlockedAt ? " is-open" : ""}`);
-    const art = h("div", "zone-artifact-art"); art.append(artifactSvg(artifact.id, { size: 54 }));
+    const art = h("div", "zone-artifact-art"); art.append(artifactSvg(artifact.id, { size: 46 }));
     const text = h("div", "zone-artifact-copy"); text.append(h("h3", "", artifact.name), h("p", "zone-muted", artifact.subtitle), h("p", "", unlockedAt ? artifact.perk : artifact.condition));
     card.append(art, text); return card;
   }
 
   function beltView(profile) {
-    const unlocked = profile.zoneArtifacts || {}, belt = normalizeBelt(profile.zoneBelt, unlocked), wrap = h("div", "zone-belt-wrap");
+    const unlocked = profile.zoneArtifacts || {}, belt = normalizeBelt(profile.artifactBelt, unlocked), wrap = h("div", "zone-belt-wrap");
     wrap.append(h("p", "zone-muted", "На поясе помещаются два артефакта. Только вид, навигация и атмосфера — расчёт повторов не меняется."));
     const slots = h("div", "zone-belt");
     for (let i = 0; i < 2; i++) {
@@ -332,7 +405,7 @@ export function installZone(app) {
       if (!unlocked[artifact.id]) continue;
       const on = belt.includes(artifact.id), button = btn(on ? "Снять с пояса" : "Взять на пояс", "zone-belt-action", () => {
         const result = toggleBelt(profileValue(), artifact.id); if (!result.changed) return;
-        app.profile.store.update(draft => { draft.zoneBelt = result.profile.zoneBelt; }).then(() => renderPanel()).catch(() => {});
+        app.profile.store.update(draft => { draft.artifactBelt = result.profile.artifactBelt; }).then(() => renderPanel()).catch(() => {});
       });
       button.setAttribute("aria-pressed", String(on));
       const row = h("div", "zone-belt-row"); row.append(h("span", "", artifact.name), button); list.append(row);
@@ -349,7 +422,7 @@ export function installZone(app) {
       const row = h("article", "zone-journal-row"); row.append(h("span", "zone-journal-date", entry.date || ""), h("p", "", entry.text || ""));
       if (profile.zoneArtifacts?.[entry.artifactId]) row.prepend(artifactSvg(entry.artifactId, { size: 26 })); wrap.append(row);
     }
-    const stashes = [...(profile.zoneStashes || [])].reverse().slice(0, 6);
+    const stashes = [...(profile.stashesFound || [])].reverse().slice(0, 6);
     if (stashes.length) {
       const box = h("div", "zone-stashes"); box.append(h("h3", "", "Тайники глав"));
       for (const stash of stashes) {
@@ -410,21 +483,31 @@ export function installZone(app) {
 
   function archiveView(profile) {
     const wrap = h("div", "zone-archive"); wrap.append(h("p", "zone-muted", "До 150 фраз из книг и занятий. Текст сохраняется без переписывания."));
-    const input = h("textarea", "zone-phrase-input"); input.maxLength = 1000; input.rows = 3; input.placeholder = "Фраза, которая осталась с вами"; input.setAttribute("aria-label", "Фраза из книги");
-    const add = btn("Сохранить фразу", "zone-primary", () => {
+    const filters = h("div", "zone-phrase-filters"); filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Фильтр Архива фраз");
+    for (const [key, label] of [["all", "Все"], ["book", "Книги"], ["ielts", "IELTS"], ["ai", "ИИ"], ["manual", "Вручную"]]) {
+      const button = btn(label, "zone-phrase-filter", () => { phraseFilter = key; renderPanel(); });
+      button.setAttribute("aria-pressed", String(phraseFilter === key)); filters.append(button);
+    }
+    wrap.append(filters);
+    const input = h("textarea", "zone-phrase-input"); input.maxLength = 1000; input.rows = 3; input.placeholder = "Фраза, которая осталась с вами"; input.setAttribute("aria-label", "Фраза вручную");
+    const add = btn("Сохранить фразу", "zone-primary", async () => {
       const text = input.value; if (!text.trim()) return;
-      app.profile.store.update(draft => {
-        const list = Array.isArray(draft.zonePhrases) ? draft.zonePhrases : []; const now = Date.now();
-        list.push({ id: `phrase:${now.toString(36)}:${hash32(text).toString(36)}`, text, source: "Кабинет Зоны", date: dayOf(now), cardKey: "" });
-        draft.zonePhrases = list.slice(-MAX_PHRASES);
-      }).then(() => { input.value = ""; renderPanel(); }).catch(() => {});
+      try { const saved = await savePhrase({ text, source: "Кабинет Зоны", sourceType: "manual" }); if (saved) { input.value = ""; renderPanel(); } }
+      catch (error) { app.notify?.(error.message); }
     });
-    const box = h("div", "zone-phrase-add"); box.append(input, add); wrap.append(box);
-    const list = [...(profile.zonePhrases || [])].reverse().slice(0, 30);
+    const manual = h("details", "zone-manual-add"); manual.append(h("summary", "", "Добавить фразу вручную"));
+    const box = h("div", "zone-phrase-add"); box.append(input, add); manual.append(box); wrap.append(manual);
+    const list = [...(profile.phraseArchive || [])].reverse().filter(phrase => phraseFilter === "all" || (phrase.sourceType || "manual") === phraseFilter).slice(0, 30);
     if (!list.length) wrap.append(h("p", "zone-muted", "Архив пока пуст."));
     for (const phrase of list) {
-      const row = h("article", "zone-phrase"); row.append(h("p", "", phrase.text));
-      if (profile.zoneArtifacts?.goldfish && phrase.source) row.append(h("span", "zone-muted", phrase.source)); wrap.append(row);
+      const row = h("article", "zone-phrase"), meta = h("div", "zone-phrase-meta");
+      const type = SOURCE_TYPES.includes(phrase.sourceType) ? phrase.sourceType : "manual";
+      meta.append(h("span", "zone-phrase-source", SOURCE_LABELS[type]));
+      if (phrase.source) meta.append(h("span", "zone-muted", phrase.source));
+      row.append(h("p", "", phrase.text), meta);
+      if (phrase.firstAttempt && phrase.firstAttempt.trim() && phrase.firstAttempt.trim() !== phrase.text.trim()) row.append(h("p", "zone-phrase-first", "Первая попытка: " + phrase.firstAttempt));
+      if (phrase.bookTitle || phrase.chapterTitle) row.append(h("p", "zone-muted", [phrase.bookTitle, phrase.chapterTitle].filter(Boolean).join(" · ")));
+      wrap.append(row);
     }
     return wrap;
   }
@@ -435,15 +518,13 @@ export function installZone(app) {
     const header = h("div", "zone-panel-head"); header.append(h("div", "", ""), btn(ZONE_LABELS.expedition, "zone-expedition", () => { void openDialog(app, dialog, copy); }));
     header.firstChild.append(h("p", "zone-kicker", "Зона"), h("h2", "", "Тихий кабинет"), h("p", "zone-muted", "Артефакты и ходки появляются только между сессиями."));
     const body = h("div", "zone-panel-body");
-    if (tab === "artifacts") { const grid = h("div", "zone-artifacts"); for (const artifact of ARTIFACTS) grid.append(artifactCard(profile, artifact)); body.append(grid); }
-    else if (tab === "belt") body.append(beltView(profile));
-    else if (tab === "journal") body.append(journalView(profile));
-    else if (tab === "growth") body.append(growthView(profile));
+    if (tab === "artifacts") { const grid = h("div", "zone-artifacts"); for (const artifact of ARTIFACTS) grid.append(artifactCard(profile, artifact)); body.append(grid, beltView(profile)); }
+    else if (tab === "path") body.append(journalView(profile), growthView(profile));
     else body.append(archiveView(profile));
     panel.replaceChildren(header, tabRow(), body);
   }
 
-  document.addEventListener("ear:profileready", () => renderPanel());
+  document.addEventListener("ear:profileready", () => { renderPanel(); void runDailySurprise(); });
   document.addEventListener("ear:navigate", event => {
     const view = event.detail?.view;
     if (view === "reader" || view === "srs") { if (dialog.open) dialog.close(); }
@@ -453,21 +534,17 @@ export function installZone(app) {
     const profile = profileValue(); if (!profile || !app.profile?.store) return;
     const stash = makeStash(event.detail || {}, profile, Date.now()); if (!stash) return;
     app.profile.store.update(draft => {
-      const list = Array.isArray(draft.zoneStashes) ? draft.zoneStashes : [];
+      const list = Array.isArray(draft.stashesFound) ? draft.stashesFound : [];
       if (!list.some(x => x.id === stash.id)) list.push(stash);
-      draft.zoneStashes = list.slice(-STASH_MAX);
+      draft.stashesFound = list.slice(-STASH_MAX);
     }).catch(() => {});
   });
-  document.addEventListener("ear:walkdone", event => {
-    const profile = profileValue(); if (!profile || !app.profile?.store) return;
-    const active = Object.keys(profile.listenByDay || {}); const today = dayOf(Date.now()); if (!active.includes(today)) active.push(today);
-    const picked = surpriseForDay(profile, today, active); if (!picked) return;
-    app.profile.store.update(draft => {
-      draft.zoneSurprises = [...(draft.zoneSurprises || []), { id: picked.id, date: picked.date, text: picked.text }].slice(-80);
-      draft.zoneSurpriseBag = picked.remaining; draft.zoneLastSurpriseDate = picked.lastDate;
-    }).catch(() => {});
-  });
-  document.addEventListener("ear:ieltscomplete", () => { const profile = profileValue(); persistSnapshotFor(profile); });
+  document.addEventListener("ear:srschange", event => { const today = dayOf(Date.now()); void runDailySurprise(event.detail?.action === "import" ? [] : [today]); });
+  document.addEventListener("ear:chapterchange", () => { void runDailySurprise(); });
+  document.addEventListener("ear:walkdone", () => { void runDailySurprise([dayOf(Date.now())]); });
+  document.addEventListener("ear:ieltscomplete", () => { const profile = profileValue(); persistSnapshotFor(profile); void runDailySurprise([dayOf(Date.now())]); });
+  document.addEventListener("ear:fluencycomplete", () => { void runDailySurprise([dayOf(Date.now())]); });
+  document.addEventListener("ear:expeditioncomplete", () => { void runDailySurprise([dayOf(Date.now())]); });
 
   function persistSnapshotFor(profile) {
     if (!profile || !Object.keys(profile).length) return;
@@ -476,6 +553,28 @@ export function installZone(app) {
     if (JSON.stringify(merged) === JSON.stringify(profile.monthlySnapshots || [])) return;
     app.profile?.store?.update(draft => { draft.monthlySnapshots = merged; }).catch(() => {});
   }
+
+  function installBookPhraseButton() {
+    const sheet = document.getElementById("bottom-sheet-word"); if (!sheet) return;
+    const inject = () => {
+      const card = sheet.querySelector(".dictionary-card"); if (!card || card.querySelector(".zone-save-phrase")) return;
+      const quote = card.querySelector(".dict-context");
+      const text = String(quote?.textContent || "").trim(); if (!text) return;
+      const sourceBook = app.reader?.book || {};
+      const sourceChapter = app.reader?.chapter || {};
+      const button = btn("★ Фразу в Архив", "zone-save-phrase", async () => {
+        button.disabled = true;
+        try {
+          await savePhrase({ text, source: "Книга", sourceType: "book", bookTitle: sourceBook.title || sourceBook.name || "", chapterTitle: sourceChapter.title || sourceChapter.name || "" });
+        } catch (error) { app.notify?.(error.message); }
+        finally { button.disabled = false; }
+      });
+      const results = card.querySelector(".dict-results");
+      if (results) results.before(button); else card.append(button);
+    };
+    const observer = new MutationObserver(inject); observer.observe(sheet, { childList: true, subtree: true }); inject();
+  }
+  installBookPhraseButton();
 
   if (hasExpeditionQuery(globalThis.location?.search || "")) {
     setTimeout(() => { const reader = document.getElementById("view-reader"); if (!reader || reader.hidden) void openDialog(app, dialog, copy); }, 0);

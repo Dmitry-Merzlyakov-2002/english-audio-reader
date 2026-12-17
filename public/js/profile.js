@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS, ARTIFACT_IDS } from 
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "3.0";
+export const APP_VERSION = "3.1";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -65,7 +65,7 @@ export function defaultProfile() {
     whiteDoorTriggered: false, themesTried: [], dailyDossier: { date: "", listenDone: false, srsDone: false, detailDone: false, detailKey: "" }, goldenDays: [],
     iceCubes: 0, iceCubeAwardedAtStreak: 0, frozenDates: [], unlockedRelics: {}, backfilled: false, leechKeys: [], pendingReveals: [], casesOpened: {}, shelfEffects: true, sound: { ...DEFAULT_SOUND },
     lastActiveDate: "", comebackAwards: [], pendingComeback: null, outputWordsUsed: [], outputSessionsDone: 0, fluencyRuns: [],
-    zoneArtifacts: {}, zoneBelt: [], zoneJournal: [], zonePhrases: [], monthlySnapshots: [], zoneSurprises: [], zoneSurpriseBag: [], zoneLastSurpriseDate: "", zoneStashes: [] };
+    zoneArtifacts: {}, artifactBelt: [], zoneJournal: [], phraseArchive: [], monthlySnapshots: [], zoneSurprises: [], zoneSurpriseBag: [], zoneLastSurpriseDate: "", stashesFound: [] };
 }
 const count = (v, max = 1e9) => Number.isFinite(Number(v)) ? Math.min(max, Math.max(0, Math.floor(Number(v)))) : 0;
 const uniqueStrings = (list, max, pattern) => [...new Set((Array.isArray(list) ? list : []).filter(x => typeof x === "string" && x && x.length < 200 && (!pattern || pattern.test(x))))].slice(-max);
@@ -145,12 +145,13 @@ export function normalizeProfile(raw) {
   const period = v.listenByPeriod && typeof v.listenByPeriod === "object" ? v.listenByPeriod : {};
   const artifacts = {};
   for (const [id, stamp] of Object.entries(v.zoneArtifacts && typeof v.zoneArtifacts === "object" ? v.zoneArtifacts : {})) if (ARTIFACT_IDS.includes(id) && Number.isFinite(Number(stamp)) && Number(stamp) > 0) artifacts[id] = Number(stamp);
-  const belt = uniqueStrings(v.zoneBelt, 50).filter(id => ARTIFACT_IDS.includes(id) && artifacts[id]).slice(0, 2);
+  const belt = uniqueStrings(v.artifactBelt ?? v.zoneBelt, 50).filter(id => ARTIFACT_IDS.includes(id) && artifacts[id]).slice(0, 2);
   const journal = (Array.isArray(v.zoneJournal) ? v.zoneJournal : []).filter(x => x && typeof x === "object" && typeof x.text === "string").map(x => ({ id: typeof x.id === "string" ? x.id.slice(0, 120) : "", date: DATE.test(x.date) ? x.date : "", kind: typeof x.kind === "string" ? x.kind.slice(0, 40) : "zone", text: x.text.slice(0, 300), artifactId: ARTIFACT_IDS.includes(x.artifactId) ? x.artifactId : "" })).filter(x => x.id && x.date).slice(-120);
-  const phrases = (Array.isArray(v.zonePhrases) ? v.zonePhrases : []).filter(x => x && typeof x === "object" && typeof x.text === "string" && x.text.trim()).map(x => ({ id: typeof x.id === "string" ? x.id.slice(0, 160) : "", text: x.text.slice(0, 1000), source: typeof x.source === "string" ? x.source.slice(0, 160) : "", date: DATE.test(x.date) ? x.date : "", cardKey: typeof x.cardKey === "string" ? x.cardKey.slice(0, 300) : "" })).filter(x => x.id).slice(-150);
+  const SOURCE_TYPES = ["book", "ai", "ielts", "manual"];
+  const phrases = (Array.isArray(v.phraseArchive ?? v.zonePhrases) ? (v.phraseArchive ?? v.zonePhrases) : []).filter(x => x && typeof x === "object" && typeof x.text === "string" && x.text.trim()).map(x => ({ id: typeof x.id === "string" ? x.id.slice(0, 160) : "", text: x.text.slice(0, 1000), source: typeof x.source === "string" ? x.source.slice(0, 160) : "", sourceType: SOURCE_TYPES.includes(x.sourceType) ? x.sourceType : "manual", bookTitle: typeof x.bookTitle === "string" ? x.bookTitle.slice(0, 180) : "", chapterTitle: typeof x.chapterTitle === "string" ? x.chapterTitle.slice(0, 180) : "", firstAttempt: typeof x.firstAttempt === "string" ? x.firstAttempt.slice(0, 1500) : "", targetLemmas: uniqueStrings(x.targetLemmas, 20), note: typeof x.note === "string" ? x.note.slice(0, 500) : "", date: DATE.test(x.date) ? x.date : "", cardKey: typeof x.cardKey === "string" ? x.cardKey.slice(0, 300) : "" })).filter(x => x.id).slice(-150);
   const snapshots = (Array.isArray(v.monthlySnapshots) ? v.monthlySnapshots : []).filter(x => x && typeof x === "object" && typeof x.month === "string" && x.month.length === 7).map(x => ({ month: x.month, activeWords: count(x.activeWords), strongWords: count(x.strongWords), activePasses2: count(x.activePasses2), mastered: count(x.mastered), outputWords: count(x.outputWords), medianWpm: count(x.medianWpm, 5000), samples: count(x.samples, 1e6), samplePhraseId: typeof x.samplePhraseId === "string" ? x.samplePhraseId.slice(0, 160) : "" })).slice(-24);
   const surprises = (Array.isArray(v.zoneSurprises) ? v.zoneSurprises : []).filter(x => x && typeof x === "object" && typeof x.id === "string" && DATE.test(x.date)).map(x => ({ id: x.id.slice(0, 80), date: x.date, text: typeof x.text === "string" ? x.text.slice(0, 300) : "" })).slice(-80);
-  const stashes = (Array.isArray(v.zoneStashes) ? v.zoneStashes : []).filter(x => x && typeof x === "object" && typeof x.id === "string").map(x => ({ id: x.id.slice(0, 180), date: DATE.test(x.date) ? x.date : "", bookId: typeof x.bookId === "string" ? x.bookId.slice(0, 120) : "", chapterId: typeof x.chapterId === "string" ? x.chapterId.slice(0, 160) : "", rare: Array.isArray(x.rare) ? uniqueStrings(x.rare, 6) : [], oldFriends: Array.isArray(x.oldFriends) ? uniqueStrings(x.oldFriends, 6) : [] })).slice(-120);
+  const stashes = (Array.isArray(v.stashesFound ?? v.zoneStashes) ? (v.stashesFound ?? v.zoneStashes) : []).filter(x => x && typeof x === "object" && typeof x.id === "string").map(x => ({ id: x.id.slice(0, 180), date: DATE.test(x.date) ? x.date : "", bookId: typeof x.bookId === "string" ? x.bookId.slice(0, 120) : "", chapterId: typeof x.chapterId === "string" ? x.chapterId.slice(0, 160) : "", rare: Array.isArray(x.rare) ? uniqueStrings(x.rare, 6) : [], oldFriends: Array.isArray(x.oldFriends) ? uniqueStrings(x.oldFriends, 6) : [] })).slice(-120);
   return {
     schema_version: 1, listenSecTotal: count(v.listenSecTotal), listenByDay: numberMap(v.listenByDay, DATE, KEEP_DAYS, 86400), listenByBook: numberMap(v.listenByBook, /^.{1,120}$/, 200),
     listenByPeriod: { morning: count(period.morning), day: count(period.day), evening: count(period.evening), night: count(period.night) },
@@ -165,8 +166,8 @@ export function normalizeProfile(raw) {
     shelfEffects: v.shelfEffects !== false, sound: normalizeSound(v.sound),
     lastActiveDate: DATE.test(v.lastActiveDate) ? v.lastActiveDate : "", comebackAwards: normalizeComebacks(v.comebackAwards), pendingComeback: normalizeComeback(v.pendingComeback),
     outputWordsUsed: normalizeOutputWords(v.outputWordsUsed), outputSessionsDone: count(v.outputSessionsDone, 1e9), fluencyRuns: normalizeFluencyRuns(v.fluencyRuns),
-    zoneArtifacts: artifacts, zoneBelt: belt, zoneJournal: journal, zonePhrases: phrases, monthlySnapshots: snapshots,
-    zoneSurprises: surprises, zoneSurpriseBag: uniqueStrings(v.zoneSurpriseBag, 48), zoneLastSurpriseDate: DATE.test(v.zoneLastSurpriseDate) ? v.zoneLastSurpriseDate : "", zoneStashes: stashes
+    zoneArtifacts: artifacts, artifactBelt: belt, zoneJournal: journal, phraseArchive: phrases, monthlySnapshots: snapshots,
+    zoneSurprises: surprises, zoneSurpriseBag: uniqueStrings(v.zoneSurpriseBag, 48), zoneLastSurpriseDate: DATE.test(v.zoneLastSurpriseDate) ? v.zoneLastSurpriseDate : "", stashesFound: stashes
   };
 }
 export function applyDelta(profile, delta) {
@@ -603,7 +604,9 @@ export class ProfileController {
     const key = dayKey(this.now());
     return this.store.update(draft => { const award = registerActiveDay(draft, key); applyFluencyRun(draft, run, key); return award; }).then(({ result }) => {
       if (result) this.app.notify?.(`С возвращением! Пауза ${result.gapDays} дн.`);
-      this.activeMarked = key; if (this.view === "profile") this.render(); return this.store.value;
+      this.activeMarked = key; if (this.view === "profile") this.render();
+      this.doc?.dispatchEvent?.(new CustomEvent("ear:fluencycomplete", { detail: { ...run } }));
+      return this.store.value;
     });
   }
   outputCard(p) {
@@ -1089,4 +1092,3 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
-
