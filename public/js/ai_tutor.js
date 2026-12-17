@@ -4,8 +4,9 @@
 
 export const AI_KEYS_LS = "ear_ai_keys_v1";
 export const AI_DB_NAME = "ear_ai_cache_db";
-export const AI_DB_VERSION = 2;
-export const AI_STORES = Object.freeze(["blocks", "phrases", "recaps"]);
+export const AI_DB_VERSION = 3;
+export const AI_STORES = Object.freeze(["blocks", "phrases", "recaps", "ielts_drills"]);
+export const DRILL_TYPES = Object.freeze(["collocation_cloze", "paraphrase_match"]);
 export const CS_TYPES = Object.freeze(["linking", "elision", "assimilation", "weak_form"]);
 export const SLOW_RATE = 0.8;
 export const SLOW_TAIL_MS = 80;
@@ -622,7 +623,7 @@ export class ProviderChain {
   }
 
   /* Каскад: все ключи Gemini Main → Groq → OpenRouter → Gemini Lite. Cooldown привязан к конкретному ключу. */
-  async run({ system, user, validate, signal, timeoutMs, thinking }) {
+  async run({ system, user, validate, signal, timeoutMs, thinking, maxOutputTokens }) {
     const links = this.links();
     if (!links.length) throw new AiError("Нет API-ключей", 0);
     let last = null;
@@ -637,7 +638,7 @@ export class ProviderChain {
         this.current = { provider: link.provider, model: link.model, link: link.id, since: t0 };
         try { this.onAttempt?.(this.current); } catch { /* UI не должен ломать запрос */ }
         try {
-          const text = await this.callLink(link, system, user, signal, { timeoutMs, thinking });
+          const text = await this.callLink(link, system, user, signal, { timeoutMs, thinking, maxOutputTokens });
           const result = validate ? validate(text) : text;
           this.rr.set(group, (idx + 1) % list.length);
           this.current = null; this.lastOk = { provider: link.provider, model: link.model, link: link.id, at: this.now(), ms: this.now() - t0 };
@@ -782,16 +783,18 @@ export async function checkLink(link, chain, fetchImpl, now = () => Date.now()) 
 
 /* ---------------- хранилище кэша ---------------- */
 export class MemoryBackend {
-  constructor() { this.stores = { blocks: new Map(), phrases: new Map(), recaps: new Map() }; }
+  constructor() { this.stores = { blocks: new Map(), phrases: new Map(), recaps: new Map(), ielts_drills: new Map() }; }
   async get(s, k) { return this.stores[s].get(k); }
   async put(s, rec) { this.stores[s].set(rec.key, structuredClone(rec)); }
+  async putMany(s, recs) { for (const r of recs) this.stores[s].set(r.key, structuredClone(r)); return recs.length; }
+  async del(s, k) { this.stores[s].delete(k); }
   async range(s, prefix) { return [...this.stores[s].values()].filter(r => r.key.startsWith(prefix)); }
   async all(s) { return [...this.stores[s].values()]; }
   async count(s) { return this.stores[s].size; }
   async clear() { for (const m of Object.values(this.stores)) m.clear(); }
 }
 
-/* v1 -> v2: существующие blocks/phrases НЕ трогаем, только создаём недостающие stores (recaps). */
+/* v1 -> v2 -> v3: существующие blocks/phrases/recaps НЕ трогаем, только создаём недостающие stores (recaps, ielts_drills). */
 export function upgradeAiDb(db, oldVersion = 0) {
   for (const name of AI_STORES) {
     if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: "key" });
@@ -821,6 +824,15 @@ export class IdbBackend {
   }
   get(s, k) { return this.tx(s, "readonly", st => st.get(k)); }
   put(s, rec) { return this.tx(s, "readwrite", st => st.put(rec)); }
+  async putMany(s, recs) {
+    const db = await this.db;
+    return new Promise((resolve, reject) => {
+      const t = db.transaction(s, "readwrite"), st = t.objectStore(s);
+      for (const r of recs) st.put(r);
+      t.oncomplete = () => resolve(recs.length); t.onerror = t.onabort = () => reject(t.error);
+    });
+  }
+  del(s, k) { return this.tx(s, "readwrite", st => st.delete(k)); }
   range(s, prefix) { return this.tx(s, "readonly", st => st.getAll(IDBKeyRange.bound(prefix, prefix + "\uffff"))); }
   all(s) { return this.tx(s, "readonly", st => st.getAll()); }
   count(s) { return this.tx(s, "readonly", st => st.count()); }
@@ -1135,6 +1147,18 @@ export function buildSceneUserPrompt(chunks, chunkIndex) {
   return `PRECEDING CHUNKS (oldest first):\n${ctx.map(c => `(${c.speaker || "NARRATOR"}): ${c.text}`).join("\n")}\n\nReturn JSON: {"summary": "..."}`;
 }
 
+/* v2.4: записи IELTS-тренажёра (ielts_drills). Только белый список полей, без ключей и личных заметок. */
+export function sanitizeDrillRecord(r) {
+  if (!isObj(r) || typeof r.key !== "string" || r.key.length > 300) return null;
+  const m = r.key.match(/^drill:(collocation_cloze|paraphrase_match):(.+):v1$/);
+  if (!m || r.type !== m[1] || !isObj(r.payload)) return null;
+  let size = 0; try { size = JSON.stringify(r.payload).length; } catch { return null; }
+  if (size > 8000) return null;
+  const ts = v => (Number.isFinite(v) && v >= 0 ? v : 0);
+  return { key: r.key, type: r.type, card_key: str(r.card_key, 300), sense_id: str(r.sense_id, 120), payload: JSON.parse(JSON.stringify(r.payload)),
+    verified: r.verified === true, provider: str(r.provider, 60), model: str(r.model, 120), created_at: ts(r.created_at), last_used_at: ts(r.last_used_at) };
+}
+
 export class AiCache {
   constructor(backend) { this.backend = backend; }
   getBlock(key) { return this.backend.get("blocks", key); }
@@ -1167,16 +1191,27 @@ export class AiCache {
     if (!clean) throw new Error("Некорректная запись пересказа.");
     await this.backend.put("recaps", clean); return clean;
   }
-  async stats() { return { blocks: await this.backend.count("blocks"), phrases: await this.backend.count("phrases"), recaps: await this.backend.count("recaps") }; }
+  async listDrills() { return (await this.backend.all("ielts_drills")).map(sanitizeDrillRecord).filter(Boolean); }
+  async putDrills(items) { const recs = (Array.isArray(items) ? items : []).map(sanitizeDrillRecord).filter(Boolean); if (!recs.length) return 0; return this.backend.putMany("ielts_drills", recs); }
+  async deleteDrill(key) { await this.backend.del("ielts_drills", String(key)); }
+  async clearDrills() { for (const r of await this.backend.all("ielts_drills")) await this.backend.del("ielts_drills", r.key); }
+  async stats() { return { blocks: await this.backend.count("blocks"), phrases: await this.backend.count("phrases"), recaps: await this.backend.count("recaps"), ielts_drills: await this.backend.count("ielts_drills") }; }
   async exportData() {
-    return { schema: "ear_ai_notes", version: 2, exported_at: new Date().toISOString(),
+    return { schema: "ear_ai_notes", version: 3, exported_at: new Date().toISOString(),
+      ielts_drills: (await this.backend.all("ielts_drills")).map(sanitizeDrillRecord).filter(Boolean),
       recaps: (await this.backend.all("recaps")).map(sanitizeRecapRecord).filter(Boolean),
       blocks: (await this.backend.all("blocks")).map(sanitizeBlockRecord).filter(Boolean),
       phrases: (await this.backend.all("phrases")).map(sanitizePhraseRecord).filter(Boolean) };
   }
   async importData(obj) {
     if (!isObj(obj) || obj.schema !== "ear_ai_notes" || !Array.isArray(obj.blocks || []) || !Array.isArray(obj.phrases || [])) throw new Error("Файл не похож на экспорт ИИ-заметок.");
-    let blocks = 0, phrases = 0, recaps = 0, skipped = 0;
+    let blocks = 0, phrases = 0, recaps = 0, skipped = 0, ielts_drills = 0;
+    if (obj.version !== undefined && ![1, 2, 3].includes(obj.version)) throw new Error("Неподдерживаемая версия файла ИИ-заметок.");
+    for (const raw of Array.isArray(obj.ielts_drills) ? obj.ielts_drills : []) {
+      const rec = sanitizeDrillRecord(raw); if (!rec) { skipped++; continue; }
+      const ex = await this.backend.get("ielts_drills", rec.key);
+      if (!ex || Math.max(ex.created_at || 0, ex.last_used_at || 0) <= Math.max(rec.created_at, rec.last_used_at)) { await this.backend.put("ielts_drills", rec); ielts_drills++; }
+    }
     for (const raw of Array.isArray(obj.recaps) ? obj.recaps : []) {
       const rec = sanitizeRecapRecord(raw); if (!rec) { skipped++; continue; }
       const ex = await this.backend.get("recaps", rec.key);
@@ -1192,7 +1227,7 @@ export class AiCache {
       const ex = await this.backend.get("phrases", rec.key);
       if (!ex || ex.created_at <= rec.created_at) { await this.backend.put("phrases", rec); phrases++; }
     }
-    return { blocks, phrases, recaps, skipped };
+    return { blocks, phrases, recaps, ielts_drills, skipped };
   }
   /* Оба формата: ear_ai_notes и пакет Colab (ai_notes/ch_XXX.json). */
   async importNotes(obj, opts = {}) {
@@ -2492,6 +2527,16 @@ export function installAiTutor(app) {
     isAsleep, refresh: () => { renderDots(); ensureRecap(); schedule(300); },
     importNotes: (obj, opts = {}) => cache.importNotes(obj, { resolveChunks, defaultLevel: store.options.level, ...opts }), slowPlayback: slow,
     hasKeys: () => hasAnyKey(keys), attachDictation,
+    ieltsCache: { listDrills: () => cache.listDrills(), putDrills: items => cache.putDrills(items), deleteDrill: key => cache.deleteDrill(key), clearDrills: () => cache.clearDrills() },
+    /* v2.4: публичный JSON-шлюз (каскад провайдеров, cooldown, счётчик, согласие, пауза фона). */
+    async callJson({ system, user, timeoutMs, signal, maxTokens } = {}) {
+      if (!String(system || "").trim() || !String(user || "").trim()) throw new AiError("Пустой запрос к ИИ.", 0);
+      if (!hasAnyKey(keys)) throw new AiError("Добавьте API-ключ в настройках ИИ.", 0);
+      if (!online()) throw new AiError("Нет сети.", 0);
+      const t0 = Date.now();
+      const res = await manualRun({ system, user, signal, timeoutMs, maxOutputTokens: maxTokens, validate: text => { try { return JSON.parse(extractJsonText(text)); } catch { throw new AiParseError("Ответ ИИ не JSON."); } } });
+      return { data: res.result, provider: res.provider, model: res.model, ms: Date.now() - t0 };
+    },
     /* v2.1: один короткий новый пример для тренажёра переноса (кэшируется в карточке вызывающим кодом). */
     async generateTransferExample({ lemma, meaning = "", pos = "" } = {}) {
       const word = String(lemma || "").trim().slice(0, 80);
@@ -2559,6 +2604,7 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 
 

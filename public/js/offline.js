@@ -1,4 +1,4 @@
-export const SHELL_CACHE = "ear-shell-v23-1";
+export const SHELL_CACHE = "ear-shell-v24-1";
 export const DATA_CACHE = "ear-data-v7b-1";
 export const EXT_CACHE = "ear-dict-ext-v7b-1";
 export const SHELL_PATHS = [
@@ -26,6 +26,7 @@ export const SHELL_PATHS = [
   "./css/profile.css",
   "./css/reading.css",
   "./css/ai_tutor.css",
+  "./css/ielts.css",
   "./fonts/f01.woff2",
   "./fonts/f02.woff2",
   "./fonts/f03.woff2",
@@ -60,6 +61,7 @@ export const SHELL_PATHS = [
   "./js/profile.js",
   "./js/reading.js",
   "./js/ai_tutor.js",
+  "./js/ielts.js",
   "./data/library.json"
 ];
 
@@ -581,6 +583,7 @@ export function installOffline(app) {
 function boot(app) { try { installOffline(app); } catch (error) { app.notify("Офлайн-модуль: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

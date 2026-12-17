@@ -1,0 +1,49 @@
+/* ===== Release v2.4: IELTS Lab (360–412 CSS px, Samsung Galaxy S24 FE) ===== */
+.ielts-dialog { width: 100%; max-width: 100%; height: 100dvh; max-height: 100dvh; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--bg); color: var(--text); overflow: hidden; }
+.ielts-dialog[open] { display: flex; flex-direction: column; }
+.ielts-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+.ielts-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.ielts-title { flex: 1; margin: 0; font: 700 18px var(--font-heading, var(--font-ui)); }
+.ielts-counter { font: 600 13px var(--font-ui); color: var(--muted); }
+.ielts-close { min-width: 44px; min-height: 44px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 22px/1 var(--font-ui); }
+.ielts-body { flex: 1; overflow-y: auto; padding: 14px; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); overscroll-behavior: contain; }
+.ielts-tiles { display: grid; gap: 10px; }
+.ielts-tile { display: flex; flex-direction: column; gap: 3px; width: 100%; min-height: 76px; padding: 12px 14px; text-align: left; border-radius: var(--radius-card, 16px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 500 14px/1.3 var(--font-ui); }
+.ielts-tile strong { font: 700 16px var(--font-ui); }
+.ielts-sub { color: var(--muted); font-size: 12.5px; }
+.ielts-count { color: var(--ai-ok, #4fd18b); font: 600 12.5px var(--font-ui); }
+.ielts-prep, .ielts-empty { margin-top: 16px; padding: 12px; border-radius: var(--radius-card, 16px); border: 1px solid var(--border); background: var(--surface-raised); }
+.ielts-prep h3 { margin: 0 0 8px; font: 700 15px var(--font-ui); }
+.ielts-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.ielts-row > * { flex: 1 1 140px; }
+.ielts-select, .ielts-input { min-height: 48px; padding: 8px 12px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: 500 16px var(--font-ui); }
+.ielts-input { width: 100%; box-sizing: border-box; }
+.ielts-primary { min-height: 48px; padding: 10px 14px; border-radius: var(--radius-box, 14px); border: 1px solid transparent; background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); font: 700 14.5px/1.2 var(--font-ui); }
+.ielts-primary:disabled { opacity: .55; }
+.ielts-secondary { min-height: 48px; padding: 10px 14px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 14px/1.2 var(--font-ui); }
+.ielts-status, .ielts-note, .ielts-muted, .ielts-hint { margin: 8px 0; color: var(--muted); font: 500 13.5px/1.45 var(--font-ui); }
+.ielts-badge { display: inline-block; margin-bottom: 8px; padding: 3px 10px; border-radius: var(--radius-pill, 999px); border: 1px solid var(--border); color: var(--muted); font: 600 12px var(--font-ui); }
+.ielts-stem { margin: 6px 0 12px; font: 500 18px/1.55 var(--font-book, var(--font-ui)); overflow-wrap: anywhere; }
+.ielts-blank { display: inline-block; min-width: 3.2em; margin: 0 2px; padding: 0 6px; text-align: center; border-bottom: 2px solid var(--accent); font-weight: 700; letter-spacing: .08em; }
+.ielts-label { display: block; margin: 10px 0 6px; font: 600 13.5px var(--font-ui); color: var(--muted); }
+.ielts-label .ielts-input { margin-top: 6px; }
+.ielts-toggle { display: flex; align-items: center; gap: 6px; margin-top: 12px; min-height: 44px; font: 500 13.5px var(--font-ui); color: var(--muted); }
+.ielts-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+.ielts-choice, .ielts-option { min-height: 52px; padding: 10px 12px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 700 16px/1.25 var(--font-ui); overflow-wrap: anywhere; }
+.ielts-options { display: grid; gap: 10px; margin: 10px 0; }
+.ielts-option { display: grid; grid-template-columns: 28px 1fr; gap: 4px 8px; text-align: left; font: 500 15px/1.45 var(--font-ui); }
+.ielts-letter { font: 700 15px var(--font-ui); }
+.ielts-opt-note { grid-column: 2; font: 500 13px/1.4 var(--font-ui); color: var(--muted); }
+.ielts-choice-ok { border-color: var(--ai-ok, #4fd18b); box-shadow: inset 0 0 0 1px var(--ai-ok, #4fd18b); }
+.ielts-choice-bad { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.ielts-passage { margin: 6px 0 12px; padding: 12px; border-radius: var(--radius-card, 16px); border: 1px solid var(--border); background: var(--surface-raised); font: 500 16.5px/1.6 var(--font-book, var(--font-ui)); }
+.ielts-proof { padding: 1px 2px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; }
+.ielts-question { margin: 10px 0 6px; font: 700 15px var(--font-ui); }
+.ielts-feedback { margin-top: 12px; padding: 12px; border-radius: var(--radius-card, 16px); border: 1px solid var(--border); background: var(--surface-raised); }
+.ielts-feedback[hidden], .ielts-hint[hidden] { display: none; }
+.ielts-verdict { margin: 0 0 6px; font: 700 16px var(--font-ui); }
+.ielts-ok { color: var(--ai-ok, #4fd18b); }
+.ielts-bad { color: var(--danger); }
+.ielts-anchor { margin: 6px 0; font: 600 14px/1.45 var(--font-ui); }
+.ielts-why { margin: 6px 0; padding-left: 18px; font: 500 13.5px/1.5 var(--font-ui); }
+@media (max-width: 380px) { .ielts-choices { grid-template-columns: 1fr; } .ielts-stem { font-size: 17px; } }

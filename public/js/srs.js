@@ -797,6 +797,8 @@ export function mountSRS(container,app,service){
   let walkCount=0;
   const refreshWalk=async()=>{if(!alive)return;try{const n=Number(await app.learning?.walkQueueCount?.())||0;if(n!==walkCount){walkCount=n;renderHome();}}catch{}};
   const onWalk=()=>{void refreshWalk();};
+  const onIelts=()=>{if(activeView==="home")renderHome();};
+  const ieltsLabel=()=>{const s=app.ielts?.statusSnapshot?.();return s&&s.total>0?`Готово офлайн: ${s.total} (Коллокации: ${s.collocation_cloze} · Перефраз: ${s.paraphrase_match})`:"Подготовьте пакет для офлайн-тренировки";};
   function contrastPairs(){const o=service.options,seen=new Set(),out=[];
     for(const c of service.cards){if(c.status==="known")continue;if(!(int(c.lapses)>=o.leechThreshold||c.confusable_with))continue;const p=contrastPair(c,service.cards);if(!p)continue;
       const id=[p.a.key,p.b.key||("virtual:"+keyText(p.b.lemma))].sort().join("|");if(seen.has(id))continue;seen.add(id);out.push(p);}
@@ -840,6 +842,7 @@ export function mountSRS(container,app,service){
     bar.append(button("+ Добавить слово",()=>showForm(),"srs-hub-add"),button("Управление ⋯",showManage,"srs-hub-manage"));
     const extras=[];
     if(walkCount>0)extras.push(button(`🎧 Разобрать с прогулки · ${walkCount}`,()=>{if(app.learning?.openWalkQueue)app.learning.openWalkQueue();else app.notify("Учебный слой ещё загружается.");},"srs-walk-card"));
+    {const il=button("🎓 IELTS · 3–5 мин",()=>{if(app.ielts?.open)app.ielts.open();else app.notify("IELTS Lab ещё загружается.");},"srs-ielts-card");il.append(node("small",ieltsLabel()));il.id="srs-ielts-entry";extras.push(il);}
     const cpairs=contrastPairs();
     if(cpairs.length){const ct=button(`Различение похожих (${cpairs.length})`,()=>runContrast(cpairs),"srs-contrast-tile");ct.id="srs-contrasts-v21";extras.push(ct);}
     home.replaceChildren(hero,...extras,seg,counts,modes,bar);
@@ -1333,12 +1336,12 @@ export function mountSRS(container,app,service){
   const onPagehide=()=>{viewRequest++;void flushNotes().catch(report);stopAll();if(study.open)study.close();if(hfDialog.open)hfDialog.close();if(ewaDialog.open)ewaDialog.close();};
   const onVisibility=()=>{if(document.hidden&&!service.handsFree?.running)stopStudyAudio();void service.handsFree?.wake();};
   const onChange=()=>{clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>{if(alive)service.refresh().catch(report);},50);};
-  document.addEventListener("ear:navigate",onNavigate);document.addEventListener("ear:srschange",onChange);document.addEventListener("ear:walkqueuechange",onWalk);void refreshWalk();document.addEventListener("visibilitychange",onVisibility);window.addEventListener("pagehide",onPagehide);
+  document.addEventListener("ear:navigate",onNavigate);document.addEventListener("ear:srschange",onChange);document.addEventListener("ear:walkqueuechange",onWalk);document.addEventListener("ear:ieltsstatus",onIelts);document.addEventListener("ear:ieltsready",onIelts);void refreshWalk();document.addEventListener("visibilitychange",onVisibility);window.addEventListener("pagehide",onPagehide);
   tickTimer=setInterval(()=>{if(alive&&!document.hidden){renderHome();void refreshWalk();}},30000);renderHome();
   return ()=>{
     alive=false;viewRequest++;formToken++;void flushNotes().catch(report);clearTimeout(formTimer);clearTimeout(refreshTimer);clearInterval(tickTimer);for(const t of noteTimers)clearTimeout(t);noteTimers.clear();
     stopAll();hfUnsubscribe?.();excerpt.destroy();unsubscribe();if(study.open)study.close();if(hfDialog.open)hfDialog.close();if(ewaDialog.open)ewaDialog.close();clearEwa();
-    app.audio.el.removeEventListener("play",onMainPlay);document.removeEventListener("ear:navigate",onNavigate);document.removeEventListener("ear:srschange",onChange);document.removeEventListener("ear:walkqueuechange",onWalk);document.removeEventListener("visibilitychange",onVisibility);window.removeEventListener("pagehide",onPagehide);
+    app.audio.el.removeEventListener("play",onMainPlay);document.removeEventListener("ear:navigate",onNavigate);document.removeEventListener("ear:srschange",onChange);document.removeEventListener("ear:walkqueuechange",onWalk);document.removeEventListener("ear:ieltsstatus",onIelts);document.removeEventListener("ear:ieltsready",onIelts);document.removeEventListener("visibilitychange",onVisibility);window.removeEventListener("pagehide",onPagehide);
     if(service.openAddWithContext===openAdd)delete service.openAddWithContext;if(service.stopStudyAudio===stopStudyAudio)delete service.stopStudyAudio;
     document.querySelector('[data-view="srs"]')?.removeAttribute("data-srs-count");root.remove();
   };
@@ -1353,6 +1356,7 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
 
 
 

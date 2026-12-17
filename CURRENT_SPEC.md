@@ -1,12 +1,12 @@
-# CURRENT_SPEC — earApp v2.3
+# CURRENT_SPEC — earApp v2.4
 
 ## Кэши и SW
-`SHELL_CACHE=ear-shell-v23-1` (59 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
+`SHELL_CACHE=ear-shell-v24-1` (61 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
 `forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")`; `reg.update()` + `SKIP_WAITING`; затем оболочка пересобирается и удаляются только чужие `ear-shell-*`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
 
 ## Хранилища
 - `ear_pwa_db` v1: `settings`, `progress`, `bookmarks`, `srs_cards` (+ книги/аудио в OPFS).
-- `ear_ai_cache_db` v2: `blocks`, `phrases`, `recaps`.
+- `ear_ai_cache_db` v3: `blocks`, `phrases`, `recaps`, `ielts_drills` (миграция v2→v3 только добавляет store; остальные не трогаются; `clear()` очищает и `ielts_drills`). `ear_pwa_db` остаётся v1.
 - `localStorage`: `ear_ai_keys_v1`, `ear_ai_usage_v1`, `ear_ai_cooldowns_v1` (паузы, без сырых ключей), `ear_preset_prev_v1` (снимок до сценария, не в бэкапе), `ear_font_ext_v1`, `ear_goal_done_v1`, `ear_last_seen_v1`.
 
 ## settings/*
@@ -49,6 +49,16 @@
 - Сценарии — только в шторке «Ещё»; смена сценария восстанавливает снимок `prev` и накладывает новый патч, операции сериализованы; ручное изменение ключевых настроек снимает `aria-pressed` («изменён»); без загруженного аудио таймер сна откладывается до загрузки.
 - Ночной замок: разблокировка только удержанием 1000 мс; `pagehide` сбрасывает ночной экран. `audio.reserveTimer` работает только при воспроизведении или активном таймере сна. `overlayObserver` — debounce 40 мс.
 
+## IELTS Lab v2.4
+- Модуль `public/js/ielts.js` + `public/css/ielts.css` (в `SHELL_PATHS`, 61 путь); `window.earApp.ielts` (`open`, `getStatus`, `statusSnapshot`, `selectTargets`, `prepareBatch`, `startSession`, `startOfflineBase`), событие `ear:ieltsready`, `ear:ieltsstatus`.
+- `app.aiTutor.callJson({system,user,timeoutMs,signal,maxTokens})` → `{data,provider,model,ms}` (каскад провайдеров, cooldown, счётчик, согласие, пауза фона); `app.aiTutor.ieltsCache`: `listDrills`, `putDrills`, `deleteDrill`, `clearDrills`. Экспорт ИИ-заметок `version: 3` + `ielts_drills`; импорт принимает версии 1–3.
+- Drill: ключ `drill:${type}:${cardKey}:${senseId||"main"}:v1`, `type ∈ collocation_cloze | paraphrase_match`, TTL 45 дней, в кэш только `verified:true`.
+- Три слоя защиты: строгий промпт → локальный валидатор (`validateClozeDrill`, `validateParaphraseDrill`) → батч-судья (`judgeClozeBatch`, `judgeParaphraseBatch`: ровно 1 подходящий индекс и он совпадает с ключом; при сбое судьи `verified` не ставится).
+- В промпт уходят только `{cardKey,senseId,lemma,pos,meaning_ru,en_def,col_hint?}`: без `note` и `confusable_with`.
+- Угадывание 1 из 4 не меняет SRS и `active_passes`; «⚑ Спорно» удаляет drill без штрафа; запись в SRS — только по явной кнопке.
+- Вход: карточка «🎓 IELTS · 3–5 мин» на экране «Слова»; `<dialog id="dialog-ielts-lab" class="bottom-sheet ielts-dialog">`.
+
 ## CI (pages.yml, Sanity Check)
 Оболочка sw.js ≡ offline.js; fonts.css; Zero-XSS guard (`js/*.js`, `sw.js`); CSS semantic guard (нет `--accent-2` в правилах успеха ai_tutor.css, нет `accent-contrast` и голого `background: var(--accent)` у кнопок/вкладок вне themes/fonts); Spec & Version sync (`SHELL_CACHE`, число путей, `APP_VERSION` ↔ заголовок спецификации); `node --check` для JS.
+
 

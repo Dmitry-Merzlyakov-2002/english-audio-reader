@@ -1,6 +1,6 @@
 "use strict";
 
-const SHELL_CACHE = "ear-shell-v23-1";
+const SHELL_CACHE = "ear-shell-v24-1";
 const DATA_CACHE = "ear-data-v7b-1";
 const EXT_CACHE = "ear-dict-ext-v7b-1";
 const SHELL_PATHS = [
@@ -28,6 +28,7 @@ const SHELL_PATHS = [
   "./css/profile.css",
   "./css/reading.css",
   "./css/ai_tutor.css",
+  "./css/ielts.css",
   "./fonts/f01.woff2",
   "./fonts/f02.woff2",
   "./fonts/f03.woff2",
@@ -62,6 +63,7 @@ const SHELL_PATHS = [
   "./js/profile.js",
   "./js/reading.js",
   "./js/ai_tutor.js",
+  "./js/ielts.js",
   "./data/library.json"
 ];
 const scope = new URL(self.registration.scope);
@@ -150,5 +152,6 @@ self.addEventListener("fetch", event => {
   }
   if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
 });
+
 
 
