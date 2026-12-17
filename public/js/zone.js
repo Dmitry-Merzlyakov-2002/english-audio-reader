@@ -321,11 +321,22 @@ function startPlan(app, plan) {
   }
 }
 
+/* v3.2.3: «Тогда и сейчас» — спокойная фраза по двум последним месячным срезам (без оценок и сравнений с другими). */
+export function thenNowNarrative(snapshots) {
+  const list = (Array.isArray(snapshots) ? snapshots : []).filter(s => s && typeof s === "object" && s.month).sort((a, b) => String(a.month).localeCompare(String(b.month)));
+  if (!list.length) return "Первый срез появится в конце месяца.";
+  const num = v => Number.isFinite(Number(v)) ? Number(v) : 0, total = s => num(s.totalWords || s.activeWords);
+  if (list.length === 1) return `${list[0].month}: в горизонте ${total(list[0])} слов, освоено ${num(list[0].mastered)}.`;
+  const a = list.at(-2), b = list.at(-1), dm = num(b.mastered) - num(a.mastered), dt = total(b) - total(a);
+  const part = (d, word) => d > 0 ? `+${d} ${word}` : d < 0 ? `${d} ${word}` : `без изменений: ${word}`;
+  return `${a.month} → ${b.month}: ${part(dt, "в горизонте")}, ${part(dm, "освоено")}. Сейчас ${total(b)} в горизонте и ${num(b.mastered)} освоено.`;
+}
+
 export function installZone(app) {
   if (!app || app.zone) return app?.zone || null;
   const dialog = h("dialog", "zone-dialog"); dialog.id = "dialog-zone-expedition"; dialog.setAttribute("aria-label", "Вылазка в Зону");
   const copy = h("div", "zone-dialog-copywrap"); dialog.append(copy); document.body.append(dialog);
-  let tab = "artifacts"; let host = null; let panel = null; let phraseFilter = "all"; let surpriseBusy = false;
+  let surpriseBusy = false;
   async function savePhrase(payload = {}) {
     if (!app.profile?.store) return false;
     if (!String(payload.text || "").trim()) return false;
@@ -358,21 +369,11 @@ export function installZone(app) {
   const api = {
     openExpedition: () => openDialog(app, dialog, copy), plan: () => zonePlan(app), artifacts: () => ARTIFACTS.map(x => ({ ...x, unlockedAt: app.profile?.value?.zoneArtifacts?.[x.id] || 0 })),
     savePhrase, checkDailySurprise: (profile = profileValue(), context = {}) => checkDailySurprise(profile, { ...context, srsHistory: context.srsHistory || app.srs?.options?.history || {} }),
-    render: () => renderPanel(), close: () => dialog.open && dialog.close()
+    render: () => refreshProfile(), close: () => dialog.open && dialog.close()
   };
   app.zone = api;
 
   function profileValue() { return app.profile?.value || app.profile?.store?.snapshot?.() || {}; }
-
-  function ensurePanel() {
-    host = document.getElementById("view-profile");
-    if (!host) return null;
-    panel = host.querySelector(".zone-panel");
-    if (!panel) panel = h("section", "zone-panel");
-    const footer = host.querySelector(":scope > .ear-app-footer");
-    if (footer) host.insertBefore(panel, footer); else host.append(panel);
-    return panel;
-  }
 
   function persistArtifacts() {
     const profile = profileValue(); if (!app.profile?.store || !profile || !Object.keys(profile).length) return;
@@ -397,14 +398,6 @@ export function installZone(app) {
     const before = JSON.stringify(profile.monthlySnapshots || []);
     if (before === JSON.stringify(merged)) return;
     app.profile?.store?.update(draft => { draft.monthlySnapshots = merged; }).catch(() => {});
-  }
-
-  function tabRow() {
-    const row = h("div", "zone-tabs"); row.setAttribute("role", "tablist"); row.setAttribute("aria-label", "Зона и рост");
-    for (const [key, label] of [["artifacts", "Артефакты"], ["path", "Путь и рост"], ["archive", "Фразы"]]) {
-      const button = btn(label, "zone-tab", () => { tab = key; renderPanel(); }); button.setAttribute("role", "tab"); button.dataset.tab = key; button.setAttribute("aria-selected", String(tab === key)); row.append(button);
-    }
-    return row;
   }
 
   function artifactCard(profile, artifact) {
@@ -495,64 +488,35 @@ export function installZone(app) {
     const stats = growthStats(app.srs?.cards || []), horizon = memoryHorizon(app.srs?.cards || []), runs = wpmTrend(profile.fluencyRuns), wrap = h("div", "zone-growth");
     wrap.append(h("p", "zone-muted", "Рост показывает наблюдаемые данные. IELTS Band не выдумывается, FSRS-интервалы здесь только читаются."));
     const cards = h("div", "zone-growth-grid"), hz = h("section", "zone-growth-card"), deck = h("section", "zone-growth-card"), wpm = h("section", "zone-growth-card");
-    hz.append(h("h3", "", "Горизонт памяти"), horizonSvg(horizon)); deck.append(h("h3", "", "Зрелость колоды"), funnelSvg(stats)); wpm.append(h("h3", "", "Темп речи"), wpmSvg(runs));
+    hz.append(h("h3", "", "Горизонт памяти"), horizonSvg(horizon)); deck.append(h("h3", "", "Воронка владения"), funnelSvg(stats)); wpm.append(h("h3", "", "Темп речи"), wpmSvg(runs));
     cards.append(hz, deck, wpm); wrap.append(cards);
     const recent = [...(profile.monthlySnapshots || [])].slice(-6).reverse();
+    const then = h("section", "zone-growth-card zone-then-now"); then.append(h("h3", "", "Тогда и сейчас"), h("p", "zone-then-now-text", thenNowNarrative(profile.monthlySnapshots))); wrap.append(then);
     if (recent.length) {
-      const table = h("div", "zone-snapshots"); table.append(h("h3", "", "Месячные срезы"));
+      const table = h("div", "zone-snapshots"); table.append(h("h3", "", "Срез месяца"));
       for (const snap of recent) table.append(h("p", "zone-snapshot", `${snap.month}: ${snap.totalWords || snap.activeWords} в горизонте · ${snap.mastered} mastered · ${snap.outputWords} слов в Output`));
       wrap.append(table);
     }
     return wrap;
   }
 
-  function archiveView(profile) {
-    const wrap = h("div", "zone-archive"); wrap.append(h("p", "zone-muted", "До 150 фраз из книг и занятий. Текст сохраняется без переписывания."));
-    const filters = h("div", "zone-phrase-filters"); filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Фильтр Архива фраз");
-    for (const [key, label] of [["all", "Все"], ["book", "Книги"], ["ielts", "IELTS"], ["ai", "ИИ"], ["manual", "Вручную"]]) {
-      const button = btn(label, "zone-phrase-filter", () => { phraseFilter = key; renderPanel(); });
-      button.setAttribute("aria-pressed", String(phraseFilter === key)); filters.append(button);
-    }
-    wrap.append(filters);
-    const input = h("textarea", "zone-phrase-input"); input.maxLength = 1000; input.rows = 3; input.placeholder = "Фраза, которая осталась с вами"; input.setAttribute("aria-label", "Фраза вручную");
-    const add = btn("Сохранить фразу", "zone-primary", async () => {
-      const text = input.value; if (!text.trim()) return;
-      try { const saved = await savePhrase({ text, source: "Кабинет Зоны", sourceType: "manual" }); if (saved) { input.value = ""; renderPanel(); } }
-      catch (error) { app.notify?.(error.message); }
-    });
-    const manual = h("details", "zone-manual-add"); manual.append(h("summary", "", "Добавить фразу вручную"));
-    const box = h("div", "zone-phrase-add"); box.append(input, add); manual.append(box); wrap.append(manual);
-    const list = [...(profile.phraseArchive || [])].reverse().filter(phrase => phraseFilter === "all" || (phrase.sourceType || "manual") === phraseFilter).slice(0, 30);
-    if (!list.length) wrap.append(h("p", "zone-muted", "Архив пока пуст."));
-    for (const phrase of list) {
-      const row = h("article", "zone-phrase"), meta = h("div", "zone-phrase-meta");
-      const type = SOURCE_TYPES.includes(phrase.sourceType) ? phrase.sourceType : "manual";
-      meta.append(h("span", "zone-phrase-source", SOURCE_LABELS[type]));
-      if (phrase.source) meta.append(h("span", "zone-muted", phrase.source));
-      row.append(h("p", "", phrase.text), meta);
-      if (phrase.firstAttempt && phrase.firstAttempt.trim() && phrase.firstAttempt.trim() !== phrase.text.trim()) row.append(h("p", "zone-phrase-first", "Первая попытка: " + phrase.firstAttempt));
-      if (phrase.bookTitle || phrase.chapterTitle) row.append(h("p", "zone-muted", [phrase.bookTitle, phrase.chapterTitle].filter(Boolean).join(" · ")));
-      wrap.append(row);
-    }
-    return wrap;
+  function artifactsView(profile = profileValue()) {
+    const grid = h("div", "zone-artifacts"); for (const artifact of ARTIFACTS) grid.append(artifactCard(profile, artifact)); return grid;
   }
 
   function renderPanel() {
-    if (!ensurePanel()) return; const profile = profileValue();
-    persistArtifacts(); persistSnapshot();
-    const body = h("div", "zone-panel-body");
-    if (tab === "artifacts") { const grid = h("div", "zone-artifacts"); for (const artifact of ARTIFACTS) grid.append(artifactCard(profile, artifact)); body.append(grid, beltView(profile)); }
-    else if (tab === "path") body.append(journalView(profile), growthView(profile));
-    else body.append(archiveView(profile));
-    panel.setAttribute("aria-label", "Зона и рост");
-    panel.replaceChildren(tabRow(), body);
+    document.getElementById("view-profile")?.querySelectorAll(":scope > .zone-panel").forEach(node => node.remove());
+    try { app.profile?.render?.(); } catch { /* профиль перерисуется при открытии */ }
   }
 
-  document.addEventListener("ear:profileready", () => { renderPanel(); void runDailySurprise(); });
+  function refreshProfile() { persistArtifacts(); persistSnapshot(); renderPanel(); }
+  Object.assign(api, { views: { artifacts: artifactsView, belt: beltView, journal: journalView, growth: growthView } });
+
+  document.addEventListener("ear:profileready", () => { refreshProfile(); void runDailySurprise(); });
   document.addEventListener("ear:navigate", event => {
     const view = event.detail?.view;
     if (view === "reader" || view === "srs") { if (dialog.open) dialog.close(); }
-    if (view === "profile") setTimeout(renderPanel, 0);
+    if (view === "profile") setTimeout(refreshProfile, 0);
   });
   document.addEventListener("ear:chaptercomplete", event => {
     const profile = profileValue(); if (!profile || !app.profile?.store) return;
@@ -620,3 +584,4 @@ function boot(app) {
 
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+

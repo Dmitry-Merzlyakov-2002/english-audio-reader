@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS, ARTIFACT_IDS } from 
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "3.2.2";
+export const APP_VERSION = "3.2.3";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -825,16 +825,7 @@ Object.assign(ProfileController.prototype, {
     else almost.append(h("p", "muted small", "Все открытые реликвии собраны. Остались только тайны."));
     const vitrine = h("section", "vitrine"); vitrine.id = "cabinet-vitrine";
     const opened = Object.keys(p.unlockedRelics).length;
-    vitrine.append(h("h2", "vitrine-title", `Кабинет памяти · ${opened} / ${RELICS.length}`));
-    const tabs = h("div", "cab-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Разделы витрины");
-    for (const [value, label] of FILTERS) {
-      const tab = h("button", "cab-tab", value === "all" ? `${label} (${opened}/${RELICS.length})` : value === "cases" ? `${label} (${solvedCases(p.unlockedRelics).length}/${CASES.length})` : label); tab.type = "button"; tab.setAttribute("role", "tab"); tab.dataset.filter = String(value);
-      tab.setAttribute("aria-selected", String(this.filter === value)); tab.addEventListener("click", () => { this.filter = value; this.render(); const active = this.body.querySelector('.cab-tab[aria-selected="true"]'); active?.focus?.({ preventScroll: true }); active?.scrollIntoView?.({ block: "nearest" }); }); tabs.append(tab);
-    }
-    vitrine.append(tabs);
-    if (this.filter === "cases") vitrine.append(this.fold("cases", `Дела Дейла (${solvedCases(p.unlockedRelics).length}/${CASES.length})`, [this.casesView(p)], { cls: "cases-fold" }));
     for (const branch of BRANCH_ORDER) {
-      if (this.filter !== "all" && this.filter !== branch) continue;
       const list = branchRelics(branch), shelf = h("div", "shelf"); shelf.dataset.branch = String(branch);
       const head = h("h3", "", BRANCHES[branch]); head.append(h("span", "shelf-count", ` ${list.filter(r => p.unlockedRelics[r.id]).length}/${list.length}`));
       const cellFor = r => {
@@ -851,13 +842,10 @@ Object.assign(ProfileController.prototype, {
         const secOpen = secrets.filter(r => p.unlockedRelics[r.id]).length, secRow = h("div", "shelf-row secret-row"); secRow.append(...secrets.map(cellFor));
         inner.push(this.fold(`secret-${branch}`, `Секретные реликвии ${secOpen}/${secrets.length}`, [secRow], { cls: "secret-fold", fallback: false }));
       }
-      if (branch === 4) { const tv = btn("Старый телевизор", "tv-hidden-button", () => this.openTV()); tv.id = "profile-tv-open"; inner.push(tv); }
       shelf.append(this.fold(`branch-${branch}`, "", inner, { cls: "branch-fold" }));
       const sum = shelf.querySelector(":scope > details > summary"); sum.replaceChildren(head);
       vitrine.append(shelf);
     }
-    this.foldAllButton = btn("Свернуть все", "link-button cab-fold-all", () => this.toggleAllFolds());
-    const toolbar = h("div", "cab-toolbar"); toolbar.append(this.foldAllButton);
     const profileRootNode = this.profileRootNode || (this.profileRootNode = this.doc.getElementById("profile-root"));
     const path = this.pathCard(m), clean = h("section", "profile-clean"), head = h("header", "profile-clean-head");
     const headRow = h("div", "profile-clean-head-row");
@@ -868,13 +856,16 @@ Object.assign(ProfileController.prototype, {
     if (surprise?.text) head.append(h("p", "profile-surprise", surprise.text));
     const nav = this.profileTabs(), overview = h("section", "profile-clean-panel"), collection = h("section", "profile-clean-panel"), phrases = h("section", "profile-clean-panel");
     overview.dataset.profilePanel = "overview"; collection.dataset.profilePanel = "collection"; phrases.dataset.profilePanel = "phrases";
-    overview.append(...[stats, path, this.profileJournal(p), rank, profileRootNode, this.pocketEntry()].filter(Boolean));
-    collection.append(...[almost, ...this.profileCollectionExtras(p), toolbar, vitrine].filter(Boolean));
+    const casesDone = solvedCases(p.unlockedRelics).length;
+    const relicsFold = this.fold("profile-relics", `Реликвии Кабинета (${opened}/${RELICS.length})`, [vitrine], { cls: "profile-fold profile-relics-fold", fallback: false });
+    const casesFold = this.fold("profile-cases", `Дела Дейла (${casesDone}/${CASES.length}) и Старый ТВ`, [this.casesView(p), this.tvButton()], { cls: "profile-fold cases-fold", fallback: false });
+    overview.append(...[rank, stats, this.growthCard(p, path), this.profileJournal(p), profileRootNode, this.pocketEntry()].filter(Boolean));
+    collection.append(...[almost, ...this.profileCollectionExtras(p), casesFold, relicsFold].filter(Boolean));
     phrases.append(this.profilePhrases(p));
     for (const [key, panel] of [["overview", overview], ["collection", collection], ["phrases", phrases]]) panel.hidden = this.profileTab !== key;
     clean.append(head, nav, overview, collection, phrases);
     body.replaceChildren(clean);
-    this.syncFoldAll(); applyFontGrid(body);
+    this.foldAllButton = null; applyFontGrid(body); this.keepFooterLast();
     const trackScroller = body.querySelector(".path-scroll"), sparkEl = body.querySelector(".path-spark"); if (trackScroller && sparkEl) trackScroller.scrollLeft = Math.max(0, sparkEl.getBoundingClientRect().left - trackScroller.getBoundingClientRect().left + trackScroller.scrollLeft - trackScroller.clientWidth / 2);
   },
   profileTabs() {
@@ -894,14 +885,26 @@ Object.assign(ProfileController.prototype, {
       row.append(h("span", "profile-journal-date", entry.date || ""), h("p", "", entry.text || ""));
       body.push(row);
     }
-    return this.fold("profile-journal", `КПК-журнал · Ходки (${(p.zoneJournal || []).length})`, body, { cls: "profile-journal-fold", fallback: false });
+    return this.fold("profile-journal", `КПК-журнал · Ходки (${(p.zoneJournal || []).length})`, body, { cls: "profile-fold profile-journal-fold", fallback: false });
+  },
+  tvButton() { const tv = btn("Старый телевизор", "tv-hidden-button", () => this.openTV()); tv.id = "profile-tv-open"; return tv; },
+  growthCard(p, path) {
+    const card = h("section", "cabinet-card growth-card"); card.append(h("p", "cabinet-eyebrow", "Рост и путь"));
+    const growth = this.app.zone?.views?.growth?.(p); if (growth) card.append(growth);
+    if (path) card.append(path);
+    return card;
+  },
+  keepFooterLast() {
+    const view = this.doc.getElementById("view-profile"); if (!view) return;
+    view.querySelectorAll(":scope > .zone-panel").forEach(node => node.remove());
+    const footer = view.querySelector(":scope > .ear-app-footer"); if (footer && view.lastElementChild !== footer) view.append(footer);
   },
   profileCollectionExtras(p) {
-    const unlocked = Object.keys(p.zoneArtifacts || {}).length, belt = Array.isArray(p.artifactBelt) ? p.artifactBelt.filter(Boolean) : [];
-    const beltText = belt.length ? `На поясе: ${belt.join(" · ")} (${belt.length}/2)` : "Пояс пуст. Артефакты дают только вид, навигацию и атмосферу.";
-    const artifactText = `Открыто ${unlocked} из ${ARTIFACT_IDS.length}. Артефакты появляются между сессиями, без давления.`;
-    return [this.fold("profile-belt", "Пояс", [h("p", "muted small", beltText)], { cls: "profile-collection-fold", fallback: false }),
-      this.fold("profile-artifacts", `Артефакты Зоны (${unlocked}/${ARTIFACT_IDS.length})`, [h("p", "muted small", artifactText)], { cls: "profile-collection-fold", fallback: false })];
+    const unlocked = Object.keys(p.zoneArtifacts || {}).length, views = this.app.zone?.views;
+    const belt = h("section", "cabinet-card profile-belt-card"); belt.append(h("p", "cabinet-eyebrow", "Пояс Зоны (2 слота)"));
+    belt.append(views?.belt ? views.belt(p) : h("p", "muted small", "Пояс пуст. Артефакты дают только вид, навигацию и атмосферу."));
+    const art = this.fold("profile-artifacts", `Артефакты Зоны (${unlocked}/${ARTIFACT_IDS.length})`, [h("p", "muted small", `Открыто ${unlocked} из ${ARTIFACT_IDS.length}. Артефакты появляются между сессиями, без давления.`), ...(views?.artifacts ? [views.artifacts(p)] : [])], { cls: "profile-fold profile-collection-fold", fallback: false });
+    return [belt, art];
   },
   profilePhrases(p) {
     const wrap = h("section", "profile-phrases"), filters = h("div", "profile-phrase-filters");
@@ -911,7 +914,7 @@ Object.assign(ProfileController.prototype, {
       filter.setAttribute("aria-pressed", String(this.phraseFilter === key)); filters.append(filter);
     }
     wrap.append(filters);
-    const manual = h("details", "profile-manual-add"); manual.append(h("summary", "", "Добавить фразу вручную"));
+    const manual = h("details", "profile-manual-add"); manual.append(h("summary", "", "+ Добавить вручную"));
     const input = h("textarea", "profile-phrase-input"); input.maxLength = 1000; input.rows = 3; input.placeholder = "Фраза, которая осталась с вами"; input.setAttribute("aria-label", "Фраза вручную");
     const save = btn("Сохранить фразу", "profile-primary", async () => {
       const text = input.value; if (!text.trim()) return;
@@ -1012,17 +1015,17 @@ Object.assign(ProfileController.prototype, {
     c.replaceChildren(h("p", "muted small", "Погода для чтения"), this.weatherChips("popup-sound-weather"), toggle); d.showModal();
   },
   pocketEntry() {
-    const card = h("section", "cabinet-card pocket-card"); card.append(h("p", "cabinet-eyebrow", "Слух без экрана"));
+    const card = h("section", "cabinet-card pocket-card"); card.append(h("p", "cabinet-eyebrow", "Аудио-повтор слов (вслепую)"));
     const deck = h("select", "pocket-deck"); deck.id = "pocket-deck"; deck.setAttribute("aria-label", "Колода аудиоповтора");
     for (const name of ["Все слова", "Книга", "IELTS"]) { const o = h("option", "", name); o.value = name; deck.append(o); }
-    const go = btn("Карманный OLED-экран (вслепую)", "relic-echo", () => this.openPocket({ deck: deck.value, start: true }));
+    const go = btn("Запустить аудио-повтор", "relic-echo", () => this.openPocket({ deck: deck.value, start: true }));
     const sound = btn("Звук и погода", "link-button", () => this.openSoundPopup());
-    card.append(h("p", "muted small", "Чистый чёрный экран с большой кнопкой паузы — для прогулки и сна."), deck, go, sound); return card;
+    card.append(h("p", "muted small", "Карманный OLED-плеер: сохранённые слова из SRS звучат вслух на чёрном экране. Это не аудиокнига — для прогулки и сна."), deck, go, sound); return card;
   },
   pathCard(m) {
     const card = h("section", "cabinet-card path-card");
-    const chips = h("div", "path-tracks"); chips.setAttribute("role", "tablist");
-    for (const [key, label] of PATH_TRACKS) { const b = btn(label, "path-track", () => { this.pathTrack = key; this.render(); }); b.setAttribute("role", "tab"); b.dataset.track = key; b.setAttribute("aria-selected", String(this.pathTrack === key)); chips.append(b); }
+    const chips = h("div", "path-tracks"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Показатель пути");
+    for (const [key, label] of PATH_TRACKS) { const b = btn(label, "path-track", () => { this.pathTrack = key; this.render(); }); b.dataset.track = key; b.setAttribute("aria-pressed", String(this.pathTrack === key)); chips.append(b); }
     const value = this.pathTrack === "listenSecTotal" ? m.profile.listenSecTotal : m.metrics[this.pathTrack], pos = pathPosition(this.pathTrack, value);
     const scroller = h("div", "path-scroll"), line = h("div", "path-line"); line.append(h("span", "path-start"));
     pos.nodes.forEach((r, i) => {
@@ -1194,3 +1197,4 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+

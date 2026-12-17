@@ -610,10 +610,10 @@ export async function installLearning(app){
         });
         btn.title=rating==="known"?"В архив":new Date(preview.due_at).toLocaleString("ru-RU");grades.append(btn);
       }
-      slot.replaceChildren(el("p",current.lemma,"learning-mini-word"),button("Показать ответ",()=>{app.audio.pause();app.srs?.stopAudio?.();app.dictionary.cancelSpeech?.();answer.hidden=false;grades.hidden=false;}),answer,grades);
+      slot.replaceChildren(el("p",current.lemma,"learning-mini-word"),button("Показать ответ",()=>{app.audio.pause();app.srs?.stopAudio?.();app.dictionary.cancelSpeech?.();answer.hidden=false;grades.hidden=false;},"learning-act learning-act-primary"),answer,grades);
     };renderMini();
     const next=app.reader.meta?.chapters[chapter.chapter_index+1];
-    if(next)footer.append(button("Следующая глава",()=>nextChapter(false)),button("Редкие слова следующей главы",()=>nextChapter(true)));
+    if(next)footer.append(button("Следующая глава →",()=>nextChapter(false),"learning-act learning-act-primary"),button("Редкие слова следующей главы",()=>nextChapter(true),"learning-act"));
     return footer;
   }
 
@@ -708,4 +708,5 @@ export async function installLearning(app){
 function boot(app){installLearning(app).catch(error=>app.notify("Учебный слой: "+error.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",event=>boot(event.detail||window.earApp),{once:true});
+
 

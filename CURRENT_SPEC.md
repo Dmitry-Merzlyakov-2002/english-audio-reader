@@ -1,7 +1,7 @@
-# CURRENT_SPEC — earApp v3.2.2
+# CURRENT_SPEC — earApp v3.2.3
 
 ## Кэши и SW
-`SHELL_CACHE=ear-shell-v322-1` (66 путей, `library.json` последним), `APP_RELEASE=3.2.2`, `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
+`SHELL_CACHE=ear-shell-v323-1` (66 путей, `library.json` последним), `APP_RELEASE=3.2.3`, `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
 `forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")` с точной сверкой `reg.scope === new URL("./", location.href).href`; `reg.update()`, при появлении `reg.installing` — ожидание `installed`/`redundant` (15 с), затем `SKIP_WAITING` (ошибка `postMessage` → статус `false`); оболочка пересобирается и чужие `ear-shell-*` удаляются только если нет активного `reg.installing`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
 
 ## Хранилища
@@ -168,3 +168,11 @@
 - Карточка слова: порядок — слово + транскрипция + бейдж частоты/AWL + озвучка → «★ В словарь (SRS)» → определения → контекст + перевод фразы + «★ Фразу в Архив» → аудио-кнопки. Исправлен `dict-save-row` (был текстом). После закрытия карточки при продолжении воспроизведения аудио перематывается на `chunk.start_ms`.
 - Перевод в определении: слова `span.dict-def-word`; долгое нажатие ≥ 350 мс (отмена при сдвиге > 10 px) или двойной тап → офлайн `lookupWord` → `.dict-mini-tr` «слово — перевод»; закрывается тапом в любом месте, карточка остаётся.
 - Тост открытий `.ear-unlock-toast` (3,6 с, тап закрывает, `prefers-reduced-motion` отключает анимацию): реликвии, артефакты Зоны (только после backfill), тайники глав. API: `app.profile.showUnlock({svg,title,subtitle,kind})`.
+
+
+## v3.2.3 — «Точные ИИ-точки, единый Профиль, типографика SRS, гармония 6 тем»
+- Версии: `SHELL_CACHE=ear-shell-v323-1` (`sw.js`, `offline.js`), `APP_VERSION=3.2.3` (`profile.js`), `APP_RELEASE=3.2.3`; `DATA_CACHE`/`EXT_CACHE` без изменений; 66 путей, новых файлов в `public/` нет.
+- ИИ (`ai_tutor.js`): подчёркивания `.ai-mark` строятся по `Range` фразы (`quote`) поверх абзаца без изменения текста; `.ai-margin-dot` ставится по центру метки (`dotTop`, кламп в высоту абзаца), заметки ближе 24px объединяются в бейдж с числом; пересчёт через `ResizeObserver` + дебаунс `resize`, наблюдатель отключается при смене главы/книги. Открытие заметки ставит аудио на паузу, закрытие (кнопка, подложка, Escape) перематывает на `chunk.start_ms` и возобновляет.
+- Профиль: одна панель `Обзор · Коллекция · Фразы`; `zone.js` больше не монтирует `.zone-panel`, а отдаёт `app.zone.views` (artifacts/belt/journal/growth). Обзор: Ранг, Спокойная статистика, «Рост и путь» (воронка владения, «Тогда и сейчас», WPM, карта пути), КПК-журнал, «Аудио-повтор слов (вслепую)». Коллекция: Пояс Зоны (2 слота), свёрнутые «Артефакты Зоны», «Дела Дейла и Старый ТВ», «Реликвии Кабинета». Фразы: архив с фильтрами. Подвал всегда последний, `padding-bottom: calc(112px + env(safe-area-inset-bottom))`.
+- SRS: пример ИИ `1.05rem` с акцентной полосой, кнопка `.srs-ai-gen` `.85rem`/44px, placeholder «Свой перевод (необязательно)». Конец главы: кнопки `.learning-act` одной ширины, 46px.
+- Темы: единый уровень поверхности в шторках/Профиле, один контур дока в `rusty-parchment`/`rusty-lake`.

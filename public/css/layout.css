@@ -905,3 +905,16 @@ html:has(#app.has-mini-player) #toast { bottom: calc(var(--nav-h, 84px) + var(--
 
 /* ===== v3.2.2: тост открытий поверх шапки ===== */
 .ear-unlock-toast { top: calc(env(safe-area-inset-top, 0px) + 8px); }
+
+
+/* ===== v3.2.3: единая полировка 6 тем — один уровень поверхности, без «матрёшки» ===== */
+.bottom-nav { border-radius: 24px; }
+.bottom-nav [aria-current="page"] { border-radius: calc(24px - 6px); }
+:root[data-theme="rusty-parchment"] .bottom-nav, :root[data-theme="rusty-lake"] .bottom-nav { box-shadow: 0 10px 26px -12px rgb(0 0 0 / 38%); }
+:root[data-theme="rusty-parchment"] .bottom-nav [aria-current="page"] { box-shadow: none; }
+.bottom-sheet .cabinet-card, .bottom-sheet .zone-growth-card, .bottom-sheet .zone-artifact, .bottom-sheet .srs-list-card { box-shadow: none; background: var(--surface-raised, var(--surface)); }
+:root[data-theme="rusty-parchment"] .bottom-sheet .cabinet-card, :root[data-theme="rusty-lake"] .bottom-sheet .cabinet-card { border-color: transparent; }
+:root[data-theme="rusty-parchment"] .profile-clean-panel > .cabinet-card, :root[data-theme="rusty-lake"] .profile-clean-panel > .cabinet-card,
+:root[data-theme="rusty-parchment"] .profile-fold, :root[data-theme="rusty-lake"] .profile-fold { box-shadow: none; }
+:root[data-theme="stalker-pda"] .profile-fold .cabinet-card::before { display: none; }
+@media (prefers-reduced-motion: reduce) { .bottom-nav button, .profile-tab, .profile-fold { transition: none; } .bottom-nav button:active { transform: none; } }

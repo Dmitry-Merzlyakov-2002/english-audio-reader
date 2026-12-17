@@ -264,3 +264,23 @@
 #ai-mini-panel .ai-mp-road-cancel { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
 #ai-mini-panel .ai-mp-road-progress { margin: 0; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 #ai-mini-panel .ai-mp-road-progress:empty { display: none; }
+
+
+/* ===== v3.2.3: ИИ-точки напротив фразы ===== */
+#reader-content.ai-gutter-on p { position: relative; }
+.ai-mark {
+  position: absolute; z-index: 1; height: 3px; min-width: 0; min-height: 0; padding: 0; margin: 0; border: 0; border-radius: 2px;
+  background: color-mix(in srgb, var(--dot, var(--accent)) 70%, transparent); cursor: pointer; pointer-events: auto;
+  -webkit-tap-highlight-color: transparent; font-size: 0;
+}
+.ai-mark[data-type="grammar"] { --dot: var(--ai-grammar); }
+.ai-mark[data-type="collocation"] { --dot: var(--ai-collocation); }
+.ai-mark[data-type="idiom"] { --dot: var(--ai-idiom); }
+.ai-mark[data-type="punctuation"] { --dot: var(--ai-punctuation); }
+.ai-mark[data-type="tone"] { --dot: var(--ai-tone); }
+.ai-mark[data-type="culture"] { --dot: var(--ai-culture); }
+.ai-mark[data-type="false_friend"] { --dot: var(--ai-false_friend); }
+.ai-mark::after { content: ""; position: absolute; inset: -3px 0; }
+#reader-content.learning-blur p:not(.learning-revealed) .ai-mark { opacity: 0; pointer-events: none; }
+.ai-margin-dot { top: 0; }
+.ai-recap-box .ai-recap-start, .ai-recap-box .ai-recap-check, .ai-recap-box .ai-recap-retry { min-height: 46px; border-radius: 12px; }

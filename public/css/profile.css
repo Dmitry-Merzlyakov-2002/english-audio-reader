@@ -484,3 +484,28 @@ details.cab-fold[open] > .cab-fold-summary::after { transform: rotate(-135deg); 
   .ear-unlock-toast, .ear-unlock-toast.is-leaving { animation: none; }
   .ear-unlock-toast.is-leaving { opacity: 0; }
 }
+
+
+/* ===== v3.2.3: единый Профиль, один уровень поверхности, отступ над доком ===== */
+#view-profile > .ear-app-footer.profile-app-footer { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
+.profile-fold { background: var(--card-bg, var(--surface)); border: var(--card-border, 1px solid var(--border)); border-radius: 18px; box-shadow: none; padding: 0; min-width: 0; overflow: hidden; }
+.profile-fold > .cab-fold-summary { min-height: 52px; padding: 14px 18px; box-sizing: border-box; }
+.profile-fold > .cab-fold-body { padding: 4px 18px 16px; }
+.profile-fold .cab-fold-title { font-size: 14px; color: var(--text); letter-spacing: 0; }
+.profile-fold .vitrine, .profile-fold .shelf { border: 0; box-shadow: none; background: transparent; padding-inline: 0; }
+.profile-fold .case-card { background: var(--surface-raised, transparent); padding: 12px; border-radius: 14px; box-shadow: none; }
+.profile-fold .branch-fold { border: 0; box-shadow: none; background: transparent; padding: 0; }
+.profile-fold .branch-fold > .cab-fold-summary { min-height: 48px; padding: 10px 0; }
+.growth-card { display: grid; gap: 12px; }
+.growth-card .path-card, .growth-card .zone-growth-card { border: 0; box-shadow: none; background: var(--surface-raised, transparent); border-radius: 14px; }
+.growth-card .path-card { padding: 10px 12px; }
+.growth-card .path-card::before, .growth-card .zone-growth-card::before { display: none; }
+.profile-belt-card { display: grid; gap: 10px; }
+.profile-belt-card .zone-belt-slot, .profile-belt-card .zone-belt-row { border-radius: 12px; }
+.profile-belt-card .zone-belt-action { min-height: 44px; border-radius: 12px; }
+.zone-then-now-text { margin: 0; color: var(--text); line-height: 1.5; font-size: 14px; }
+.profile-phrase-filter { min-height: 44px; }
+.profile-manual-add > summary { min-height: 48px; padding: 14px 18px; box-sizing: border-box; display: flex; align-items: center; }
+.profile-tab { border-radius: 999px; }
+.pocket-card .relic-echo { min-height: 48px; border-radius: 12px; }
+.path-track[aria-pressed="true"] { color: var(--on-accent); background: var(--accent-fill); border-color: var(--accent-fill); font-weight: 700; }

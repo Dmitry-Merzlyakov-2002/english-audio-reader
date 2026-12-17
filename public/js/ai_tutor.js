@@ -129,6 +129,15 @@ export const CONSENT_STATES = Object.freeze(["unset", "accepted", "declined"]);
 export function resolveStartupConsent(options, hasKeys) {
   return options?.consentState === "unset" && Boolean(hasKeys) ? "accepted" : (options?.consentState || "unset");
 }
+export function locateQuote(chunkText, quote) {
+  const text = String(chunkText || ""), q = String(quote || "").trim();
+  if (q) { const i = text.toLowerCase().indexOf(q.toLowerCase()); if (i >= 0) return { start: i, end: i + q.length, exact: true }; }
+  return { start: 0, end: text.length, exact: false };
+}
+export function dotTop({ markTop, markHeight, parentTop, parentHeight, dotSize = 22 }) {
+  const raw = markTop - parentTop + markHeight / 2 - dotSize / 2;
+  return Math.min(Math.max(0, parentHeight - dotSize), Math.max(0, raw));
+}
 export function quoteInChunk(quote, chunkText) {
   const norm = s => String(s || "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
   const q = norm(quote), t = norm(chunkText);
@@ -1789,45 +1798,98 @@ export function installAiTutor(app) {
     }
     return out;
   }
-  function clearDots() { content.querySelectorAll(".ai-margin-dot").forEach(d => d.remove()); }
+  const DOT_SIZE = 22;
+  let placeRaf = 0, dotObserver = null, resizeTimer = 0, dotsOn = false;
+  function clearDots() { content.querySelectorAll(".ai-margin-dot, .ai-mark").forEach(d => d.remove()); }
+  function stopDotObserver() { dotObserver?.disconnect(); dotObserver = null; clearTimeout(resizeTimer); cancelAnimationFrame(placeRaf); }
+  function startDotObserver() {
+    if (dotObserver || typeof ResizeObserver !== "function") return;
+    dotObserver = new ResizeObserver(() => placeDots());
+    dotObserver.observe(content);
+  }
   function renderDots() {
     if (reader.chapter && reader.book && state.chapter?.chapter_id !== reader.chapter.chapter_id) { loadChapterCache(); return; }
     const on = markersVisible({ readingMode: mode(), enabled: store.options.enabled, nightHide: store.options.nightHide, nightPeek: nightPeek() });
     content.classList.toggle("ai-gutter-on", on);
     clearDots();
-    if (!on || !state.chapter || app.view !== "reader") return;
-    const byId = visibleByChunk();
-    if (!byId.size) return;
-    const chunks = state.chapter.chunks;
-    chunks.forEach((chunk, ci) => {
-      const list = byId.get(chunk.id), el = reader.chunkElements?.[ci];
-      if (!list || !el?.parentElement) return;
-      const dot = $el("button", "ai-margin-dot");
-      dot.type = "button"; dot.dataset.ci = String(ci); dot.dataset.type = list[0].type;
-      if (list.length > 1) dot.dataset.count = String(Math.min(list.length, 9));
-      dot.setAttribute("aria-label", "ИИ-заметка: " + list[0].hook);
-      dot.addEventListener("click", event => { event.stopPropagation(); event.preventDefault(); openNotes(ci, list); });
-      el.parentElement.append(dot);
-    });
+    dotsOn = Boolean(on && state.chapter && app.view === "reader" && visibleByChunk().size);
+    if (!dotsOn) { stopDotObserver(); return; }
+    startDotObserver();
     placeDots();
   }
-  let placeRaf = 0;
+  /* v3.2.3: точка стоит напротив самой фразы (.ai-mark), а не абзаца целиком. */
+  function quoteRects(el, quote) {
+    const text = el.textContent || "", span = locateQuote(text, quote);
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node, pos = 0, startNode = null, startOff = 0, endNode = null, endOff = 0;
+    while ((node = walker.nextNode())) {
+      const len = node.nodeValue.length;
+      if (!startNode && span.start < pos + len) { startNode = node; startOff = span.start - pos; }
+      if (startNode && span.end <= pos + len) { endNode = node; endOff = span.end - pos; break; }
+      pos += len;
+    }
+    if (!startNode || !endNode) return [...el.getClientRects()];
+    const range = document.createRange();
+    try { range.setStart(startNode, Math.max(0, startOff)); range.setEnd(endNode, Math.max(0, endOff)); } catch { return [...el.getClientRects()]; }
+    const raw = [...range.getClientRects()].filter(r => r.width > 1 && r.height > 1).sort((x, y) => x.top - y.top || x.left - y.left), rects = [];
+    for (const r of raw) {
+      const last = rects.at(-1);
+      if (last && Math.abs(r.top - last.top) < 4) { const left = Math.min(last.left, r.left), right = Math.max(last.right, r.right); rects[rects.length - 1] = { top: Math.min(last.top, r.top), bottom: Math.max(last.bottom, r.bottom), height: Math.max(last.bottom, r.bottom) - Math.min(last.top, r.top), left, right, width: right - left }; }
+      else rects.push(r);
+    }
+    return rects.length ? rects : [...el.getClientRects()];
+  }
   function placeDots() {
     cancelAnimationFrame(placeRaf);
     placeRaf = requestAnimationFrame(() => {
-      const lastTop = new Map();
-      for (const dot of content.querySelectorAll(".ai-margin-dot")) {
-        const chunkEl = reader.chunkElements?.[Number(dot.dataset.ci)], p = dot.parentElement;
-        const rect = chunkEl?.getClientRects()[0];
-        if (!rect || !p) continue;
-        let top = rect.top - p.getBoundingClientRect().top + 2;
-        const prev = lastTop.get(p);
-        if (prev !== undefined && top - prev < 16) top = prev + 16;
-        lastTop.set(p, top);
-        dot.style.top = top + "px";
+      if (!dotsOn || !state.chapter) return;
+      clearDots();
+      const byId = visibleByChunk(), perP = new Map();
+      state.chapter.chunks.forEach((chunk, ci) => {
+        const list = byId.get(chunk.id), el = reader.chunkElements?.[ci], p = el?.parentElement;
+        if (!list || !p) return;
+        const pRect = p.getBoundingClientRect(), group = perP.get(p) || { p, pRect, items: [] };
+        perP.set(p, group);
+        for (const note of list) {
+          const rects = quoteRects(el, note.quote);
+          if (!rects.length) continue;
+          const first = rects[0], center = first.top - pRect.top + first.height / 2;
+          for (const r of rects) {
+            const mark = $el("button", "ai-mark"); mark.type = "button"; mark.tabIndex = -1; mark.dataset.ci = String(ci); mark.dataset.type = note.type;
+            mark.setAttribute("aria-label", "ИИ-заметка: " + note.hook);
+            mark.style.left = (r.left - pRect.left) + "px"; mark.style.top = (r.bottom - pRect.top - 3) + "px"; mark.style.width = r.width + "px";
+            mark.addEventListener("click", event => { event.stopPropagation(); event.preventDefault(); openNotes(ci, list); });
+            p.append(mark);
+          }
+          group.items.push({ ci, list, note, center });
+        }
+      });
+      for (const { p, pRect, items } of perP.values()) {
+        const clusters = [];
+        for (const item of items.sort((x, y) => x.center - y.center)) {
+          const last = clusters.at(-1);
+          if (last && item.center - last.center < 24) last.items.push(item); else clusters.push({ center: item.center, items: [item] });
+        }
+        let prevTop = -Infinity; const maxTop = Math.max(0, pRect.height - DOT_SIZE);
+        for (const cluster of clusters) {
+          let top = Math.min(maxTop, Math.max(0, cluster.center - DOT_SIZE / 2));
+          if (top - prevTop < 24) top = Math.min(maxTop, prevTop + 24);
+          prevTop = top;
+          const lead = cluster.items[0], own = cluster.items.map(it => it.note);
+          const dot = $el("button", "ai-margin-dot");
+          dot.type = "button"; dot.dataset.ci = String(lead.ci); dot.dataset.type = own[0].type;
+          if (own.length > 1) dot.dataset.count = String(Math.min(own.length, 9));
+          dot.setAttribute("aria-label", "ИИ-заметка: " + own[0].hook);
+          dot.addEventListener("click", event => { event.stopPropagation(); event.preventDefault(); openNotes(lead.ci, own); });
+          dot.style.top = top + "px";
+          p.append(dot);
+        }
       }
     });
   }
+  window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(placeDots, 120); });
+  document.addEventListener("ear:chapterchange", stopDotObserver);
+  document.addEventListener("ear:bookchange", stopDotObserver);
 
   /* ---- карточки ---- */
   const dialog = $el("dialog", "bottom-sheet ai-note-dialog");
@@ -1835,7 +1897,7 @@ export function installAiTutor(app) {
   dialog.setAttribute("aria-label", "ИИ-разбор");
   document.body.append(dialog);
   dialog.addEventListener("click", e => { if (e.target === dialog) dialog.close(); });
-  const session = { wasPlaying: false, pausedByMe: false, allowResume: false, expectedPause: 0, bookId: "", src: "" };
+  const session = { startMs: NaN, wasPlaying: false, pausedByMe: false, allowResume: false, expectedPause: 0, bookId: "", src: "" };
   const el = app.audio?.el;
   const onAudioPause = () => { if (session.expectedPause > 0) { session.expectedPause--; return; } session.allowResume = false; };
   const stopResume = () => { session.allowResume = false; };
@@ -1863,7 +1925,7 @@ export function installAiTutor(app) {
       .then(() => { renderDots(); refreshSettings(); }).catch(e => app.notify(e.message));
     dialog.close();
   }
-  function openNotes(ci, list) {
+  function openNotes(ci, list) {  /* v3.2.3: пауза на время заметки; при закрытии — повтор фразы с начала */
     const chunk = state.chapter.chunks[ci];
     const head = $el("div", "sheet-heading");
     const close = $el("button", undefined, "Закрыть"); close.type = "button";
@@ -1877,7 +1939,8 @@ export function installAiTutor(app) {
     session.wasPlaying = Boolean(app.audio?.playing);
     session.pausedByMe = false; session.allowResume = true;
     session.bookId = state.bookId; session.src = el?.getAttribute("src") || "";
-    if (session.wasPlaying && app.dictionary?.options?.autoPauseOnWordTap) {
+    session.startMs = Number.isFinite(chunk?.start_ms) ? chunk.start_ms : NaN;
+    if (session.wasPlaying) {
       session.pausedByMe = true; session.expectedPause++; app.audio.pause();
     }
     dialog.showModal();
@@ -1891,6 +1954,7 @@ export function installAiTutor(app) {
     if (s.bookId !== state.bookId || s.src !== (el?.getAttribute("src") || "")) return;
     queueMicrotask(() => {
       if (dialog.open || app.audio.playing || document.getElementById("bottom-sheet-word")?.open) return;
+      if (Number.isFinite(s.startMs)) { try { app.audio.seekMs(s.startMs, { manual: false }); } catch { /* позиция не критична */ } }
       app.audio.play().catch(e => app.notify("Нажмите Play для продолжения: " + e.message));
     });
   });
@@ -2856,3 +2920,4 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+

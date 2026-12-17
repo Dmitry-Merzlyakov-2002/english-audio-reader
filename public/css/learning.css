@@ -112,3 +112,15 @@
   flex: 0 0 auto;
   margin: 0;
 }
+
+
+/* ===== v3.2.3: ровная сетка конца главы ===== */
+.learning-ritual { display: grid; gap: 10px; }
+.learning-ritual > h3 { margin: 0; }
+.learning-ritual .learning-act, .learning-ritual > button {
+  display: inline-flex; align-items: center; justify-content: center; width: 100%; box-sizing: border-box;
+  min-height: 46px; padding: 8px 14px; text-align: center; border-radius: 12px; margin: 0; font-size: 15px; line-height: 1.25;
+  background: transparent; color: var(--text); border: 1px solid var(--border);
+}
+.learning-ritual .learning-act-primary { background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); border-color: transparent; font-weight: 600; }
+.learning-ritual .learning-mini-grades button { min-height: 46px; border-radius: 12px; }

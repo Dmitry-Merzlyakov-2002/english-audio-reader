@@ -367,3 +367,14 @@
 @media (prefers-reduced-motion: reduce) {
   .srs-fold-summary::after { transition: none; }
 }
+
+
+/* ===== v3.2.3: пример ИИ главнее кнопки ===== */
+.srs-ai-example, .srs-transfer-out.srs-ai-example {
+  margin: 10px 0; padding: 10px 14px; font: 400 1.05rem/1.5 var(--font-ui); color: var(--text);
+  border-left: 3px solid var(--accent-fill, var(--accent)); border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-raised, var(--surface)) 70%, transparent); overflow-wrap: anywhere;
+}
+.srs-ai-example[hidden] { display: none; }
+.srs-secondary.srs-ai-gen { font-size: 0.85rem; font-weight: 500; padding: 8px 14px; min-height: 44px; width: auto; max-width: 100%; border-radius: 999px; justify-self: start; }
+.srs-russian input::placeholder, .srs-field input::placeholder { font-size: 0.9em; text-overflow: ellipsis; }

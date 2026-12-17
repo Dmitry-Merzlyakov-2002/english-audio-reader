@@ -360,7 +360,7 @@ test("v2.9: APP_RELEASE offline.js равен APP_VERSION profile.js", () => {
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
   const release = offline.match(/APP_RELEASE\s*=\s*"([^"]+)"/)?.[1];
   const version = profile.match(/APP_VERSION\s*=\s*"([^"]+)"/)?.[1];
-  assert.equal(release, version); assert.equal(release, "3.2.2");
+  assert.equal(release, version); assert.equal(release, "3.2.3");
 });
 
 
@@ -508,7 +508,7 @@ test("v3.0: sound.js знает пятую погоду zone и UI stash/expedit
 });
 
 test("v3.0: profile APP_VERSION и THEME_LIST синхронны релизу", () => {
-  assert.equal(profile30.APP_VERSION, "3.2.2"); assert.equal(profile30.PROFILE_META.version, "3.2.2");
+  assert.equal(profile30.APP_VERSION, "3.2.3"); assert.equal(profile30.PROFILE_META.version, "3.2.3");
   assert.deepEqual([...profile30.THEME_LIST], ["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light", "stalker-pda"]);
 });
 
@@ -675,10 +675,10 @@ test("v3.2.1: кэш оболочки и релиз синхронны", () => {
   const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
   const offline = readFileSync(new URL("../public/js/offline.js", import.meta.url), "utf8");
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
-  assert.match(sw, /SHELL_CACHE\s*=\s*"ear-shell-v322-1"/);
-  assert.match(offline, /SHELL_CACHE\s*=\s*"ear-shell-v322-1"/);
-  assert.match(offline, /APP_RELEASE\s*=\s*"3\.2\.2"/);
-  assert.match(profile, /APP_VERSION\s*=\s*"3\.2\.2"/);
+  assert.match(sw, /SHELL_CACHE\s*=\s*"ear-shell-v323-1"/);
+  assert.match(offline, /SHELL_CACHE\s*=\s*"ear-shell-v323-1"/);
+  assert.match(offline, /APP_RELEASE\s*=\s*"3\.2\.3"/);
+  assert.match(profile, /APP_VERSION\s*=\s*"3\.2\.3"/);
   assert.match(offline, /DATA_CACHE\s*=\s*"ear-data-v7b-1"/);
   assert.match(offline, /EXT_CACHE\s*=\s*"ear-dict-ext-v7b-1"/);
 });
@@ -708,7 +708,7 @@ test("v3.2.1: Профиль содержит три вкладки и подв�
   const css = readFileSync(new URL("../public/css/profile.css", import.meta.url), "utf8");
   for (const label of ["Обзор", "Коллекция", "Фразы"]) assert.match(profile, new RegExp(`"${label}"`));
   assert.match(profile, /view\.append\(footer\)/);
-  assert.match(zone, /host\.insertBefore\(panel, footer\)/);
+  assert.doesNotMatch(zone, /zone-tabs|host\.insertBefore\(panel, footer\)/);
   assert.match(css, /padding-bottom:\s*calc\(96px \+ env\(safe-area-inset-bottom\)\)/);
 });
 
@@ -725,4 +725,35 @@ test("v3.2.2: статические контракты патча", () => {
   assert.match(html, /aria-label="Предыдущая фраза"/); assert.match(html, /aria-label="Следующая фраза"/);
   assert.match(profile, /ear-unlock-toast/); assert.match(zone, /showUnlock/);
   for (const src of [dict, reader, audio, app, profile, zone]) assert.doesNotMatch(src, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\beval\(|new Function/);
+});
+
+
+// ===== v3.2.3 =====
+test("v3.2.3: Профиль — одна панель вкладок, нет дубля зоны, подвал последним", () => {
+  const rd = p => readFileSync(new URL("../public/" + p, import.meta.url), "utf8");
+  const profile = rd("js/profile.js"), zone = rd("js/zone.js"), css = rd("css/profile.css");
+  assert.doesNotMatch(zone, /"Артефакты"\], \["path"/); assert.doesNotMatch(zone, /ensurePanel/);
+  assert.equal((profile.match(/role", "tablist"/g) || []).length, 1);
+  assert.match(profile, /keepFooterLast/); assert.match(css, /calc\(112px \+ env\(safe-area-inset-bottom/);
+  for (const label of ["Реликвии Кабинета", "Дела Дейла", "Артефакты Зоны", "Пояс Зоны (2 слота)", "Аудио-повтор слов (вслепую)", "Рост и путь"]) assert.ok(profile.includes(label), label);
+});
+test("v3.2.3: ИИ-точка по фразе и повтор с начала", async () => {
+  const ai = await import("../public/js/ai_tutor.js");
+  assert.deepEqual(ai.locateQuote("He kept his word, true to form, and left", "True to form"), { start: 18, end: 30, exact: true });
+  assert.equal(ai.locateQuote("abc", "zzz").exact, false);
+  assert.equal(ai.dotTop({ markTop: 300, markHeight: 20, parentTop: 100, parentHeight: 400 }), 199);
+  assert.equal(ai.dotTop({ markTop: 90, markHeight: 20, parentTop: 100, parentHeight: 400 }), 0);
+  assert.equal(ai.dotTop({ markTop: 900, markHeight: 20, parentTop: 100, parentHeight: 400, dotSize: 22 }), 378);
+  const src = readFileSync(new URL("../public/js/ai_tutor.js", import.meta.url), "utf8");
+  assert.match(src, /new ResizeObserver/); assert.match(src, /dotObserver\?\.disconnect\(\)/); assert.match(src, /seekMs\(s\.startMs/);
+});
+test("v3.2.3: «Тогда и сейчас»", async () => {
+  const { thenNowNarrative } = await import("../public/js/zone.js");
+  assert.match(thenNowNarrative([]), /Первый срез/);
+  assert.match(thenNowNarrative([{ month: "2026-10", totalWords: 10, mastered: 1 }, { month: "2026-11", totalWords: 18, mastered: 4 }]), /\+8 в горизонте.*\+3 освоено/);
+});
+test("v3.2.3: SRS и конец главы", () => {
+  const rd = p => readFileSync(new URL("../public/" + p, import.meta.url), "utf8");
+  assert.match(rd("js/srs.js"), /Свой перевод \(необязательно\)/); assert.match(rd("css/srs.css"), /font: 400 1\.05rem\/1\.5/);
+  assert.match(rd("css/learning.css"), /min-height: 46px/);
 });

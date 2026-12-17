@@ -1052,7 +1052,7 @@ export function mountSRS(container,app,service){
     const spelling=input();spelling.placeholder="Можно ввести слово — необязательно";spelling.maxLength=180;spelling.autocomplete="off";spelling.spellcheck=false;spelling.setAttribute("autocapitalize","none");
     spelling.addEventListener("input",()=>typed=spelling.value);if(L1){spelling.placeholder="Английское слово или выражение";front.append(field("Ваш ответ (EN)",spelling));const row=node("div",undefined,"srs-actions srs-mic-row"),mic=button("🎤 Надиктовать (EN)",()=>{},"srs-secondary");row.append(mic);front.append(row);attachMic(mic,spelling);}
     else if(stage!=="passive")front.append(field("Проверка орфографии",spelling));
-    const ruIn=input();ruIn.placeholder="Своё значение по-русски — необязательно";ruIn.maxLength=120;ruIn.autocomplete="off";ruIn.addEventListener("input",()=>typedRu=ruIn.value);
+    const ruIn=input();ruIn.placeholder="Свой перевод (необязательно)";ruIn.maxLength=120;ruIn.autocomplete="off";ruIn.addEventListener("input",()=>typedRu=ruIn.value);
     if(stage==="passive"||stage==="audio")front.append(field("Значение (RU)",ruIn));
     if((c.senses?.length||0)>0){front.prepend(node("p",`${c.pos?c.pos+" · ":""}несколько значений (${c.senses.length+1}) — смотрите на контекст`,"srs-sense-chip"));}
     if(ACT&&ce.context)front.prepend(node("p",contextLabel(pc),"srs-context-label"));
@@ -1070,8 +1070,8 @@ export function mountSRS(container,app,service){
     const verdict=node("p",undefined,"srs-verdict");verdict.hidden=true;back.prepend(verdict);
     if(pc.transfer&&c.context){const orig=node("p",c.context,"srs-orig-context");orig.hidden=true;back.append(button("Показать исходную фразу из книги",()=>{orig.hidden=!orig.hidden;},"srs-secondary"),orig);}
     if(c.senses?.length)back.append(node("p","Все значения: "+[...new Set([c.translation,...c.senses.map(s=>s.meaning_ru)].filter(Boolean))].join("; "),"srs-all-senses"));
-    if(app.aiTutor?.options?.enabled&&app.aiTutor?.hasKeys?.()){const genOut=node("p",c.transfer_example||undefined,"srs-transfer-out");genOut.hidden=!c.transfer_example;
-      const gen=button("✦ Новый пример (ИИ)",async()=>{gen.disabled=true;try{const s=await app.aiTutor.generateTransferExample({lemma:c.lemma,meaning:activeSense?.meaning_ru||c.translation,pos:c.pos});await service.patchCard(c.key,{transfer_example:s});genOut.textContent=s;genOut.hidden=false;app.notify("Пример сохранён в карточке");}catch(e){app.notify(e?.message||"Не удалось получить пример");}finally{gen.disabled=false;}},"srs-secondary");
+    if(app.aiTutor?.options?.enabled&&app.aiTutor?.hasKeys?.()){const genOut=node("p",c.transfer_example||undefined,"srs-transfer-out srs-ai-example");genOut.hidden=!c.transfer_example;
+      const gen=button("✦ Новый пример (ИИ)",async()=>{gen.disabled=true;try{const s=await app.aiTutor.generateTransferExample({lemma:c.lemma,meaning:activeSense?.meaning_ru||c.translation,pos:c.pos});await service.patchCard(c.key,{transfer_example:s});genOut.textContent=s;genOut.hidden=false;app.notify("Пример сохранён в карточке");}catch(e){app.notify(e?.message||"Не удалось получить пример");}finally{gen.disabled=false;}},"srs-secondary srs-ai-gen");
       back.append(gen,genOut);}
     back.append(ruToggle,ru);
     if(int(c.lapses)>=o.leechThreshold){
@@ -1470,4 +1470,5 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
 
