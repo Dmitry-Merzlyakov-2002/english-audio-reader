@@ -1,4 +1,4 @@
-// Автотесты ядра earApp (v2.9). Только node:test и node:assert/strict, без внешних зависимостей.
+// Автотесты ядра earApp (v3.0). Только node:test и node:assert/strict, без внешних зависимостей.
 // Запуск: node --test tests/core.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -360,5 +360,153 @@ test("v2.9: APP_RELEASE offline.js равен APP_VERSION profile.js", () => {
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
   const release = offline.match(/APP_RELEASE\s*=\s*"([^"]+)"/)?.[1];
   const version = profile.match(/APP_VERSION\s*=\s*"([^"]+)"/)?.[1];
-  assert.equal(release, version); assert.equal(release, "2.9");
+  assert.equal(release, version); assert.equal(release, "3.0");
+});
+
+
+// ===== v3.0: шестая тема, Зона, артефакты, рост и неразрушающий merge =====
+const storage30 = await import("../public/js/storage.js");
+const icons30 = await import("../public/js/icons.js");
+const art30 = await import("../public/js/art.js");
+const zone30 = await import("../public/js/zone.js");
+const sound30 = await import("../public/js/sound.js");
+const profile30 = await import("../public/js/profile.js");
+
+test("v3.0: шестая тема stalker-pda зарегистрирована во всех реестрах", () => {
+  assert.equal(storage30.THEME_IDS.length, 6); assert.ok(storage30.THEME_IDS.includes("stalker-pda"));
+  assert.equal(icons30.THEMES.length, 6); assert.equal(icons30.THEMES.find(x => x.id === "stalker-pda")?.short, "Зона");
+  assert.ok(profile30.THEME_LIST.includes("stalker-pda")); assert.equal(profile30.THEME_LIST.length, 6);
+});
+
+test("v3.0: themes.css содержит ZONE-палитру и общие --r-*/--z-* токены", () => {
+  const css = readFileSync(new URL("../public/css/themes.css", import.meta.url), "utf8");
+  assert.match(css, /\[data-theme="stalker-pda"\]\s*\{[\s\S]*--bg: #0b0f0c;[\s\S]*--accent-fill: #c9a75f;/);
+  for (const token of ["--r-ink", "--r-paper", "--r-accent", "--r-cool", "--z-ink", "--z-paper", "--z-glow", "--z-moss"]) assert.match(css, new RegExp(token.replace("-", "\\-")));
+  assert.match(css, /:root\[data-theme="rammstein"\],[\s\S]*:root\[data-theme="stalker-pda"\]/);
+});
+
+test("v3.0: art.js хранит ровно 68 реликвий и 12 отдельных артефактов", () => {
+  assert.equal(art30.RELIC_IDS.length, 68); assert.equal(art30.ARTIFACT_IDS.length, 12);
+  assert.deepEqual([...art30.ARTIFACT_IDS], ["medusa", "stone_flower", "flash", "moonlight", "goldfish", "soul", "compass", "fireball", "crystal", "thorn", "night_star", "oasis_heart"]);
+  assert.deepEqual(Object.keys(art30.ARTIFACT_SHAPES), [...art30.ARTIFACT_IDS]);
+});
+
+test("v3.0: реестр артефактов не смешивается с реликвиями", () => {
+  assert.equal(typeof art30.artifactSvg, "function"); assert.equal(art30.ARTIFACT_SHAPES.compass === art30.RELIC_SHAPES.harvey_note, false);
+  assert.equal(art30.ARTIFACT_SHAPES["not-an-artifact"], undefined); assert.equal(art30.ARTIFACT_SHAPES.harvey_note, undefined);
+});
+
+test("v3.0: pickExpeditionPlan соблюдает порядок walk → SRS → audio → Speaking", () => {
+  assert.equal(zone30.pickExpeditionPlan({ walkCount: 2, dueCount: 12 }).kind, "walk");
+  assert.equal(zone30.pickExpeditionPlan({ dueCount: 12 }).target, 3);
+  assert.equal(zone30.pickExpeditionPlan({ audioAvailable: true, speakingAvailable: true }).kind, "audio");
+  assert.equal(zone30.pickExpeditionPlan({ speakingAvailable: true }).seconds, 45);
+  assert.equal(zone30.pickExpeditionPlan({}).kind, "rest");
+});
+
+test("v3.0: ?expedition=1 распознаётся без чтения чужих параметров", () => {
+  assert.equal(zone30.hasExpeditionQuery("?expedition=1"), true);
+  assert.equal(zone30.hasExpeditionQuery("?expedition=0"), false);
+  assert.equal(zone30.hasExpeditionQuery("?book=x"), false);
+});
+
+test("v3.0: компас поднимает текущую книгу первой, не меняя остальные", () => {
+  const list = [{ id: 1, book_id: "a" }, { id: 2, book_id: "b" }, { id: 3, book_id: "b" }];
+  assert.deepEqual(zone30.prioritizeCurrentBook(list, "b", true).map(x => x.id), [2, 3, 1]);
+  assert.deepEqual(zone30.prioritizeCurrentBook(list, "b", false).map(x => x.id), [1, 2, 3]);
+});
+
+test("v3.0: горизонт памяти раскладывает due без изменения карточек", () => {
+  const now = 10 * DAY, cards = [{ due_at: now + DAY }, { due_at: now + 20 * DAY }, { due_at: now + 60 * DAY }, { due_at: now + 120 * DAY }, { due_at: now + 300 * DAY }];
+  const copy = JSON.stringify(cards), buckets = zone30.memoryHorizon(cards, now);
+  assert.deepEqual(buckets.map(x => x.count), [1, 1, 1, 1, 1]); assert.equal(JSON.stringify(cards), copy);
+});
+
+test("v3.0: growthStats только читает FSRS-поля и считает зрелость", () => {
+  const cards = [{ fsrs_state: "new" }, { fsrs_state: "learning", active_passes: 0 }, { fsrs_state: "review", stability: 30, active_passes: 2 }, { fsrs_state: "mastered", stability: 100, active_passes: 3 }];
+  const copy = JSON.stringify(cards), stats = zone30.growthStats(cards);
+  assert.deepEqual(stats, { total: 4, fresh: 1, learning: 1, review: 1, mastered: 1, mature: 2, activePass2: 2 }); assert.equal(JSON.stringify(cards), copy);
+});
+
+test("v3.0: артефакты не меняют расчёт FSRS и дают только UX-перки", () => {
+  const card = { key: "card:zone", lemma: "zone", due_at: 0, updated_at: 0, stability: 2, difficulty: 5, active_passes: 1, fsrs_state: "review", lapses: 0, repetitions: 1 };
+  const before = srs.scheduleCard(card, "good", {}, DAY);
+  const profile = { zoneArtifacts: { compass: 1, crystal: 2 }, listenByDay: { "2026-01-01": 60 } };
+  zone30.artifactPerks(profile.zoneArtifacts); zone30.toggleBelt(profile, "compass"); zone30.evaluateArtifacts(profile, { totalCards: 9999, mastered: 9999 }, DAY);
+  const after = srs.scheduleCard(card, "good", {}, DAY);
+  assert.deepEqual(after, before); assert.equal(zone30.artifactPerks(profile.zoneArtifacts).compassBook, true);
+});
+
+test("v3.0: пояс вмещает максимум два разблокированных артефакта", () => {
+  const unlocked = { medusa: 1, compass: 1, crystal: 1 };
+  assert.deepEqual(zone30.normalizeBelt(["medusa", "compass", "crystal"], unlocked), ["medusa", "compass"]);
+  assert.deepEqual(zone30.normalizeBelt(["bogus", "crystal", "crystal"], unlocked), ["crystal"]);
+  assert.deepEqual(zone30.toggleBelt({ zoneArtifacts: unlocked, zoneBelt: ["medusa", "compass"] }, "crystal").profile.zoneBelt, ["compass", "crystal"]);
+});
+
+test("v3.0: mergeProfileValue не теряет артефакты, пояс, журнал, фразы и срезы", () => {
+  const local = { zoneArtifacts: { compass: 500 }, zoneBelt: ["compass"], zoneJournal: [{ id: "j1", date: "2026-03-01", text: "local" }], zonePhrases: [{ id: "p1", text: " local wording " }], monthlySnapshots: [{ month: "2026-03", mastered: 9 }], zoneSurprises: [{ id: "s1", date: "2026-03-01" }], zoneStashes: [{ id: "st1" }] };
+  const imported = { zoneArtifacts: { medusa: 100, compass: 400 }, zoneBelt: ["medusa"], zoneJournal: [{ id: "j2", date: "2026-02-01", text: "imported" }], zonePhrases: [{ id: "p2", text: "imported" }], monthlySnapshots: [{ month: "2026-02", mastered: 5 }], zoneSurprises: [{ id: "s2", date: "2026-02-01" }], zoneStashes: [{ id: "st2" }] };
+  const merged = mergeProfileValue(local, imported);
+  assert.deepEqual(merged.zoneArtifacts, { compass: 400, medusa: 100 }); assert.deepEqual(merged.zoneBelt, ["compass"]);
+  assert.equal(merged.zoneJournal.length, 2); assert.equal(merged.zonePhrases.length, 2); assert.equal(merged.monthlySnapshots.length, 2);
+  assert.equal(merged.zoneSurprises.length, 2); assert.equal(merged.zoneStashes.length, 2);
+});
+
+test("v3.0: planMerge сохраняет новые поля профиля Зоны из обеих сторон", () => {
+  const imp = mk({ settings: [{ key: "profile", value: { zoneArtifacts: { medusa: 100 }, zoneBelt: ["medusa"], zoneJournal: [{ id: "j2", date: "2026-02-01", text: "i" }], zonePhrases: [{ id: "p2", text: "i" }], monthlySnapshots: [{ month: "2026-02", mastered: 2 }] } }] });
+  const loc = mk({ settings: [{ key: "profile", value: { zoneArtifacts: { compass: 200 }, zoneBelt: ["compass"], zoneJournal: [{ id: "j1", date: "2026-03-01", text: "l" }], zonePhrases: [{ id: "p1", text: "l" }], monthlySnapshots: [{ month: "2026-03", mastered: 4 }] } }] });
+  const value = planMerge(imp, loc).writes.settings[0].value;
+  assert.equal(Object.keys(value.zoneArtifacts).length, 2); assert.deepEqual(value.zoneBelt, ["compass"]);
+  assert.equal(value.zoneJournal.length, 2); assert.equal(value.zonePhrases.length, 2); assert.equal(value.monthlySnapshots.length, 2);
+});
+
+test("v3.0: validateBackup принимает новые поля профиля без миграции схемы", () => {
+  const backup = { type: "ear_full_backup", schema_version: "1.0", exported_at: 1, settings: [{ key: "profile", value: { zoneArtifacts: { compass: 1 }, zonePhrases: [{ id: "p", text: "keep" }], monthlySnapshots: [{ month: "2026-03" }] } }], progress: [], bookmarks: [], srs_cards: [] };
+  assert.doesNotThrow(() => validateBackup(backup));
+});
+
+test("v3.0: normalizeProfile сохраняет формулировку фраз и ограничивает архив 150", () => {
+  const phrases = Array.from({ length: 155 }, (_, i) => ({ id: `p${i}`, text: `  exact wording ${i}  `, source: "book", date: "2026-01-01" }));
+  const value = profile30.normalizeProfile({ zonePhrases: phrases });
+  assert.equal(value.zonePhrases.length, 150); assert.equal(value.zonePhrases.at(-1).text, "  exact wording 154  ");
+});
+
+test("v3.0: normalizeProfile ограничивает месячные срезы 24 и пояс двумя", () => {
+  const snapshots = Array.from({ length: 30 }, (_, i) => ({ month: `2024-${String(i % 12 + 1).padStart(2, "0")}` }));
+  const value = profile30.normalizeProfile({ monthlySnapshots: snapshots, zoneArtifacts: { compass: 1, medusa: 2 }, zoneBelt: ["compass", "medusa", "flash"] });
+  assert.equal(value.monthlySnapshots.length, 24); assert.deepEqual(value.zoneBelt, ["compass", "medusa"]);
+});
+
+test("v3.0: тайник главы создаётся детерминированно и только после сессии", () => {
+  const a = zone30.makeStash({ id: "book::ch1", bookId: "book" }, { zoneArtifacts: {} }, 10 * DAY, { day: "1970-01-11" });
+  const b = zone30.makeStash({ id: "book::ch1", bookId: "book" }, { zoneArtifacts: {} }, 10 * DAY, { day: "1970-01-11" });
+  assert.deepEqual(a, b); assert.ok(a.rare.length === 1); assert.equal(a.bookId, "book");
+});
+
+test("v3.0: сюрприз детерминирован, ждёт активные дни и не повторяет день", () => {
+  const active = Array.from({ length: 12 }, (_, i) => `2026-03-${String(i + 1).padStart(2, "0")}`);
+  const profile = { zoneLastSurpriseDate: "", zoneSurpriseBag: zone30.surpriseBag("seed") };
+  const early = zone30.surpriseForDay(profile, "2026-03-05", active.slice(0, 5));
+  const first = zone30.surpriseForDay(profile, "2026-03-12", active), again = zone30.surpriseForDay(profile, "2026-03-12", active);
+  assert.equal(early, null); assert.deepEqual(first, again); assert.equal(first.date, "2026-03-12");
+  assert.equal(zone30.surpriseForDay({ ...profile, zoneLastSurpriseDate: "2026-03-12" }, "2026-03-12", active), null);
+});
+
+test("v3.0: месячный срез считает WPM и не выдумывает Band", () => {
+  const snapshot = zone30.buildMonthlySnapshot({ fluencyRuns: [{ date: "2026-03-01", wpm: 100 }, { date: "2026-03-02", wpm: 120 }], outputWordsUsed: [{ lemma: "a" }], zonePhrases: [] }, [], Date.UTC(2026, 2, 12));
+  assert.equal(snapshot.month, "2026-03"); assert.equal(snapshot.medianWpm, 110); assert.ok(!("band" in snapshot));
+});
+
+test("v3.0: sound.js знает пятую погоду zone и UI stash/expedition", () => {
+  assert.deepEqual([...sound30.WEATHERS], ["theme", "rain", "fireplace", "train", "station", "zone"]);
+  assert.ok(sound30.SOUND_THEMES.includes("stalker-pda"));
+  assert.ok(sound30.UI_TYPES.includes("stash")); assert.ok(sound30.UI_TYPES.includes("expedition"));
+  assert.equal(sound30.normalizeSound({ weather: "zone" }).weather, "zone");
+  assert.equal(sound30.normalizeSound({ weather: "broken" }).weather, "theme");
+});
+
+test("v3.0: profile APP_VERSION и THEME_LIST синхронны релизу", () => {
+  assert.equal(profile30.APP_VERSION, "3.0"); assert.equal(profile30.PROFILE_META.version, "3.0");
+  assert.deepEqual([...profile30.THEME_LIST], ["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light", "stalker-pda"]);
 });

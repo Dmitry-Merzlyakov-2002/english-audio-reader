@@ -172,4 +172,3 @@
 .fluency-compare { flex: 1; color: var(--muted); font: 500 12.5px var(--font-ui); }
 .fluency-entry { display: block; width: 100%; min-height: 48px; margin: 8px 0; padding: 10px 14px; text-align: left; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 14px var(--font-ui); }
 #app.fluency-on .ai-margin-dot { display: none !important; }
-

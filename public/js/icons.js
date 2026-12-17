@@ -8,7 +8,8 @@ export const THEMES = Object.freeze([
   { id: "rusty-parchment", name: "Rusty Lake", subtitle: "Пергамент", short: "Пергамент" },
   { id: "rusty-lake", name: "Rusty Lake", subtitle: "Ночное озеро", short: "Озеро" },
   { id: "midnight-glow", name: "Midnight Glow", subtitle: "Яндекс", short: "Свечение" },
-  { id: "editorial-light", name: "Editorial", subtitle: "Золотое Яблоко", short: "Лайм" }
+  { id: "editorial-light", name: "Editorial", subtitle: "Золотое Яблоко", short: "Лайм" },
+  { id: "stalker-pda", name: "S.T.A.L.K.E.R.", subtitle: "КПК Зоны", short: "Зона" }
 ]);
 export const FONT_STYLES = Object.freeze([
   { id: "serif", name: "Книжный" },
@@ -89,11 +90,12 @@ export const ICONS = Object.freeze({
   sun: [C(12, 12, 4), P("M12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300l1.800 1.800M16.900 16.900l1.800 1.800M18.700 5.300l-1.800 1.800M7.100 16.900l-1.800 1.800")],
   cube: [P("M12 3l8 4.500v9L12 21l-8-4.500v-9z"), P("M4 7.500l8 4.500 8-4.500M12 12v9")],
   raven: [P("M4 15c3 .5 6-1.500 7.500-5 .8-1.800 2.500-3 4.500-3l3.500-1.500-1 3c.5 3-1 6.500-5 8.500l-1 3.500-1.500-3.500c-2.500.5-5-.5-6.500-2z"), C(15.500, 8.500, .6, FILL)],
-  clock: [C(12, 12, 8.500), P("M12 7v5l3.500 2")]
+  clock: [C(12, 12, 8.500), P("M12 7v5l3.500 2")],
+  pda: [R(6, 3, 12, 18, 2), R(8.500, 7.500, 7, 8, 1), P("M9 5h6M10 19h4")]
 });
 
 const DECOR_NAMES = Object.freeze({
-  rammstein: "cube", "rusty-parchment": "raven", "rusty-lake": "clock", "midnight-glow": "headphones", "editorial-light": "bookmark"
+  rammstein: "cube", "rusty-parchment": "raven", "rusty-lake": "clock", "midnight-glow": "headphones", "editorial-light": "bookmark", "stalker-pda": "pda"
 });
 
 function create(tag, attrs = {}) {
@@ -273,4 +275,3 @@ if (globalThis.document?.readyState) {
   const start = () => mountStaticIcons(document);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true }); else start();
 }
-

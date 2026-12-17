@@ -354,7 +354,7 @@ export async function installLearning(app){
     async clearDoneWalks(){const done=(await app.storage.all("bookmarks")).filter(b=>b.inbox===true&&b.inboxStatus==="done");for(const b of done)await app.storage.remove("bookmarks",b.key);if(done.length)document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));return done.length;},
     async walkQueue(){return(await app.storage.all("bookmarks")).filter(b=>b.inbox===true&&b.inboxStatus==="pending").sort((a,b)=>(b.created_at||0)-(a.created_at||0));},
     async walkQueueCount(){return(await api.walkQueue()).length;},
-    async markWalkDone(key){const r=await app.storage.get("bookmarks",key);if(!r)return;await app.storage.put("bookmarks",{...r,inboxStatus:"done"});document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));},
+    async markWalkDone(key){const r=await app.storage.get("bookmarks",key);if(!r)return;await app.storage.put("bookmarks",{...r,inboxStatus:"done"});document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));document.dispatchEvent(new CustomEvent("ear:walkdone",{detail:{key,bookId:r.book_id||""}}));},
     openWalkQueue(){bmFilter="walk";selectTocTab("bookmarks");app.openSheet("bottom-sheet-toc");},
     async searchBook(query,onProgress){if(!app.reader.book)throw new Error("Откройте книгу.");return search.search(query,app.reader.book,app.reader.meta,onProgress);},
     cancelSearch:()=>search.cancel(),getUnderstanding:()=>state.metric,
@@ -706,8 +706,3 @@ export async function installLearning(app){
 function boot(app){installLearning(app).catch(error=>app.notify("Учебный слой: "+error.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",event=>boot(event.detail||window.earApp),{once:true});
-
-
-
-
-

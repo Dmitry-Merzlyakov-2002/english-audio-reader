@@ -419,6 +419,95 @@ export const RELIC_SHAPES = {
 };
 export const RELIC_IDS = Object.freeze(Object.keys(RELIC_SHAPES));
 
+/* ===== Release v3.0: twelve Zone artifacts. These are a separate registry and never alter the 68 relics. ===== */
+export const ARTIFACT_SHAPES = {
+  medusa: [
+    P("M32 12 C20 12 15 23 18 34 C21 44 26 50 32 55 C38 50 43 44 46 34 C49 23 44 12 32 12 Z", "f-zglow s-zink"),
+    P("M20 20 C12 17 8 22 7 30 M44 20 C52 17 56 22 57 30", "f-none s-zglow e-thin"),
+    P("M22 34 C18 43 10 44 8 52 M42 34 C46 43 54 44 56 52", "f-none s-zglow"),
+    P("M27 38 C25 48 18 50 15 58 M37 38 C39 48 46 50 49 58", "f-none s-zmetal"),
+    C(32, 32, 1, "f-none s-none"), C(25, 29, 2.4, "f-zpaper s-zink e-thin"), C(39, 29, 2.4, "f-zpaper s-zink e-thin"),
+    P("M27 43 Q32 47 37 43", "f-none s-zink e-thin"), P("M31 14 C26 19 25 25 28 29", "f-none s-zpaper e-thin o-soft"),
+    ...dots(32, 34, 16, 7, 1.2, "f-zrust hl"), C(32, 34, 4.2, "f-none s-zamber e-thin")
+  ],
+  stone_flower: [
+    P("M12 54 H52 L47 60 H17 Z", "f-zstone s-zink"), P("M20 53 C21 40 26 30 32 22 C38 30 43 40 44 53 Z", "f-zmetal s-zink"),
+    P("M32 22 C22 24 17 30 18 37 C25 38 30 34 32 28 Z", "f-zmoss s-zink"), P("M32 22 C42 24 47 30 46 37 C39 38 34 34 32 28 Z", "f-zmoss s-zink"),
+    P("M32 18 C29 12 29 7 32 3 C35 7 35 12 32 18 Z", "f-zamber s-zink"), C(32, 26, 5, "f-zrust s-zink"),
+    ...ring(32, 27, 6, 10, 8, "s-zamber e-thin"), ...hatch(22, 45, 42, 45, 4, 0, 2.5, "s-zmetal e-thin"),
+    P("M24 53 L26 39 M40 53 L38 39 M32 53 V34", "f-none s-zink e-thin o-soft"), C(23, 24, 1.2, "f-zpaper hl"), C(41, 24, 1.2, "f-zpaper hl")
+  ],
+  flash: [
+    P("M35 4 L15 34 H29 L24 60 L49 25 H35 Z", "f-zglow s-zink"), P("M35 8 L22 29 H32 L28 48 L42 27 H33 Z", "f-zpaper hl s-none o-soft"),
+    P("M8 15 L15 21 M52 12 L46 20 M5 38 L14 36 M56 40 L48 43", "f-none s-zamber"),
+    ...ring(32, 32, 23, 27, 12, "s-zrust e-thin"), C(7, 8, 1.4, "f-zpaper hl"), C(57, 6, 1.1, "f-zpaper hl"), C(55, 55, 1.3, "f-zamber hl"),
+    P("M18 50 L10 57 M45 51 L52 58", "f-none s-zmetal e-thin"), P("M28 15 L35 25", "f-none s-zpaper e-thin")
+  ],
+  moonlight: [
+    C(32, 31, 24, "f-zamber s-zink"), C(36, 27, 21, "f-zstone s-zink"), C(37, 26, 17, "f-zpaper hl o-soft s-none"),
+    ...ring(32, 31, 25, 29, 24, "s-zamber e-thin"), C(19, 18, 1.3, "f-zpaper hl"), C(47, 43, 1.5, "f-zglow hl"), C(48, 16, 1.1, "f-zpaper hl"),
+    P("M8 52 Q18 47 28 52 T48 52 T62 48", "f-none s-zglow e-thin"), P("M12 57 Q22 52 32 57 T52 57", "f-none s-zmetal e-thin o-soft"),
+    P("M23 33 Q27 28 32 30", "f-none s-zpaper e-thin"), P("M36 24 C43 21 49 23 52 28", "f-none s-zpaper e-thin o-soft")
+  ],
+  goldfish: [
+    P("M11 33 C19 18 43 17 53 31 C43 46 21 47 11 33 Z", "f-zamber s-zink"), P("M53 31 L61 18 L57 31 L62 44 Z", "f-zrust s-zink"),
+    P("M20 25 C26 20 36 21 41 26 C34 29 26 29 20 25 Z", "f-zpaper hl s-none o-soft"), C(44, 28, 2.1, "f-zink s-zpaper e-thin"),
+    P("M27 36 C32 40 39 39 43 35", "f-none s-zink e-thin"), P("M19 32 C15 34 13 37 12 40", "f-none s-zmetal e-thin"),
+    ...hatch(28, 33, 28, 39, 3, 4, 0, "s-zrust e-thin"), C(18, 27, 1.1, "f-zpaper hl"), P("M7 20 C4 24 4 28 6 31", "f-none s-zglow e-thin o-soft"),
+    P("M10 50 Q22 55 34 51 T56 52", "f-none s-zmetal e-thin")
+  ],
+  soul: [
+    C(32, 32, 24, "f-zstone s-zink"), C(32, 32, 18, "f-none s-zmetal e-thin"), ...ring(32, 32, 19, 23, 18, "s-zglow e-thin"),
+    P("M32 15 C25 22 23 28 27 36 C29 40 30 45 32 49 C34 45 35 40 37 36 C41 28 39 22 32 15 Z", "f-zglow s-zink"),
+    P("M32 20 C29 25 29 30 32 35 C35 30 35 25 32 20 Z", "f-zpaper hl s-none"), C(28, 37, 1.2, "f-zamber hl"), C(36, 32, 1.3, "f-zamber hl"),
+    P("M20 47 C24 43 28 44 32 49 C36 44 40 43 44 47", "f-none s-zrust e-thin"), P("M10 15 L15 20 M49 12 L54 18", "f-none s-zmetal e-thin")
+  ],
+  compass: [
+    C(32, 32, 25, "f-zmetal s-zink"), C(32, 32, 21, "f-zpaper s-zink"), ...ring(32, 32, 21, 24, 24, "s-zink e-thin"),
+    P("M32 10 L37 32 L32 54 L27 32 Z", "f-zrust s-zink"), P("M32 10 L32 32 L27 32 Z", "f-zamber s-zink e-thin"),
+    C(32, 32, 3, "f-zink s-zpaper e-thin"), C(32, 14, 1.2, "f-zglow hl"), C(32, 50, 1.1, "f-zpaper hl"),
+    P("M19 20 L23 24 M45 20 L41 24 M18 43 L23 39 M46 43 L41 39", "f-none s-zink e-thin"), P("M32 2 V6 M32 58 V62 M2 32 H6 M58 32 H62", "f-none s-zamber e-thin"),
+    P("M26 32 H38", "f-none s-zpaper e-thin o-soft")
+  ],
+  fireball: [
+    C(32, 31, 20, "f-zrust s-zink"), C(27, 27, 12, "f-zamber hl s-none o-soft"), ...ring(32, 31, 20, 27, 14, "s-zamber"),
+    P("M32 4 C39 13 44 17 43 27 C42 38 36 44 32 53 C28 44 22 38 21 27 C20 17 25 13 32 4 Z", "f-zamber s-zink"),
+    P("M32 16 C35 22 37 27 35 33 C34 39 31 43 32 48 C27 42 25 35 27 27 C28 22 30 19 32 16 Z", "f-zpaper hl s-none"),
+    P("M9 44 Q18 38 25 45 T42 44 T57 42", "f-none s-zrust"), P("M12 53 Q22 47 32 53 T52 52", "f-none s-zmetal e-thin"),
+    C(12, 18, 1.4, "f-zamber hl"), C(54, 15, 1.2, "f-zglow hl"), P("M17 24 L12 19 M48 25 L54 21", "f-none s-zmetal e-thin")
+  ],
+  crystal: [
+    P("M32 4 L47 20 L42 51 L32 60 L22 51 L17 20 Z", "f-zglow s-zink"), P("M32 4 L32 60 L22 51 L17 20 Z", "f-zpaper hl s-none o-soft"),
+    P("M17 20 L32 28 L47 20 M32 28 V60", "f-none s-zink e-thin"), P("M24 22 L30 18", "f-none s-zpaper"),
+    P("M38 18 L44 23", "f-none s-zamber e-thin"), ...dots(32, 32, 18, 6, 1.1, "f-zpaper hl"),
+    P("M8 30 L14 35 M56 28 L50 34 M10 50 L16 46 M54 52 L48 47", "f-none s-zrust e-thin"), C(32, 28, 3.4, "f-zamber s-zink e-thin"),
+    P("M26 44 L32 40 L38 44", "f-none s-zpaper e-thin o-soft")
+  ],
+  thorn: [
+    P("M17 58 C20 42 28 28 44 10 C41 26 37 39 30 52 C27 57 22 60 17 58 Z", "f-zmetal s-zink"),
+    P("M25 42 L9 33 L22 37 M31 30 L24 13 L33 25 M37 21 L52 13 L40 24", "f-zrust s-zink e-thin"),
+    P("M22 49 L10 51 L21 45 M29 44 L20 57 L30 49", "f-zamber s-zink e-thin"), P("M31 34 C36 31 41 31 45 34", "f-none s-zink e-thin"),
+    ...hatch(27, 36, 43, 15, 5, 2, 3.4, "s-zpaper e-thin o-soft"), C(18, 55, 2.2, "f-zrust s-zink e-thin"), C(43, 12, 1.4, "f-zglow hl"),
+    P("M12 26 L17 22 M50 34 L56 30", "f-none s-zamber e-thin"), P("M26 38 C30 42 33 45 34 49", "f-none s-zpaper e-thin")
+  ],
+  night_star: [
+    C(32, 32, 25, "f-zstone s-zink"), ...ring(32, 32, 25, 29, 20, "s-zamber e-thin"),
+    P("M32 7 L36 24 L54 17 L41 31 L56 42 L38 39 L32 58 L26 39 L8 42 L23 31 L10 17 L28 24 Z", "f-zglow s-zink"),
+    P("M32 17 L34 28 L45 24 L37 32 L46 39 L35 36 L32 47 L29 36 L18 39 L27 32 L19 24 L30 28 Z", "f-zpaper hl s-none"),
+    C(32, 32, 3, "f-zamber s-zink e-thin"), C(12, 11, 1.2, "f-zpaper hl"), C(53, 9, 1.4, "f-zamber hl"), C(56, 54, 1.1, "f-zpaper hl"),
+    P("M7 47 L13 44 M48 59 L53 56", "f-none s-zmetal e-thin")
+  ],
+  oasis_heart: [
+    P("M32 55 C15 45 10 33 16 24 C22 15 29 18 32 24 C35 18 42 15 48 24 C54 33 49 45 32 55 Z", "f-zmoss s-zink"),
+    P("M32 49 C20 42 17 33 21 27 C25 22 29 25 32 30 C35 25 39 22 43 27 C47 33 44 42 32 49 Z", "f-zglow hl s-none o-soft"),
+    P("M32 26 C29 18 30 10 34 4 C38 11 37 19 32 26 Z", "f-zamber s-zink"), P("M31 29 C18 23 10 25 5 31 C13 35 23 35 31 29 Z", "f-zamber s-zink"),
+    P("M33 29 C46 23 54 25 59 31 C51 35 41 35 33 29 Z", "f-zamber s-zink"), P("M32 48 C27 52 24 57 24 61 M32 48 C37 52 40 57 40 61", "f-none s-zmoss"),
+    ...ring(32, 34, 18, 22, 12, "s-zpaper e-thin o-soft"), C(20, 28, 1.4, "f-zpaper hl"), C(45, 27, 1.1, "f-zpaper hl"),
+    P("M14 56 Q32 61 50 56", "f-none s-zmetal e-thin"), C(32, 38, 2.4, "f-zrust s-zink e-thin")
+  ]
+};
+export const ARTIFACT_IDS = Object.freeze(Object.keys(ARTIFACT_SHAPES));
+
 export const TV_SHAPES = [
   P("M18 12 L30 4 M46 12 L34 4", "f-none s-ink"), R(6, 12, 52, 38, "f-wood s-ink", 5), ...hatch(8, 16, 8, 46, 2, 0, 0, "s-ink e-thin"),
   R(10, 16, 34, 30, "f-black s-ink", 5), R(12, 18, 30, 26, "f-glass tv-glass s-light e-thin", 4),
@@ -463,6 +552,11 @@ export function relicSvg(id, options = {}) {
   const shapes = RELIC_SHAPES[id];
   if (!shapes) throw new Error("Неизвестная реликвия: " + id);
   return build(shapes, options);
+}
+export function artifactSvg(id, options = {}) {
+  const shapes = ARTIFACT_SHAPES[id];
+  if (!shapes) throw new Error("Неизвестный артефакт: " + id);
+  return build(shapes, { className: "artifact-art", ...options });
 }
 export function iceCubeSvg({ filled = true, ...options } = {}) { return build(filled ? ICE_SHAPES.full : ICE_SHAPES.empty, { className: filled ? "ice-cube" : "ice-cube ice-empty", ...options }); }
 export function tvSvg(options = {}) {

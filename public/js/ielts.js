@@ -829,6 +829,7 @@ export function installIelts(app) {
     const cached = o.items.filter(x => x.drill || x.payload).map(x => x.drill || x);
     if (cached.length && cache()) await cache().putDrills(cached.map(x => ({ ...x, last_used_at: Date.now() }))).catch(() => {});
     await status();
+    document.dispatchEvent(new CustomEvent("ear:ieltscomplete", { detail: { mode: "speaking", used: o.used.size } }));
     body.append(h("h3", "", "Готово"), h("p", "", `Слов применено в ответах: ${o.used.size}`), h("p", "ielts-muted", "Итог по критериям — в разборах; общий балл не выставляется."));
     const endRow = h("div", "ielts-row"); endRow.append(btn("К словам", "ielts-secondary", close)); body.append(endRow);
     dlg.replaceChildren(header(""), body);
@@ -934,6 +935,7 @@ export function installIelts(app) {
   }
   async function finish() {
     const s = session, sum = s.summary(); await s.markUsed().catch(() => {}); await status();
+    document.dispatchEvent(new CustomEvent("ear:ieltscomplete", { detail: { mode: "drill", total: sum.total } }));
     const body = h("div", "ielts-body");
     body.append(h("h3", "", "Готово"), h("p", "", `Верно: ${sum.firstTry} из ${sum.total}`), h("p", "ielts-muted", `Самостоятельно (без 4 вариантов): ${sum.selfRecalled}${sum.disputed ? ` · Спорных исключено: ${sum.disputed}` : ""}`));
     if (sum.wrong.length) {
@@ -979,7 +981,3 @@ export function installIelts(app) {
 function boot(app) { try { installIelts(app); } catch (error) { app?.notify?.("IELTS Lab: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
-
-
-
-

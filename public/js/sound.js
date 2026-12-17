@@ -1,9 +1,9 @@
 // Block 9B: procedural sound engine (Web Audio API, zero audio files).
 // Only sine/triangle/sawtooth voices are used; every note has an exponential envelope,
 // passes a compressor and (optionally) a synthesized stereo convolution reverb.
-export const SOUND_THEMES = Object.freeze(["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light"]);
-export const UI_TYPES = Object.freeze(["tap", "flip", "good", "easy", "again", "bookmark", "complete", "relic", "tv"]);
-export const WEATHERS = Object.freeze(["theme", "rain", "fireplace", "train", "station"]);
+export const SOUND_THEMES = Object.freeze(["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light", "stalker-pda"]);
+export const UI_TYPES = Object.freeze(["tap", "flip", "good", "easy", "again", "bookmark", "complete", "relic", "tv", "stash", "expedition"]);
+export const WEATHERS = Object.freeze(["theme", "rain", "fireplace", "train", "station", "zone"]);
 export const HAPTICS = Object.freeze({ relic: [15, 45, 20], dossier: [18, 40, 28], pocket: [10] });
 export const DEFAULT_SOUND = Object.freeze({ uiEnabled: true, uiVolume: 0.35, ambientEnabled: false, ambientVolume: 0.28, duckDuringBook: true, hapticsEnabled: true, weather: "theme" });
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -23,8 +23,8 @@ export function normalizeSound(value = {}) {
 const tone = (freq, start, dur, gain, extra = {}) => ({ kind: "tone", wave: "sine", freq, start, dur, gain, attack: 0.006, reverb: 0.15, ...extra });
 const noise = (start, dur, gain, freq, q, extra = {}) => ({ kind: "noise", start, dur, gain, filter: { type: "bandpass", freq, q }, attack: 0.004, reverb: 0.05, ...extra });
 const bell = (freq, start, dur, gain, reverb = 0.7) => [tone(freq, start, dur, gain, { attack: 0.008, reverb }), tone(freq * 2.76, start, dur * 0.4, gain * 0.16, { attack: 0.004, reverb }), tone(freq * 4.1, start, dur * 0.2, gain * 0.07, { attack: 0.003, reverb })];
-const ROOT = { rammstein: N.E3, "rusty-parchment": N.D4, "rusty-lake": N.D4 - 5, "midnight-glow": N.A3, "editorial-light": N.C4 };
-const ARPEGGIO = { rammstein: [N.E3, N.B3, N.E4, N.G4], "rusty-parchment": [N.D4, N.F4, N.A4, N.D5], "rusty-lake": [N.D3, N.F3, N.A3, N.D4], "midnight-glow": [N.A3, N.C4, N.E4, N.G4, N.B4], "editorial-light": [N.C4, N.E4, N.G4, N.B4, N.D5] };
+const ROOT = { rammstein: N.E3, "rusty-parchment": N.D4, "rusty-lake": N.D4 - 5, "midnight-glow": N.A3, "editorial-light": N.C4, "stalker-pda": N.D3 };
+const ARPEGGIO = { rammstein: [N.E3, N.B3, N.E4, N.G4], "rusty-parchment": [N.D4, N.F4, N.A4, N.D5], "rusty-lake": [N.D3, N.F3, N.A3, N.D4], "midnight-glow": [N.A3, N.C4, N.E4, N.G4, N.B4], "editorial-light": [N.C4, N.E4, N.G4, N.B4, N.D5], "stalker-pda": [N.D3, N.F3, N.A3, N.C4, N.D4] };
 export function uiPlan(type, themeId) {
   const theme = knownTheme(themeId), root = ROOT[theme];
   switch (type) {
@@ -44,6 +44,8 @@ export function uiPlan(type, themeId) {
       return [base, base + 7, base + 11].flatMap((m, i) => bell(hz(m), i * 0.3, 1.9, 0.17, 0.9));
     }
     case "tv": return [noise(0, 0.012, 0.4, 1200, 1.5, { attack: 0.002 }), tone(90, 0, 0.035, 0.3, { wave: "triangle", attack: 0.002, reverb: 0 }), noise(0.02, 0.12, 0.12, 1800, 0.5, { attack: 0.012, reverb: 0 })];
+    case "stash": return [noise(0, 0.035, 0.14, 900, 1.2, { attack: 0.004, reverb: 0.04 }), tone(220, 0, 0.09, 0.12, { wave: "triangle", glideTo: 165, reverb: 0.08 }), noise(0.12, 0.025, 0.09, 2600, 2.4), tone(1320, 0.12, 0.04, 0.05, { reverb: 0.15 })];
+    case "expedition": return [tone(98, 0, 0.32, 0.2, { wave: "triangle", glideTo: 82, reverb: 0.12 }), noise(0.02, 0.22, 0.09, 620, 0.8), tone(hz(root + 12), 0.18, 0.5, 0.1, { reverb: 0.5 }), tone(hz(root + 19), 0.26, 0.42, 0.07, { reverb: 0.55 })];
     default: return [];
   }
 }
@@ -63,6 +65,15 @@ export function weatherPlan(weather, themeId) {
     { kind: "noise", color: "pink", filter: { type: "lowpass", freq: 320, q: 0.5 }, gain: 0.22, lfo: { rate: 0.04, depth: 0.15 } },
     { kind: "drone", voices: [{ midi: 28, wave: "sine", detune: 0 }, { midi: 35, wave: "triangle", detune: 3, gain: 0.3 }], filter: { type: "lowpass", freq: 150, q: 0.5 }, gain: 0.1, lfo: { rate: 0.03, depth: 0.1 } }
   ], notes: null, events: [{ kind: "thump", period: 1.5, pair: 0.22, gain: 0.2, minFreq: 95, maxFreq: 140, dur: 0.11 }] };
+  if (weather === "zone") return { theme, weather, layers: [
+    { kind: "noise", color: "pink", filter: { type: "bandpass", freq: 520, q: 0.7 }, gain: 0.13, lfo: { rate: 0.035, depth: 0.55 } },
+    { kind: "noise", color: "pink", filter: { type: "lowpass", freq: 180, q: 0.5 }, gain: 0.09, lfo: { rate: 0.07, depth: 0.3 } },
+    { kind: "drone", voices: [{ midi: N.D2, wave: "triangle", detune: -4 }, { midi: N.A2, wave: "sine", detune: 3, gain: 0.35 }], filter: { type: "lowpass", freq: 210, q: 0.5 }, gain: 0.07, lfo: { rate: 0.025, depth: 0.25 } }
+  ], notes: null, events: [
+    { kind: "crackle", minGap: 0.3, maxGap: 2.2, gain: 0.09, minFreq: 1500, maxFreq: 3900, minDur: 0.004, maxDur: 0.014 },
+    { kind: "dosimeter", minGap: 2.8, maxGap: 7.5, gain: 0.055, minFreq: 2300, maxFreq: 3600 },
+    { kind: "radio", minGap: 25, maxGap: 62, gain: 0.034 }
+  ] };
   return { theme, weather: "station", layers: [
     { kind: "noise", color: "pink", filter: { type: "lowpass", freq: 420, q: 0.4 }, gain: 0.16, lfo: { rate: 0.035, depth: 0.3 } },
     { kind: "drone", voices: [{ midi: 38, wave: "sine", detune: 0 }, { midi: 45, wave: "sine", detune: -3, gain: 0.6 }], filter: { type: "lowpass", freq: 260, q: 0.3 }, gain: 0.12, lfo: { rate: 0.025, depth: 0.2 } }
@@ -79,6 +90,10 @@ export function ambientPlan(themeId, weather = "theme") {
       { kind: "drone", voices: [{ midi: N.D2, wave: "triangle", detune: -6 }, { midi: N.D2, wave: "sawtooth", detune: 5, gain: 0.5 }, { midi: N.A2, wave: "triangle", detune: 4 }, { midi: N.A2, wave: "sawtooth", detune: -5, gain: 0.45 }], filter: { type: "lowpass", freq: lake ? 280 : 340, q: 0.6 }, gain: lake ? 0.2 : 0.17, lfo: { rate: 0.045, depth: 0.25 } }
     ], notes: { scale: harmonicMinorD.map(m => m + (lake ? -12 : 0)), minGap: 4, maxGap: 8, gain: lake ? 0.1 : 0.085, decay: 3.2, reverb: 0.9 } };
   }
+  if (theme === "stalker-pda") return { theme, layers: [
+    { kind: "drone", voices: [{ midi: N.D2, wave: "triangle", detune: -5 }, { midi: N.A2, wave: "sawtooth", detune: 4, gain: 0.35 }, { midi: N.D3, wave: "sine", detune: -2, gain: 0.28 }], filter: { type: "lowpass", freq: 260, q: 0.55 }, gain: 0.16, lfo: { rate: 0.028, depth: 0.22 } },
+    { kind: "noise", color: "pink", filter: { type: "bandpass", freq: 780, q: 0.6 }, gain: 0.035, lfo: { rate: 0.043, depth: 0.5 } }
+  ], notes: { scale: [N.D3, N.F3, N.A3, N.C4, N.D4], minGap: 9, maxGap: 22, gain: 0.07, decay: 5.2, reverb: 0.92 } };
   if (theme === "rammstein") return { theme, layers: [
     { kind: "drone", voices: [{ midi: N.E1, wave: "sine", detune: 0 }, { midi: N.E1, wave: "triangle", detune: -4, gain: 0.5 }, { midi: N.B1, wave: "sine", detune: 3, gain: 0.7 }], filter: { type: "lowpass", freq: 160, q: 0.5 }, gain: 0.32, lfo: { rate: 0.03, depth: 0.15 } },
     { kind: "metal", center: 1180, q: 14, sweep: 420, rate: 0.021, gain: 0.035, source: N.E3 }
@@ -349,6 +364,17 @@ export class SoundEngine {
       src.onended = () => { try { src.disconnect(); f.disconnect(); env.disconnect(); } catch { /* ok */ } };
     };
     if (ev.kind === "crackle") burst(0, pick(ev.minDur, ev.maxDur), ev.gain * pick(0.5, 1), pick(ev.minFreq, ev.maxFreq), 2.2);
+    else if (ev.kind === "dosimeter") burst(0, 0.008, ev.gain, pick(ev.minFreq, ev.maxFreq), 5.5, "bandpass");
+    else if (ev.kind === "radio") {
+      const level = ev.gain * pick(0.55, 1), midi = [N.D4, N.F4, N.A4, N.C5][Math.floor(this.random() * 4)];
+      for (const [offset, ratio, gain] of [[0, 1, level], [0.16, 2.01, level * 0.35]]) {
+        const o = c.createOscillator(), env = c.createGain(), bp = c.createBiquadFilter();
+        o.type = "triangle"; o.frequency.value = hz(midi) * ratio; bp.type = "bandpass"; bp.frequency.value = 1200; bp.Q.value = 2.2;
+        env.gain.setValueAtTime(EPS, start + offset); env.gain.exponentialRampToValueAtTime(Math.max(EPS * 2, gain), start + offset + 0.08); env.gain.exponentialRampToValueAtTime(EPS, start + offset + 1.3);
+        o.connect(bp); bp.connect(env); env.connect(scene.gain); o.start(start + offset); o.stop(start + offset + 1.4);
+        o.onended = () => { try { o.disconnect(); bp.disconnect(); env.disconnect(); } catch { /* ok */ } };
+      }
+    }
     else if (ev.kind === "drip") burst(0, ev.dur, ev.gain * pick(0.5, 1), pick(ev.minFreq, ev.maxFreq), 3.5);
     else if (ev.kind === "thump") for (const [i, level] of [[0, 1], [ev.pair, 0.8]]) {
       const o = c.createOscillator(); o.type = "sine"; const f = pick(ev.minFreq, ev.maxFreq); o.frequency.setValueAtTime(f, start + i); o.frequency.exponentialRampToValueAtTime(f * 0.7, start + i + ev.dur);
@@ -413,5 +439,3 @@ export class SoundEngine {
   }
 }
 export function createSound(options) { return new SoundEngine(options); }
-
-

@@ -417,6 +417,7 @@ export function mergeFluencyRuns(a,b){
   }
   return out.sort((x,y)=>x.date<y.date?-1:x.date>y.date?1:0).slice(-30);
 }
+const mergeZoneRecords=(a,b,max,key)=>{const out=new Map();for(const src of [Array.isArray(b)?b:[],Array.isArray(a)?a:[]])for(const x of src){if(!plain(x)||typeof x[key]!=="string"||!x[key])continue;out.set(x[key],x);}return [...out.values()].slice(-max);};
 export function mergeProfileValue(local,imported){
   const L=plain(local)?local:{},I=plain(imported)?imported:{};
   const maxN=f=>Math.max(0,Number(L[f])||0,Number(I[f])||0);
@@ -427,7 +428,7 @@ export function mergeProfileValue(local,imported){
     comebackAwards:[...awards.values()].sort((x,y)=>x.date<y.date?-1:1).slice(-50),
     chaptersCompleted:uniqArr(I.chaptersCompleted,L.chaptersCompleted,2000),
     goldenDays:uniqArr(I.goldenDays,L.goldenDays,180).sort(),frozenDates:uniqArr(I.frozenDates,L.frozenDates,180).sort(),
-    themesTried:uniqArr(I.themesTried,L.themesTried,5),leechKeys:uniqArr(I.leechKeys,L.leechKeys,300),
+    themesTried:uniqArr(I.themesTried,L.themesTried,6),leechKeys:uniqArr(I.leechKeys,L.leechKeys,300),
     booksCompleted:uniqArr(I.booksCompleted,L.booksCompleted,500),pendingReveals:uniqArr(I.pendingReveals,L.pendingReveals,60),
     listenByDay:maxMap(L.listenByDay,I.listenByDay,180,true),listenByBook:maxMap(L.listenByBook,I.listenByBook,200),
     listenByPeriod:{...maxMap(L.listenByPeriod,I.listenByPeriod)},
@@ -436,7 +437,16 @@ export function mergeProfileValue(local,imported){
     whiteDoorTriggered:L.whiteDoorTriggered===true||I.whiteDoorTriggered===true,backfilled:L.backfilled===true||I.backfilled===true,
     pendingComeback:plain(L.pendingComeback)?L.pendingComeback:null,
     outputWordsUsed:mergeOutputWords(L.outputWordsUsed,I.outputWordsUsed),outputSessionsDone:maxN("outputSessionsDone"),
-    fluencyRuns:mergeFluencyRuns(L.fluencyRuns,I.fluencyRuns)};
+    fluencyRuns:mergeFluencyRuns(L.fluencyRuns,I.fluencyRuns),
+    zoneArtifacts:minStampMap(L.zoneArtifacts,I.zoneArtifacts),
+    zoneBelt:(Array.isArray(L.zoneBelt)&&L.zoneBelt.length?uniqArr(L.zoneBelt,[],50).slice(0,2):uniqArr(I.zoneBelt,[],50).slice(0,2)),
+    zoneJournal:mergeZoneRecords(L.zoneJournal,I.zoneJournal,120,"id"),
+    zonePhrases:mergeZoneRecords(L.zonePhrases,I.zonePhrases,150,"id"),
+    monthlySnapshots:mergeZoneRecords(L.monthlySnapshots,I.monthlySnapshots,24,"month"),
+    zoneSurprises:mergeZoneRecords(L.zoneSurprises,I.zoneSurprises,80,"id"),
+    zoneSurpriseBag:(Array.isArray(L.zoneSurpriseBag)&&L.zoneSurpriseBag.length?uniqArr(L.zoneSurpriseBag,[],48):uniqArr(I.zoneSurpriseBag,[],48)),
+    zoneLastSurpriseDate:[L.zoneLastSurpriseDate,I.zoneLastSurpriseDate].filter(d=>typeof d==="string"&&DATE_RE.test(d)).sort().pop()||"",
+    zoneStashes:mergeZoneRecords(L.zoneStashes,I.zoneStashes,120,"id")};
   for(const f of ["listenSecTotal","handsFreeSecTotal","blurParagraphsRevealed","loopOrShadowUses","quickWarmupsDone","leechesTamed","nightListenSessions"])out[f]=maxN(f);
   return out;
 }
@@ -1428,14 +1438,3 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
-
-
-
-
-
-
-
-
-
-
-

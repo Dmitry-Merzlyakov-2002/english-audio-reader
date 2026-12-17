@@ -272,4 +272,50 @@
 :root:not([data-theme]) { --radius-card: 14px; --card-radius: 14px; --radius-box: 12px; --radius-relic: 12px; }
 :root { --radius-box: 14px; --radius-relic: 14px; }
 
-
+/* ===== Release v3.0: sixth ZONE PDA theme and artifact tokens ===== */
+:root[data-theme="stalker-pda"] {
+  color-scheme: dark; --ai-ok: #7bd693;
+  --bg: #0b0f0c;
+  --surface: #121711;
+  --surface-raised: #171c16;
+  --text: #e7e2cf;
+  --muted: #a9ad9d;
+  --accent: #d7b56d;
+  --accent-2: #9e7442;
+  --accent-fill: #c9a75f;
+  --on-accent: #0b0f0c;
+  --cta-bg: #c9a75f;
+  --cta-text: #0b0f0c;
+  --border: #3a4535;
+  --active: #23301f;
+  --word-active: #4a4328;
+  --translation: #d6ceb1;
+  --danger: #ff8a72;
+  --glow: rgb(201 167 95 / 28%);
+  --radius-control: 4px;
+  --radius-card: 8px;
+  --radius-pill: 4px;
+  --card-shadow: inset 0 0 0 1px rgb(201 167 95 / 16%);
+  --ambient-1: #9a8c56;
+  --ambient-2: #5f7d50;
+  --scrim: rgb(3 7 4 / 80%);
+  --speaker-narrator: #b8b09a; --speaker-joyce: #c0aa8f; --speaker-elizabeth: #aeb89a; --speaker-ron: #bb9c8d;
+  --speaker-ibrahim: #99b0b4; --speaker-donna: #b39bb3; --speaker-chris: #99b6a7; --speaker-ian: #aaa8c4;
+  --speaker-bogdan: #b8ab7e; --speaker-bernard: #96afb2; --speaker-jason: #bea49b; --speaker-mackie: #b3ad8a;
+  --speaker-bobby: #bfa5ae; --speaker-john: #9bb29c; --speaker-karen: #bea881; --speaker-female-minor-1: #b2a8b8;
+  --speaker-female-minor-2: #afa68f; --speaker-male-minor-1: #99a9b8; --speaker-male-minor-2: #a8a98e;
+  --radius-pill: 4px; --radius-card: 8px; --card-radius: 8px; --radius-box: 8px; --radius-relic: 8px;
+  --dock-radius: 8px; --dock-bg: rgb(15 21 15 / 92%); --dock-border: 1px solid #3a4535;
+  --dock-shadow: 0 10px 28px rgb(0 0 0 / 60%), inset 0 1px 0 rgb(201 167 95 / 10%);
+  --dock-active-bg: rgb(201 167 95 / 18%); --dock-active-fg: #e0c27c; --chapter-divider-color: #c9a75f;
+  --fw-screen: 700; --ls-screen: .01em;
+}
+:root[data-theme="rammstein"], :root[data-theme="rusty-parchment"], :root[data-theme="rusty-lake"],
+:root[data-theme="midnight-glow"], :root[data-theme="editorial-light"], :root[data-theme="stalker-pda"] {
+  --r-ink: var(--text); --r-paper: var(--surface-raised); --r-accent: var(--accent); --r-warm: var(--accent-2);
+  --r-cool: var(--ai-ok); --r-danger: var(--danger); --r-muted: var(--muted); --r-line: var(--border);
+  --z-ink: var(--text); --z-paper: var(--surface-raised); --z-stone: var(--surface); --z-metal: var(--border);
+  --z-glow: var(--accent); --z-rust: var(--accent-2); --z-moss: var(--ai-ok); --z-amber: var(--accent);
+  --z-danger: var(--danger); --z-muted: var(--muted);
+}
+:root[data-theme="stalker-pda"] body { background-image: radial-gradient(circle at 50% 0%, rgb(201 167 95 / 5%), transparent 52%); }

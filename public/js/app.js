@@ -575,7 +575,7 @@ async function start() {
   const LIGHT_THEMES_APP = ["rusty-parchment", "editorial-light"];
   const THEME_COLORS = {
     rammstein: "#000000", "rusty-parchment": "#f3ead8", "rusty-lake": "#0f1715",
-    "midnight-glow": "#0b0c10", "editorial-light": "#ffffff"
+    "midnight-glow": "#0b0c10", "editorial-light": "#ffffff", "stalker-pda": "#0b0f0c"
   };
   let decorTheme = "";
   let badgeShown = null;
@@ -1704,12 +1704,3 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
-
-
-
-
-
-
-
-
-

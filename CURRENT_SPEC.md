@@ -1,7 +1,7 @@
-# CURRENT_SPEC — earApp v2.9
+# CURRENT_SPEC — earApp v3.0
 
 ## Кэши и SW
-`SHELL_CACHE=ear-shell-v29-1` (61 путей, `library.json` последним), `APP_RELEASE=2.9`, `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
+`SHELL_CACHE=ear-shell-v30-1` (63 путей, `library.json` последним), `APP_RELEASE=3.0`, `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
 `forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")` с точной сверкой `reg.scope === new URL("./", location.href).href`; `reg.update()`, при появлении `reg.installing` — ожидание `installed`/`redundant` (15 с), затем `SKIP_WAITING` (ошибка `postMessage` → статус `false`); оболочка пересобирается и чужие `ear-shell-*` удаляются только если нет активного `reg.installing`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
 
 ## Хранилища
@@ -10,7 +10,7 @@
 - `localStorage`: `ear_ai_keys_v1`, `ear_ai_usage_v1`, `ear_ai_cooldowns_v1` (паузы, без сырых ключей), `ear_preset_prev_v1` (снимок до сценария, не в бэкапе), `ear_font_ext_v1`, `ear_goal_done_v1`, `ear_last_seen_v1`.
 
 ## settings/*
-`app`, `dictionary`, `srs`, `learning`, `profile`, `ai` (допустимые ключи бэкапа). `profile` дополнительно: `lastActiveDate`, `comebackAwards[≤50]`, `pendingComeback`.
+`app`, `dictionary`, `srs`, `learning`, `profile`, `ai` (допустимые ключи бэкапа). `profile` дополнительно: `lastActiveDate`, `comebackAwards[≤50]`, `pendingComeback`, `zoneArtifacts`, `zoneBelt[≤2]`, `zoneJournal[≤120]`, `zonePhrases[≤150]`, `monthlySnapshots[≤24]`, `zoneSurprises[≤80]`, `zoneSurpriseBag[≤48]`, `zoneLastSurpriseDate`, `zoneStashes[≤120]`. Новые поля остаются внутри `settings/profile`; `ear_pwa_db` v1 и `ear_ai_cache_db` v3 не мигрируются.
 
 ## srs_cards
 Основное: `key`, `lemma`, `surface`, `translation`, `pos`, `context`, `context_ru`, `en_def`, `en_example`, `note`, `confusable_with`, `tags`, `book_id/chapter_id/chunk_id`, `audio_start_ms/end_ms`, расписание (`status`, `fsrs_state`, `due_at`, `stability`, `difficulty`, `step_index`, `repetitions`, `lapses`, `consecutive_good`, `active_passes`, `last_review_at`, `updated_at`).
@@ -18,7 +18,7 @@
 `bookmarks` опционально: `inbox`, `inboxStatus` (`pending|done`), `source`, `chunk_start_ms`, `chunk_end_ms`.
 
 ## События document
-`ear:ready`, `ear:navigate`, `ear:settingschange`, `ear:chapterchange`, `ear:bookchange`, `ear:srschange`, `ear:srsready`, `ear:srshandsfree`, `ear:srserror`, `ear:learningready`, `ear:aitutorready`, `ear:profileready`, `ear:offlineready`, `ear:relicunlocked`, `ear:opensettings`, `ear:walkqueuechange`.
+`ear:ready`, `ear:navigate`, `ear:settingschange`, `ear:chapterchange`, `ear:bookchange`, `ear:srschange`, `ear:srsready`, `ear:srshandsfree`, `ear:srserror`, `ear:learningready`, `ear:aitutorready`, `ear:profileready`, `ear:offlineready`, `ear:relicunlocked`, `ear:opensettings`, `ear:walkqueuechange`, `ear:chaptercomplete`, `ear:walkdone`, `ear:ieltscomplete`.
 
 ## Публичные API
 - `app.offline`: `getStatus`, `applyUpdate`, `checkForUpdate`, `forceRefresh`, `subscribe`.
@@ -27,6 +27,7 @@
 - `app.aiTutor`: `hasKeys`, `generateTransferExample` (JSON `{"sentence"}`), `openPhrase`, `recapScene`, `setOptions`, `attachDictation(btn, input, {lang, continuous, onState, onText, dialogEl})` (abort при `close` диалога/`pagehide`; ошибки denied / no-speech / network).
 - ИИ v2.2: согласие — `<dialog id="dialog-ai-consent">` (`showModal()`), `consentState: unset|accepted|declined` (declined не перезаписывается при старте); ключ Gemini — заголовок `x-goog-api-key`; HTTP 400 с auth-ошибкой ключа → auth-cooldown ключа, модель в `noThinkingModels` только после успешного повтора; 429: `Retry-After`, суточный сброс Gemini — полночь `America/Los_Angeles`, неоднозначный 429 — пауза 90–120 с; кэш `analysePhrase` включает слово (`~slug`/`~_full`); у каждой шторки свой `AbortController`+requestId.
 - `app.profile`: `model`, `rank`, `relics`, `openStats`, `flush`.
+- `app.zone`: `openExpedition`, `plan`, `artifacts`, `render`, `close`; экспорты `zone.js`: `pickExpeditionPlan`, `hasExpeditionQuery`, `prioritizeCurrentBook`, `memoryHorizon`, `growthStats`, `wpmTrend`, `evaluateArtifacts`, `toggleBelt`, `surpriseForDay`, `makeStash`.
 
 ## Режимы и правила
 - Режимы SRS: auto, passive, active, audio, `l1_to_l2`. `active_passes += 1` при `good/easy` ТОЛЬКО в `active` (Cloze) и `l1_to_l2`; `audio` и `passive` не засчитываются (без активного вспоминания `mastered` недостижим).
@@ -35,7 +36,7 @@
 - Награда за возвращение: пауза ≥ 5 дней + ≥ 60 с слушания или оценка SRS; `RELIC_IDS.length === 68`.
 
 ## Безопасность и стиль
-Нет `innerHTML` / `outerHTML` / `insertAdjacentHTML`; DOM — `createElement`, `textContent`, `createElementNS` для статичного SVG. Залитые акценты: `background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111)`. Успех — `var(--ai-ok, #4fd18b)`, ошибка — `var(--danger)`, многострочные блоки — `--radius-box` / `--radius-card`.
+Нет `innerHTML` / `outerHTML` / `insertAdjacentHTML` / `eval` / `new Function`; DOM — `createElement`, `textContent`, `createElementNS` для статичного SVG. Залитые акценты: `background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111)`. Успех — `var(--ai-ok, #4fd18b)`, ошибка — `var(--danger)`, многострочные блоки — `--radius-box` / `--radius-card`.
 
 
 ## Правила v2.3
@@ -111,3 +112,15 @@
 - Предзагрузка: `PREFETCH_AHEAD_VALUES = [1,2,3,5,"all"]`, `"all"` — «Вся глава»; поддержка в нормализации, `#ai-prefetch-ahead`, `computeBufferStatus` и `pump()` (окно 0..length−1, сначала от текущего блока вперёд, затем пропущенное позади). Кнопка: `Прогрузить сейчас (+N вперёд)` или `Прогрузить всю главу`.
 - `<details class="ai-mp-road">📦 Прогрузить главы на дорогу</details>`: +3/+5 глав от текущей по `app.meta?.chapters`, `Начать прогрузку`/`Отменить` с отдельным `AbortController`, прогресс `Глава 2 из 3 · блок 3 из 5 (кэшировано: 8)`. Прогрузка строго read-only: `fetchJSON(resolvePath(ch.file, meta_url))`, без `reader.loadChapter`/`app.openBook`, без смены главы/позиции; свежие блоки через `isFreshBlock`, пауза `QUEUE_GAP_MS=3500` между сетевыми запросами, проверки `ensureConsent()` и `online()`, профиль `fast` (`LINK_ORDER_FAST`), отмена при cancel/потере сети/смене книги/`pagehide`, итог `Готово для офлайна: прогружено M новых блоков в K главах`. Публично: `app.aiTutor.preloadChapters(count)`.
 - CI: Sanity Check сверяет `APP_RELEASE` из `offline.js` с `APP_VERSION` из `profile.js` и версией заголовка `CURRENT_SPEC.md`; тесты покрывают A1–C2, санитайзеры A1/A2, новые типы заметок, одноразовую миграцию моделей, prefetch 5/`all`, `computeBufferStatus` для всей главы, короткий cooldown при 503 deep, изоляцию `deleteChapterBlocks` и равенство `APP_RELEASE`/`APP_VERSION`.
+
+
+## Релиз v3.0: Rusty Lake × S.T.A.L.K.E.R., Зона, память и рост
+- Оболочка: `SHELL_CACHE=ear-shell-v30-1`, ровно **63 пути**, последние `./css/zone.css`, `./js/zone.js`, затем `./data/library.json`; `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1` не менялись. `APP_RELEASE=3.0` в `offline.js`, `APP_VERSION=3.0` в `profile.js` и заголовок этой спецификации совпадают.
+- Шестая тема `stalker-pda` («S.T.A.L.K.E.R. · КПК Зоны») зарегистрирована в `storage.js`, `icons.js`, `app.js`, `profile.js`, `index.html`, `themes.css`, `manifest.webmanifest`, SW/offline. Палитра: `bg #0b0f0c`, `surface-raised #171c16`, `text #e7e2cf`, `muted #a9ad9d`, `accent #d7b56d`, `accent-fill #c9a75f`, `on-accent #0b0f0c`, `ai-ok #7bd693`; `color-scheme: dark`. Текстура сканирования — только `.cabinet-card`/`.zone-panel`, никогда не текст читалки. Общие `--r-*`/`--z-*` заданы для всех 6 тем.
+- `sound.js`: шестая тема в `SOUND_THEMES`; пятая погода `zone` — «Привал в Зоне» (ветер, огонь, редкое радио, дозиметр, без файлов и без голоса поверх книги); ambient `stalker-pda` — D-moll drone/bells; UI `stash` и `expedition`; очистка таймеров, silence/ducking и пауза при чтении сохранены.
+- Артефакты: отдельный реестр `ARTIFACT_IDS`/`ARTIFACT_SHAPES` из **12** записей в порядке `medusa, stone_flower, flash, moonlight, goldfish, soul, compass, fireball, crystal, thorn, night_star, oasis_heart`; `RELIC_IDS.length === 68` не менялся. Пояс вмещает максимум 2; перки только косметика/навигация/атмосфера и никогда не меняют `stability`, `lapses`, `active_passes`, интервалы или due FSRS.
+- `zone.js`: вход «Вылазка 60 сек» в кабинете и `?expedition=1`; `pickExpeditionPlan` соблюдает порядок walkQueue → 3 due SRS → 60 сек audio → офлайн Speaking 45 сек; компас поднимает текущую книгу; диалог имеет ровно две равные кнопки; при чтении/SRS диалог закрывается, артефакты и сюрпризы не появляются поверх книги или голоса.
+- Кабинет: панель «Зона и Рост» с вкладками артефактов, пояса, журнала, роста и архива фраз; горизонт памяти, зрелость колоды/funnel SVG, WPM SVG без выдуманных IELTS Band; тайники завершённых глав, «Старый знакомый», журнал находок. Архив фраз ≤150 и сохраняет авторскую формулировку; месячные срезы ≤24; сюрпризы — детерминированный shuffle-bag через 6–10 активных дней и только в досье кабинета.
+- Бэкапы: `planMerge`/`validateBackup` неразрушающе принимают все новые поля профиля; артефакты объединяются по раннему timestamp, журнал/фразы/тайники/сюрпризы — по id, срезы — по месяцу, пояс — максимум 2; старый бэкап не стирает новые данные. События завершения: `ear:walkdone` из learning и `ear:ieltscomplete` из IELTS.
+- Правила благополучия: никаких штрафов за пропуски, сгорающих серий, XP/пыли, агрессивных напоминаний и выдуманных числовых Band-оценок (`hasBandScore` сохранён); тишина во время чтения и аудиокниги обязательна.
+- CI: 6 тем в WCAG, проверки `RELIC_IDS.length === 68` и `ARTIFACT_IDS.length === 12`, запрет `eval`/`new Function`, shell/version/spec sync. Тесты: 72+, включая 22 новых v3.0-теста на темы, реестры, Зону, merge и звук.

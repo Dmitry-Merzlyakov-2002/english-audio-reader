@@ -1,10 +1,10 @@
 // Block 9B: Memory Cabinet, daily dossier, ranks, ice cubes and honest listening tracker.
 // All dynamic text is inserted with textContent; SVG art comes from art.js (createElementNS only).
-import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS } from "./art.js";
+import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS, ARTIFACT_IDS } from "./art.js";
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "2.9";
+export const APP_VERSION = "3.0";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -16,7 +16,7 @@ export function createAppFooter(doc = document) {
   footer.append(line1, line2); return footer;
 }
 export const PROFILE_KEY = "profile";
-export const THEME_LIST = Object.freeze(["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light"]);
+export const THEME_LIST = Object.freeze(["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light", "stalker-pda"]);
 export const RANKS = Object.freeze([
   { min: 0, name: "Незнакомец в комнате" }, { min: 5, name: "Гость Отеля" }, { min: 25, name: "Детектив" },
   { min: 75, name: "Собиратель кубов" }, { min: 200, name: "Смотритель Мельницы" }, { min: 500, name: "Путник Подземного Цветения" },
@@ -64,7 +64,8 @@ export function defaultProfile() {
     chaptersCompleted: [], booksCompleted: [], blurParagraphsRevealed: 0, loopOrShadowUses: 0, quickWarmupsDone: 0, leechesTamed: 0, nightListenSessions: 0,
     whiteDoorTriggered: false, themesTried: [], dailyDossier: { date: "", listenDone: false, srsDone: false, detailDone: false, detailKey: "" }, goldenDays: [],
     iceCubes: 0, iceCubeAwardedAtStreak: 0, frozenDates: [], unlockedRelics: {}, backfilled: false, leechKeys: [], pendingReveals: [], casesOpened: {}, shelfEffects: true, sound: { ...DEFAULT_SOUND },
-    lastActiveDate: "", comebackAwards: [], pendingComeback: null, outputWordsUsed: [], outputSessionsDone: 0, fluencyRuns: [] };
+    lastActiveDate: "", comebackAwards: [], pendingComeback: null, outputWordsUsed: [], outputSessionsDone: 0, fluencyRuns: [],
+    zoneArtifacts: {}, zoneBelt: [], zoneJournal: [], zonePhrases: [], monthlySnapshots: [], zoneSurprises: [], zoneSurpriseBag: [], zoneLastSurpriseDate: "", zoneStashes: [] };
 }
 const count = (v, max = 1e9) => Number.isFinite(Number(v)) ? Math.min(max, Math.max(0, Math.floor(Number(v)))) : 0;
 const uniqueStrings = (list, max, pattern) => [...new Set((Array.isArray(list) ? list : []).filter(x => typeof x === "string" && x && x.length < 200 && (!pattern || pattern.test(x))))].slice(-max);
@@ -142,12 +143,20 @@ export function normalizeProfile(raw) {
   const relics = {};
   for (const [id, stamp] of Object.entries(v.unlockedRelics && typeof v.unlockedRelics === "object" ? v.unlockedRelics : {})) if (RELIC_IDS.includes(id) && Number.isFinite(Number(stamp)) && Number(stamp) > 0) relics[id] = Number(stamp);
   const period = v.listenByPeriod && typeof v.listenByPeriod === "object" ? v.listenByPeriod : {};
+  const artifacts = {};
+  for (const [id, stamp] of Object.entries(v.zoneArtifacts && typeof v.zoneArtifacts === "object" ? v.zoneArtifacts : {})) if (ARTIFACT_IDS.includes(id) && Number.isFinite(Number(stamp)) && Number(stamp) > 0) artifacts[id] = Number(stamp);
+  const belt = uniqueStrings(v.zoneBelt, 50).filter(id => ARTIFACT_IDS.includes(id) && artifacts[id]).slice(0, 2);
+  const journal = (Array.isArray(v.zoneJournal) ? v.zoneJournal : []).filter(x => x && typeof x === "object" && typeof x.text === "string").map(x => ({ id: typeof x.id === "string" ? x.id.slice(0, 120) : "", date: DATE.test(x.date) ? x.date : "", kind: typeof x.kind === "string" ? x.kind.slice(0, 40) : "zone", text: x.text.slice(0, 300), artifactId: ARTIFACT_IDS.includes(x.artifactId) ? x.artifactId : "" })).filter(x => x.id && x.date).slice(-120);
+  const phrases = (Array.isArray(v.zonePhrases) ? v.zonePhrases : []).filter(x => x && typeof x === "object" && typeof x.text === "string" && x.text.trim()).map(x => ({ id: typeof x.id === "string" ? x.id.slice(0, 160) : "", text: x.text.slice(0, 1000), source: typeof x.source === "string" ? x.source.slice(0, 160) : "", date: DATE.test(x.date) ? x.date : "", cardKey: typeof x.cardKey === "string" ? x.cardKey.slice(0, 300) : "" })).filter(x => x.id).slice(-150);
+  const snapshots = (Array.isArray(v.monthlySnapshots) ? v.monthlySnapshots : []).filter(x => x && typeof x === "object" && typeof x.month === "string" && x.month.length === 7).map(x => ({ month: x.month, activeWords: count(x.activeWords), strongWords: count(x.strongWords), activePasses2: count(x.activePasses2), mastered: count(x.mastered), outputWords: count(x.outputWords), medianWpm: count(x.medianWpm, 5000), samples: count(x.samples, 1e6), samplePhraseId: typeof x.samplePhraseId === "string" ? x.samplePhraseId.slice(0, 160) : "" })).slice(-24);
+  const surprises = (Array.isArray(v.zoneSurprises) ? v.zoneSurprises : []).filter(x => x && typeof x === "object" && typeof x.id === "string" && DATE.test(x.date)).map(x => ({ id: x.id.slice(0, 80), date: x.date, text: typeof x.text === "string" ? x.text.slice(0, 300) : "" })).slice(-80);
+  const stashes = (Array.isArray(v.zoneStashes) ? v.zoneStashes : []).filter(x => x && typeof x === "object" && typeof x.id === "string").map(x => ({ id: x.id.slice(0, 180), date: DATE.test(x.date) ? x.date : "", bookId: typeof x.bookId === "string" ? x.bookId.slice(0, 120) : "", chapterId: typeof x.chapterId === "string" ? x.chapterId.slice(0, 160) : "", rare: Array.isArray(x.rare) ? uniqueStrings(x.rare, 6) : [], oldFriends: Array.isArray(x.oldFriends) ? uniqueStrings(x.oldFriends, 6) : [] })).slice(-120);
   return {
     schema_version: 1, listenSecTotal: count(v.listenSecTotal), listenByDay: numberMap(v.listenByDay, DATE, KEEP_DAYS, 86400), listenByBook: numberMap(v.listenByBook, /^.{1,120}$/, 200),
     listenByPeriod: { morning: count(period.morning), day: count(period.day), evening: count(period.evening), night: count(period.night) },
     handsFreeSecTotal: count(v.handsFreeSecTotal), chaptersCompleted: uniqueStrings(v.chaptersCompleted, 2000, /::/), booksCompleted: uniqueStrings(v.booksCompleted, 500),
     blurParagraphsRevealed: count(v.blurParagraphsRevealed), loopOrShadowUses: count(v.loopOrShadowUses), quickWarmupsDone: count(v.quickWarmupsDone), leechesTamed: count(v.leechesTamed),
-    nightListenSessions: count(v.nightListenSessions), whiteDoorTriggered: v.whiteDoorTriggered === true, themesTried: uniqueStrings(v.themesTried, 5).filter(t => THEME_LIST.includes(t)),
+    nightListenSessions: count(v.nightListenSessions), whiteDoorTriggered: v.whiteDoorTriggered === true, themesTried: uniqueStrings(v.themesTried, 6).filter(t => THEME_LIST.includes(t)),
     dailyDossier: { date: DATE.test(dd.date) ? dd.date : "", listenDone: dd.listenDone === true, srsDone: dd.srsDone === true, detailDone: dd.detailDone === true, detailKey: typeof dd.detailKey === "string" ? dd.detailKey.slice(0, 20) : "" },
     goldenDays: uniqueStrings(v.goldenDays, KEEP_DAYS, DATE), iceCubes: Math.min(2, count(v.iceCubes)), iceCubeAwardedAtStreak: count(v.iceCubeAwardedAtStreak, 100000),
     frozenDates: uniqueStrings(v.frozenDates, KEEP_DAYS, DATE), unlockedRelics: relics, backfilled: v.backfilled === true, leechKeys: uniqueStrings(v.leechKeys, 300),
@@ -155,7 +164,9 @@ export function normalizeProfile(raw) {
     casesOpened: Object.fromEntries(Object.entries(v.casesOpened && typeof v.casesOpened === "object" ? v.casesOpened : {}).filter(([k, t]) => /^case_[a-z]+$/.test(k) && Number.isFinite(Number(t)) && Number(t) > 0).map(([k, t]) => [k, Number(t)])),
     shelfEffects: v.shelfEffects !== false, sound: normalizeSound(v.sound),
     lastActiveDate: DATE.test(v.lastActiveDate) ? v.lastActiveDate : "", comebackAwards: normalizeComebacks(v.comebackAwards), pendingComeback: normalizeComeback(v.pendingComeback),
-    outputWordsUsed: normalizeOutputWords(v.outputWordsUsed), outputSessionsDone: count(v.outputSessionsDone, 1e9), fluencyRuns: normalizeFluencyRuns(v.fluencyRuns)
+    outputWordsUsed: normalizeOutputWords(v.outputWordsUsed), outputSessionsDone: count(v.outputSessionsDone, 1e9), fluencyRuns: normalizeFluencyRuns(v.fluencyRuns),
+    zoneArtifacts: artifacts, zoneBelt: belt, zoneJournal: journal, zonePhrases: phrases, monthlySnapshots: snapshots,
+    zoneSurprises: surprises, zoneSurpriseBag: uniqueStrings(v.zoneSurpriseBag, 48), zoneLastSurpriseDate: DATE.test(v.zoneLastSurpriseDate) ? v.zoneLastSurpriseDate : "", zoneStashes: stashes
   };
 }
 export function applyDelta(profile, delta) {
@@ -639,7 +650,7 @@ export class ProfileController {
       if (!draft.chaptersCompleted.includes(id)) draft.chaptersCompleted.push(id);
       const total = this.app.reader?.meta?.chapters?.length;
       if (total && this.app.reader.book?.book_id === bookId && draft.chaptersCompleted.filter(x => x.startsWith(bookId + "::")).length >= total && !draft.booksCompleted.includes(bookId)) draft.booksCompleted.push(bookId);
-    }).then(() => this.scheduleEvaluate()).catch(() => {});
+    }).then(() => { this.doc?.dispatchEvent?.(new CustomEvent("ear:chaptercomplete", { detail: { id, bookId } })); return this.scheduleEvaluate(); }).catch(() => {});
   }
   bump(field, n = 1) { return this.store.update(draft => { draft[field] += n; }).then(() => this.scheduleEvaluate()).catch(() => {}); }
   /* ----- srs events ----- */
@@ -914,7 +925,7 @@ Object.assign(ProfileController.prototype, {
   },
   weatherChips(id) {
     const row = h("div", "weather-chips"); row.id = id; row.setAttribute("role", "radiogroup"); row.setAttribute("aria-label", "Погода для чтения");
-    for (const [value, label] of [["theme", "Тема"], ["rain", "Дождь"], ["fireplace", "Камин"], ["train", "Поезд"], ["station", "Вокзал"]]) {
+    for (const [value, label] of [["theme", "Тема"], ["rain", "Дождь"], ["fireplace", "Камин"], ["train", "Поезд"], ["station", "Вокзал"], ["zone", "Привал в Зоне"]]) {
       const chip = btn(label, "weather-chip", async () => { this.sound?.unlock(); await this.setSound({ weather: value }); }); chip.dataset.weather = value; chip.setAttribute("role", "radio"); chip.setAttribute("aria-checked", String((this.sound?.options || DEFAULT_SOUND).weather === value)); row.append(chip);
     }
     (this.weatherSets ||= []).push(row); return row;
@@ -1078,3 +1089,4 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
