@@ -37,7 +37,10 @@ const DEFAULTS = Object.freeze({
   rate: 1,
   keepScreenAwake: true,
   bluetoothOffsetMs: 0,
+  readingSurface: "theme",
+  highlightUnit: "word",
   smartResume: true,
+  smartResumeDepth: "scene",
   oledDimmer: 100,
   lastBookId: null,
   seekStepSec: 10
@@ -83,8 +86,11 @@ export function normalizeSettings(value = {}) {
     immersiveScroll: typeof value.immersiveScroll === "boolean" ? value.immersiveScroll : true,
     rate: Math.round(number(value.rate, 1, 0.8, 1.2) * 20) / 20,
     keepScreenAwake: typeof value.keepScreenAwake === "boolean" ? value.keepScreenAwake : true,
-    bluetoothOffsetMs: Math.round(number(value.bluetoothOffsetMs, 0, -300, 300) / 25) * 25,
+    bluetoothOffsetMs: Math.round(number(value.bluetoothOffsetMs, 0, -600, 600) / 25) * 25,
+    readingSurface: ["theme","paper","night"].includes(value.readingSurface) ? value.readingSurface : "theme",
+    highlightUnit: ["word","phrase"].includes(value.highlightUnit) ? value.highlightUnit : "word",
     smartResume: typeof value.smartResume === "boolean" ? value.smartResume : true,
+    smartResumeDepth: ["short","scene"].includes(value.smartResumeDepth) ? value.smartResumeDepth : "scene",
     oledDimmer: Math.round(number(value.oledDimmer, 100, 40, 100) / 5) * 5,
     lastBookId: typeof value.lastBookId === "string" ? value.lastBookId : null,
     seekStepSec: [5, 10, 15].includes(Number(value.seekStepSec)) ? Number(value.seekStepSec) : 10
@@ -753,3 +759,4 @@ class Storage {
 }
 
 export const storage = new Storage();
+

@@ -70,7 +70,7 @@ function wordGroups(words) {
 
 
 export function highlightTime(timeMs, offsetMs = 0) {
-  const offset = Number.isFinite(offsetMs) ? Math.min(300, Math.max(-300, offsetMs)) : 0;
+  const offset = Number.isFinite(offsetMs) ? Math.min(600, Math.max(-600, offsetMs)) : 0;
   return Math.max(0, timeMs + offset);
 }
 
@@ -83,7 +83,7 @@ export function endsSentence(text, nextText = "") {
   return true;
 }
 
-export function smartResumePoint(chapter, currentTimeMs) {
+export function smartResumePoint(chapter, currentTimeMs, depth = "scene") {
   const chunks = chapter?.chunks || [];
   const start = Number(chapter?.start_ms) || 0;
   const now = Math.max(start, currentTimeMs);
@@ -110,6 +110,13 @@ export function smartResumePoint(chapter, currentTimeMs) {
     if (word.end <= now && endsSentence(word.text, words[wi + 1]?.text)) boundaries.push(wi);
   }
   let timeMs = target.startMs; let label = "Умное продолжение: −1 абзац";
+  if (depth === "short" && boundaries.length > 0) {
+    const boundary = boundaries.at(-Math.min(2, boundaries.length));
+    const next = words[boundary + 1];
+    timeMs = next?.start ?? words[boundary].start;
+    label = "Умное продолжение: −" + Math.min(2, boundaries.length) + " предл.";
+    return { timeMs: Math.max(start, Math.min(timeMs, currentTimeMs)), label, sentences: Math.min(2, boundaries.length) };
+  }
   if (boundaries.length > 5) {
     const boundary = boundaries.at(-5);
     const next = words[boundary + 1];
@@ -486,7 +493,7 @@ export class Reader {
     }
 
     const ci = this.activeChunkAt(timeMs);
-    const wi = ci >= 0 && this.settings.karaoke
+    const wi = ci >= 0 && this.settings.karaoke && this.settings.highlightUnit !== "phrase"
       ? this.activeWordAt(ci, timeMs) : -1;
     const changed = ci !== this.chunkIndex;
 
@@ -548,7 +555,7 @@ export class Reader {
     const index = this.chapterAt(timeMs);
     if (index < 0) return { timeMs, label: "" };
     const chapter = this.chapter?.chapter_index === index ? this.chapter : await this.loadChapter(index);
-    return smartResumePoint(chapter, timeMs);
+    return smartResumePoint(chapter, timeMs, this.settings.smartResumeDepth || "scene");
   }
 
   clearBook() {
@@ -617,3 +624,4 @@ export class Reader {
     }
   }
 }
+

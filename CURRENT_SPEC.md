@@ -1,7 +1,7 @@
-# CURRENT_SPEC — earApp v3.1
+# CURRENT_SPEC — earApp v3.2
 
 ## Кэши и SW
-`SHELL_CACHE=ear-shell-v31-1` (65 путей, `library.json` последним), `APP_RELEASE=3.1`, `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
+`SHELL_CACHE=ear-shell-v32-1` (65 путей, `library.json` последним), `APP_RELEASE=3.2`, `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
 `forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")` с точной сверкой `reg.scope === new URL("./", location.href).href`; `reg.update()`, при появлении `reg.installing` — ожидание `installed`/`redundant` (15 с), затем `SKIP_WAITING` (ошибка `postMessage` → статус `false`); оболочка пересобирается и чужие `ear-shell-*` удаляются только если нет активного `reg.installing`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
 
 ## Хранилища
@@ -127,7 +127,7 @@
 
 
 ## Релиз v3.1: завершение контракта Зоны, полировка и 7 иконок
-- Оболочка: `SHELL_CACHE=ear-shell-v31-1` одновременно в `public/sw.js` и `public/js/offline.js`, ровно **65 путей**; два новых пути — `./icons/icon-zone.svg` и `./manifest-zone.webmanifest`, последний путь по-прежнему `./data/library.json`. `DATA_CACHE=ear-data-v7b-1` и `EXT_CACHE=ear-dict-ext-v7b-1` не менялись; `APP_VERSION=3.1` и `APP_RELEASE=3.1` синхронны заголовку спецификации.
+- Оболочка: `SHELL_CACHE=ear-shell-v32-1` одновременно в `public/sw.js` и `public/js/offline.js`, ровно **65 путей**; два новых пути — `./icons/icon-zone.svg` и `./manifest-zone.webmanifest`, последний путь по-прежнему `./data/library.json`. `DATA_CACHE=ear-data-v7b-1` и `EXT_CACHE=ear-dict-ext-v7b-1` не менялись; `APP_VERSION=3.2` и `APP_RELEASE=3.2` синхронны заголовку спецификации.
 - Архив фраз: публичный `window.earApp.zone.savePhrase({ text, source, sourceType, bookTitle, chapterTitle, firstAttempt, targetLemmas, note })`; `sourceType` — только `book|ai|ielts|manual`; текст не подменяется эталоном `model_c1`, дубликаты нормализуются, архив ограничен 150 записями, успешное сохранение показывает «Сохранено в Архив фраз». Фразы книги добавляются кнопкой «★ Фразу в Архив» через `MutationObserver` без изменения `dictionary.js`; ИИ-заметки и IELTS Speaking/Register сохраняют пользовательский текст и первую попытку.
 - Зона: ровно три вкладки — «Артефакты» (12 артефактов и компактный пояс), «Путь и рост» (журнал, funnel, then-now, WPM) и «Фразы» (фильтры «Все · Книги · IELTS · ИИ · Вручную», источник, сравнение с первой попыткой, ручное добавление в закрытом `<details>`). Все интерактивные элементы Зоны, пояса, фильтров и `.cab-fold-all` имеют минимум 44 px; артефактная SVG-графика — не больше 46×46.
 - Сюрпризы: `checkDailySurprise(profile)` проверяется на `ear:srschange`, `ear:ieltscomplete`, `ear:chapterchange`, `ear:walkdone`, завершение вылазки, завершение Fluency и `ear:profileready`; активные дни собираются из SRS/listen/expedition/IELTS/fluency/walk, один показ в день, без повторов, детерминированное окно 6–10 активных дней (первый показ не раньше третьего активного дня), только в досье кабинета.
@@ -137,3 +137,13 @@
 - Полировка: тактильные переходы 120 ms, `focus-visible`, слоистые тени, вставной highlight тёмных тем и бумажный контраст светлых тем в `themes.css`, `layout.css`, `profile.css`, `zone.css`, `srs.css`, `ielts.css`; у `stalker-pda` угловые ретикулы только на карточках КПК/артефактов. `#reader-content` и голос диктора не получают всплывающих рамок, звуков или визуального шума.
 - Бэкапы и схемы: `ear_pwa_db` v1 и `ear_ai_cache_db` v3 не мигрируются; `validateBackup` проверяет `phraseArchive`, `zoneJournal`, `stashesFound`, `monthlySnapshots`, `artifactBelt`, отклоняет битые элементы и prototype pollution. `planMerge` остаётся неразрушающим.
 - CI и тесты: проверки 65 путей, 7 манифестов, 7 SVG, синхронизации 3.1, 68/12, Zero-XSS, CSS semantic guard, WCAG AA/AAA по 6 темам и `node --test tests/core.test.mjs`; тесты дополнены `inflectionOk`, `savePhrase`, `checkDailySurprise`, `validateBackup`, storage fallback, `normalizeSettings({ appIcon: "zone" })` и геометрией арта.
+
+
+
+## v3.2 — Финальный релиз «Научная студия»
+
+- Оболочка: `SHELL_CACHE=ear-shell-v32-1` в `public/sw.js` и `public/js/offline.js`, ровно **65 путей**, `./data/library.json` последним. `DATA_CACHE=ear-data-v7b-1` и `EXT_CACHE=ear-dict-ext-v7b-1` не менялись. `APP_VERSION=3.2` и `APP_RELEASE=3.2` синхронны заголовку.
+- SRS: офлайн AWL из 570 headwords, бейдж `AWL`, академический приоритет новых карточек; активный повтор в audio засчитывается только при точном вводе без подсказки. Подписи интервалов: DSR-эвристика, не статистическая гарантия.
+- Reading: Paper/Night surfaces только для текста, measure 62ch, highlight word/phrase, short/scene resume, shadowing 0.7/1/1.2 без потолка 4.5 с, Bluetooth offset −600…600 мс.
+- IELTS: Speaking 4-3-2 офлайн, пресеты 2→1.5→1 мин и 4→3→2 мин, без Band; Register Upgrade с LCS diff.
+- Зона: месячный нарратив и session debrief без потерь; бэкапы принимают новые поля v3.2 неразрушающе. `RELIC_IDS.length === 68`, `ARTIFACT_IDS.length === 12`.

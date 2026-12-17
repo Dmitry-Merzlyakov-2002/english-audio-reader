@@ -284,8 +284,8 @@ async function start() {
     const input = make("input"); input.id = "setting-" + key; input.type = type;
     const caption = make("span", text); caption.id = "caption-" + key;
     if (type === "range") {
-      input.min = key === "oledDimmer" ? "40" : key === "seekStepSec" ? "5" : "-300";
-      input.max = key === "oledDimmer" ? "100" : key === "seekStepSec" ? "15" : "300";
+      input.min = key === "oledDimmer" ? "40" : key === "seekStepSec" ? "5" : "-600";
+      input.max = key === "oledDimmer" ? "100" : key === "seekStepSec" ? "15" : "600";
       input.step = key === "oledDimmer" ? "5" : key === "seekStepSec" ? "5" : "25";
     }
     label.append(caption, input); settingsBody(group).append(label);
@@ -667,6 +667,8 @@ async function start() {
     audio.setRate(settings.rate);
     audio.setSeekStepSec(settings.seekStepSec);
     audio.smartResume = settings.smartResume;
+    document.documentElement.dataset.readingSurface = settings.readingSurface;
+    document.documentElement.dataset.highlightUnit = settings.highlightUnit;
     document.documentElement.style.setProperty("--oled-dim-opacity", String(1 - settings.oledDimmer / 100));
     document.documentElement.style.setProperty("--oled-brightness", String(settings.oledDimmer / 100));
     for (const [key, type] of comfortControls) {
@@ -1704,3 +1706,4 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+

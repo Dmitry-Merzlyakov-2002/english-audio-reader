@@ -11,6 +11,27 @@ export const DRILL_TYPES = Object.freeze(["collocation_cloze", "paraphrase_match
 export const TRAP_LABELS = Object.freeze({ quantifier: "Подмена квантора", reverse_cause: "Обратная причина", not_given: "Not Given", false: "False" });
 export const drillKey = (type, cardKey, senseId) => `drill:${type}:${cardKey}:${senseId || "main"}:v1`;
 
+export const SPEAKING_432_PRESETS = Object.freeze({
+  quick: Object.freeze({ id: "quick", label: "Быстрый: 2 → 1.5 → 1 мин", seconds: Object.freeze([120, 90, 60]) }),
+  classic: Object.freeze({ id: "classic", label: "Классика: 4 → 3 → 2 мин", seconds: Object.freeze([240, 180, 120]) })
+});
+export const SPEAKING_432_PRESET_LIST = Object.freeze([SPEAKING_432_PRESETS.quick, SPEAKING_432_PRESETS.classic]);
+export function speaking432Rounds(preset = "quick") { return [...(SPEAKING_432_PRESETS[preset] || SPEAKING_432_PRESETS.quick).seconds]; }
+export function wordDiff(beforeText, afterText) {
+  const a = String(beforeText ?? "").trim() ? String(beforeText).trim().split(/\s+/u) : [];
+  const b = String(afterText ?? "").trim() ? String(afterText).trim().split(/\s+/u) : [];
+  const dp = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
+    dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = []; let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { out.push({ kind: "same", text: a[i] }); i++; j++; }
+    else if (j < b.length && (i >= a.length || dp[i][j + 1] > dp[i + 1][j])) { out.push({ kind: "add", text: b[j++] }); }
+    else { out.push({ kind: "del", text: a[i++] }); }
+  }
+  return out;
+}
+
 const norm = s => String(s ?? "").normalize("NFKC").toLocaleLowerCase("en").replace(/[’‘ʼ]/g, "'").replace(/\s+/g, " ").trim();
 const wordsOf = s => norm(s).split(/[^\p{L}\p{N}']+/u).filter(Boolean);
 const strOf = (v, max) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -1043,3 +1064,4 @@ export function installIelts(app) {
 function boot(app) { try { installIelts(app); } catch (error) { app?.notify?.("IELTS Lab: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+

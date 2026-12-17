@@ -1,4 +1,4 @@
-# English Audio Reader (`earApp`) · v3.1
+# English Audio Reader (`earApp`) · v3.2
 
 Офлайн-first PWA для чтения и прослушивания книг на английском языке, интервального повторения лексики (SRS) и прицельной подготовки к **IELTS (ориентир B2 → C1)**.  
 Оптимизирован под управление одной рукой в **Android Chrome** (Samsung Galaxy S24 FE, 360–412 CSS px), работает полностью без сборки и внешних npm-зависимостей (чистые ES-модули, HTML5, CSS).
@@ -81,3 +81,9 @@ python3 -m http.server 8080 -d public
 - **7 иконок и манифестов:** седьмой вариант «КПК Зоны» (`icon-zone.svg`, `manifest-zone.webmanifest`), safe-circle `r=188`, maskable-записи и shortcut «Вылазка · 60 сек» во всех манифестах.
 - **Оболочка:** 65 путей, `ear-shell-v31-1`, `APP_VERSION=3.1`, `APP_RELEASE=3.1`; `ear_pwa_db` v1 и `ear_ai_cache_db` v3 не мигрируются. 68 реликвий и 12 артефактов сохранены.
 - **QA:** Node-тесты, CI-проверки, WCAG по 6 темам и реальный Chromium на 360×800/412×915, включая скрытые состояния, все вкладки Зоны, сохранение фраз, пояс, артефакты и `getBBox()`.
+
+
+
+## v3.2
+
+Paper Mode, Night reading surface, AWL-приоритет, IELTS Speaking 4-3-2, Bluetooth-калибратор ±600 мс и прозрачный AI ledger. Оболочка `ear-shell-v32-1`, 65 путей, без миграций БД.

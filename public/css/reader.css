@@ -9,7 +9,7 @@
 }
 
 #reader-content {
-  max-width: 700px;
+  max-width: 62ch;
   margin-inline: auto;
   font-family: var(--font-book);
   font-size: var(--font-size);
@@ -222,3 +222,14 @@
 
 /* ===== Release v1.8 ===== */
 :root[data-theme="editorial-light"] .chapter-eyebrow { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+
+
+/* ===== v3.2 Paper / Night reading surfaces and measure ===== */
+:root[data-reading-surface="paper"] #reader-scroll { background: #f7f3ea; color: #1a1917; --text: #1a1917; --muted: #4d4a45; --accent: #6b3f16; --translation: #3f3c37; --word-active: #eadfc9; --active: #efe5d2; }
+:root[data-reading-surface="night"] #reader-scroll { background: #0b0c0e; color: #dde2e6; --text: #dde2e6; --muted: #aab4bc; --accent: #b7c7d6; --translation: #c4ccd3; --word-active: #26313a; --active: #1a2229; }
+:root[data-reading-surface="paper"] #reader-content,
+:root[data-reading-surface="night"] #reader-content { text-shadow: none; }
+:root[data-reading-surface="paper"] #reader-content .inline-translation,
+:root[data-reading-surface="night"] #reader-content .inline-translation { background: color-mix(in srgb, currentColor 8%, transparent); }
+@media (max-width: 480px) { #reader-content { max-width: none; width: 100%; } }

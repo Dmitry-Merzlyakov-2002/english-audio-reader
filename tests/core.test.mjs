@@ -360,7 +360,7 @@ test("v2.9: APP_RELEASE offline.js равен APP_VERSION profile.js", () => {
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
   const release = offline.match(/APP_RELEASE\s*=\s*"([^"]+)"/)?.[1];
   const version = profile.match(/APP_VERSION\s*=\s*"([^"]+)"/)?.[1];
-  assert.equal(release, version); assert.equal(release, "3.1");
+  assert.equal(release, version); assert.equal(release, "3.2");
 });
 
 
@@ -369,6 +369,7 @@ const storage30 = await import("../public/js/storage.js");
 const icons30 = await import("../public/js/icons.js");
 const art30 = await import("../public/js/art.js");
 const zone30 = await import("../public/js/zone.js");
+const reader32 = await import("../public/js/reader.js");
 const sound30 = await import("../public/js/sound.js");
 const profile30 = await import("../public/js/profile.js");
 
@@ -507,7 +508,7 @@ test("v3.0: sound.js знает пятую погоду zone и UI stash/expedit
 });
 
 test("v3.0: profile APP_VERSION и THEME_LIST синхронны релизу", () => {
-  assert.equal(profile30.APP_VERSION, "3.1"); assert.equal(profile30.PROFILE_META.version, "3.1");
+  assert.equal(profile30.APP_VERSION, "3.2"); assert.equal(profile30.PROFILE_META.version, "3.2");
   assert.deepEqual([...profile30.THEME_LIST], ["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light", "stalker-pda"]);
 });
 
@@ -577,4 +578,93 @@ test("v3.1: storage fallback переживает битый localStorage JSON",
 test("v3.1: normalizeSettings принимает appIcon zone", () => {
   assert.equal(storage30.normalizeSettings({ appIcon: "zone" }).appIcon, "zone");
   assert.equal(storage30.normalizeSettings({ appIcon: "unknown" }).appIcon, "default");
+});
+
+
+// ===== v3.2: AWL, order, reading surface, diff and 4-3-2 contract =====
+test("v3.2: AWL содержит 570 headwords и распознаёт академическое слово", () => {
+  assert.equal(srs.AWL_SIZE, 570);
+  assert.equal(srs.isAcademicWord("Analyse"), true);
+  assert.equal(srs.isAcademicWord("apple"), false);
+  assert.equal(srs.academicScore({ lemma: "analyse", tags: ["IELTS"] }), 3.7);
+});
+test("v3.2: buildQueue ставит AWL/IELTS выше при равном Zipf", () => {
+  const now = Date.UTC(2026, 0, 10, 12);
+  const opts = srs.normalizeSRSSettings({ newCardsPerDay: 5 });
+  const cards = [
+    { key: "plain", lemma: "apple", fsrs_state: "new", zipf: 4, created_at: 1, status: "learning", due_at: now },
+    { key: "academic", lemma: "analyse", tags: ["IELTS"], fsrs_state: "new", zipf: 4, created_at: 2, status: "learning", due_at: now }
+  ];
+  const q = srs.buildQueue(cards, opts, "Все слова", now, "day");
+  assert.equal(q[0].key, "academic");
+});
+test("v3.2: filterHandsFreeQueue ночью оставляет только повторы", () => {
+  const cards = [{ key: "new", fsrs_state: "new" }, { key: "review", fsrs_state: "review" }];
+  const night = new Date(2026, 0, 10, 23, 0).getTime();
+  assert.deepEqual(srs.filterHandsFreeQueue(cards, { handsFreeNightReviewOnly: true }, night).map(x => x.key), ["review"]);
+  assert.equal(srs.filterHandsFreeQueue(cards, { handsFreeNightReviewOnly: false }, night).length, 2);
+});
+test("v3.2: highlightTime ограничивает Bluetooth-сдвиг ±600 мс", () => {
+  assert.equal(reader32.highlightTime(1000, 600), 1600);
+  assert.equal(reader32.highlightTime(1000, -600), 400);
+  assert.equal(reader32.highlightTime(100, -600), 0);
+});
+test("v3.2: wordDiff возвращает LCS same/del/add", () => {
+  assert.deepEqual(ielts.wordDiff("I was very angry", "I was furious"), [
+    { kind: "same", text: "I" }, { kind: "same", text: "was" },
+    { kind: "del", text: "very" }, { kind: "del", text: "angry" },
+    { kind: "add", text: "furious" }
+  ]);
+});
+test("v3.2: Speaking 4-3-2 пресеты и раунды", () => {
+  assert.deepEqual(ielts.speaking432Rounds("quick"), [120, 90, 60]);
+  assert.deepEqual(ielts.speaking432Rounds("classic"), [240, 180, 120]);
+  assert.deepEqual(ielts.speaking432Rounds("unknown"), [120, 90, 60]);
+});
+test("v3.2: normalizeSettings знает Paper/Night, phrase и short resume", () => {
+  const v = storage30.normalizeSettings({ readingSurface: "paper", highlightUnit: "phrase", smartResumeDepth: "short" });
+  assert.equal(v.readingSurface, "paper"); assert.equal(v.highlightUnit, "phrase"); assert.equal(v.smartResumeDepth, "short");
+  assert.equal(storage30.normalizeSettings({ readingSurface: "bad", highlightUnit: "bad", smartResumeDepth: "bad" }).readingSurface, "theme");
+});
+test("v3.2: buildMonthlySnapshot остаётся без выдуманного Band", () => {
+  const snap = zone30.buildMonthlySnapshot({ fluencyRuns: [{ date: "2026-01-01", wpm: 100 }] }, [], Date.UTC(2026, 0, 10));
+  assert.equal(Object.hasOwn(snap, "band"), false);
+  assert.equal(snap.medianWpm, 100);
+});
+test("v3.2: AWL без IELTS тега даёт только академический бонус", () => {
+  assert.equal(srs.academicScore({ lemma: "analyse" }), 2.2);
+  assert.equal(srs.academicScore({ lemma: "apple", tags: ["IELTS"] }), 1.5);
+  assert.equal(srs.academicScore({ lemma: "apple" }), 0);
+});
+test("v3.2: ночной фильтр не трогает очередь днём", () => {
+  const cards = [{ key: "new", fsrs_state: "new" }, { key: "review", fsrs_state: "review" }];
+  const day = new Date(2026, 0, 10, 12, 0).getTime();
+  assert.equal(srs.filterHandsFreeQueue(cards, { handsFreeNightReviewOnly: true }, day).length, 2);
+});
+test("v3.2: wordDiff пустых строк не выдумывает токены", () => {
+  assert.deepEqual(ielts.wordDiff("", ""), []);
+  assert.deepEqual(ielts.wordDiff("hello", ""), [{ kind: "del", text: "hello" }]);
+  assert.deepEqual(ielts.wordDiff("", "hello"), [{ kind: "add", text: "hello" }]);
+});
+test("v3.2: session debrief не уходит в отрицательные значения", () => {
+  const d = zone30.buildSessionDebrief({ recalled: -3, hinted: 2.9, weakCount: -1, memoryDelta: -9 });
+  assert.equal(d.recalled, 0); assert.equal(d.hinted, 2); assert.equal(d.weakCount, 0); assert.equal(d.memoryDelta, 0);
+  assert.match(d.line, /Вспомнено: 0/);
+});
+test("v3.2: monthly narrative короткий и без Band", () => {
+  const text = zone30.monthlyNarrative({ activeWords: 12, strongWords: 3 });
+  assert.match(text, /12 слов/); assert.match(text, /3 слов/); assert.doesNotMatch(text, /Band/i);
+});
+test("v3.2: reading surface defaults остаются theme/word/scene", () => {
+  const v = storage30.normalizeSettings({});
+  assert.equal(v.readingSurface, "theme"); assert.equal(v.highlightUnit, "word"); assert.equal(v.smartResumeDepth, "scene");
+});
+test("v3.2: Bluetooth offset округляется до шага 25 и ограничен ±600", () => {
+  assert.equal(storage30.normalizeSettings({ bluetoothOffsetMs: 612 }).bluetoothOffsetMs, 600);
+  assert.equal(storage30.normalizeSettings({ bluetoothOffsetMs: -612 }).bluetoothOffsetMs, -600);
+  assert.equal(storage30.normalizeSettings({ bluetoothOffsetMs: 37 }).bluetoothOffsetMs, 25);
+});
+test("v3.2: Speaking 4-3-2 пресеты не содержат Band-полей", () => {
+  assert.equal(Object.hasOwn(ielts.SPEAKING_432_PRESETS.quick, "band"), false);
+  assert.equal(ielts.SPEAKING_432_PRESET_LIST.length, 2);
 });

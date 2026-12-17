@@ -106,3 +106,14 @@
   .ielts-archive-phrase { transition: none; }
   .ielts-archive-phrase:active { transform: none; }
 }
+
+
+
+/* ===== v3.2 Register Upgrade side-by-side diff ===== */
+.ielts-diff { display: grid; gap: 8px; }
+@media (min-width: 560px) { .ielts-diff { grid-template-columns: 1fr 1fr; } }
+.ielts-diff-col { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-box); background: var(--surface-raised); color: var(--text); line-height: 1.55; overflow-wrap: anywhere; }
+.ielts-diff-del { color: var(--danger); text-decoration: line-through; }
+.ielts-diff-add { color: var(--ai-ok); font-weight: 600; }
+.ielts-diff .ielts-diff-del,
+.ielts-diff .ielts-diff-add { background: transparent; }

@@ -227,13 +227,31 @@ export function surpriseBag(seed = "") {
   return SURPRISES.map(x => x.id).sort((a, b) => hash32(`${seed}:${a}`) - hash32(`${seed}:${b}`)).slice(0, 48);
 }
 
+export function buildSessionDebrief({ recalled = 0, hinted = 0, weakCount = 0, memoryDelta = 0 } = {}) {
+  const r = Math.max(0, Math.floor(Number(recalled) || 0));
+  const h = Math.max(0, Math.floor(Number(hinted) || 0));
+  const w = Math.max(0, Math.floor(Number(weakCount) || 0));
+  const d = Math.max(0, Math.floor(Number(memoryDelta) || 0));
+  return { recalled: r, hinted: h, weakCount: w, memoryDelta: d,
+    title: "Итог сессии",
+    line: `Вспомнено: ${r} · с подсказкой: ${h} · вернуть мягко: ${w}${d ? ` · память +${d}` : ""}` };
+}
+export function monthlyNarrative(snapshot = {}) {
+  const active = Math.max(0, Number(snapshot.activeWords) || 0);
+  const strong = Math.max(0, Number(snapshot.strongWords ?? snapshot.activePasses2) || 0);
+  const woven = strong > 0 ? ` ${strong} слов прошли два активных повтора.` : "";
+  return `В этом месяце в работе ${active} слов.${woven}`.trim();
+}
+
 export function buildMonthlySnapshot(profile = {}, cards = [], now = Date.now()) {
   const month = dayOf(now).slice(0, 7), growth = growthStats(cards), horizon = memoryHorizon(cards, now);
   const runs = wpmTrend(profile.fluencyRuns);
   const sample = [...(profile.phraseArchive || [])].reverse()[0];
-  return { month, activeWords: horizon.reduce((n, x) => n + x.count, 0), strongWords: growth.activePass2, activePasses2: growth.activePass2,
+  const snapshot = { month, activeWords: horizon.reduce((n, x) => n + x.count, 0), strongWords: growth.activePass2, activePasses2: growth.activePass2,
     mastered: growth.mastered, outputWords: (profile.outputWordsUsed || []).length, medianWpm: median(runs.map(x => x.wpm)), samples: runs.length,
     samplePhraseId: sample?.id || "" };
+  snapshot.narrative = monthlyNarrative(snapshot);
+  return snapshot;
 }
 
 export function mergeMonthlySnapshot(list = [], snapshot = null) {
@@ -589,3 +607,4 @@ function boot(app) {
 
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+

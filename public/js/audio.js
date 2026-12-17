@@ -20,6 +20,7 @@ export class AudioEngine extends EventTarget {
     this.pausedAtMs = 0;
     this.smartInitial = false;
     this.smartResume = true;
+    this.shadowingFactor = 1;
     this.beforeSmartPlay = null;
     this.onSmartNotice = () => {};
     this.lastManualSeekAt = 0;
@@ -464,6 +465,8 @@ export class AudioEngine extends EventTarget {
     return this.chunkLoop.enabled;
   }
 
+  setShadowingFactor(value) { const n=Number(value); this.shadowingFactor=[0.7,1,1.2].includes(n)?n:1; }
+
   setShadowingPause(mode) {
     const value = Number(mode);
     this.shadowMode = mode === "auto" ? "auto" : [2, 3, 4].includes(value) ? value : "off";
@@ -496,7 +499,7 @@ export class AudioEngine extends EventTarget {
   }
 
   startShadowing(chunk) {
-    const milliseconds = this.shadowMode === "auto" ? clamp((chunk.end_ms - chunk.start_ms) * 0.7, 1500, 4500) : this.shadowMode * 1000;
+    const milliseconds = this.shadowMode === "auto" ? clamp((chunk.end_ms - chunk.start_ms) * (Number.isFinite(this.shadowingFactor) ? this.shadowingFactor : 1), 1500, 14000) : this.shadowMode * 1000;
     const task = { source: this.url, deadline: Date.now() + milliseconds, sleep: { ...this.sleep } };
     this.shadowTask = task; this.shadowLastId = chunk.id;
     if (this.timeMs > chunk.end_ms) this.el.currentTime = chunk.end_ms / 1000;
@@ -561,6 +564,7 @@ export class AudioEngine extends EventTarget {
     }
   }
 }
+
 
 
 

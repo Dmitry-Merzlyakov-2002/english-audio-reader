@@ -28,6 +28,7 @@ export function normalizeLearningSettings(value = {}) {
   value = ownObject(value) ? value : {};
   const integer = (key, fallback = 0) => Number.isFinite(value[key]) ? Math.max(0, Math.round(value[key])) : fallback;
   const shadow = value.shadowingPause;
+  const shadowFactor = Number(value.shadowingFactor);
   const journal = Object.create(null);
   if (ownObject(value.chapterJournal)) for (const [book, chapters] of Object.entries(value.chapterJournal).slice(-10)) {
     if (!ownObject(chapters)) continue;
@@ -48,6 +49,7 @@ export function normalizeLearningSettings(value = {}) {
     blurTextMode: value.blurTextMode === true,
     blurAutoHide: value.blurAutoHide !== false,
     shadowingPause: shadow === "auto" ? "auto" : [2,3,4].includes(Number(shadow)) ? Number(shadow) : "off",
+    shadowingFactor: [0.7,1,1.2].includes(shadowFactor) ? shadowFactor : 1,
     loopRate: value.loopRate === 1 ? 1 : 0.8,
     lastBackupAt: integer("lastBackupAt"), cardsAtLastBackup: integer("cardsAtLastBackup"),
     backupSnoozeUntil: integer("backupSnoozeUntil"), chapterJournal: journal
@@ -706,3 +708,4 @@ export async function installLearning(app){
 function boot(app){installLearning(app).catch(error=>app.notify("Учебный слой: "+error.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",event=>boot(event.detail||window.earApp),{once:true});
+

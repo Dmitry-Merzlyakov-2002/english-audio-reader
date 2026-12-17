@@ -168,8 +168,8 @@ jobs:
           for new_path in ("./icons/icon-zone.svg", "./manifest-zone.webmanifest"):
               if sw_paths.count(new_path) != 1:
                   errors.append(f"v3.1: {new_path} должен встречаться в SHELL_PATHS ровно один раз")
-          if sw_cache != "ear-shell-v31-1":
-              errors.append(f"v3.1: SHELL_CACHE должен быть ear-shell-v31-1, найден {sw_cache}")
+          if sw_cache != "ear-shell-v32-1":
+              errors.append(f"v3.2: SHELL_CACHE должен быть ear-shell-v32-1, найден {sw_cache}")
           manifests = sorted(pub.glob("manifest*.webmanifest"))
           if len(manifests) != 7:
               errors.append(f"v3.1: ожидалось 7 манифестов, найдено {len(manifests)}")
@@ -280,6 +280,16 @@ jobs:
                   r = ratio(t[fg], t[bg])
                   if r < need:
                       errors.append(f"{theme}: {fg} на {bg} = {r:.2f} (< {need})")
+          reader_css = re.sub(r"/\*.*?\*/", "", pathlib.Path("public/css/reader.css").read_text(encoding="utf-8"), flags=re.S)
+          for surface, bg, fg, secondary in (("paper", "#f7f3ea", "#1a1917", "#4d4a45"), ("night", "#0b0c0e", "#dde2e6", "#aab4bc")):
+              if not re.search(rf'data-reading-surface="{surface}"[^{{}}]*\{{[^{{}}]*background:\s*{bg}', reader_css):
+                  errors.append(f"reader: нет фона {surface}")
+              if ratio(fg, bg) < 12:
+                  errors.append(f"reader: основной текст {surface} < 12:1")
+              if ratio(secondary, bg) < 5:
+                  errors.append(f"reader: вторичный текст {surface} < 5:1")
+          if re.search(r'data-reading-surface="(?:paper|night)"[^{}]*\{[^{}]*text-shadow:\s*(?!none)', reader_css):
+              errors.append("reader: тень текста в Paper/Night")
           if errors:
               print("Contrast check FAILED:")
               for e in errors:
@@ -299,3 +309,4 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+

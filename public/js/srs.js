@@ -1,4 +1,8 @@
 import { normalizeSettings } from "./storage.js";
+export const AWL_WORDS = new Set("analyse approach area assess assume authority available benefit concept consist constitute context contract create data define derive distribute economy environment establish estimate evident export factor finance formula function identify income indicate individual interpret involve issue labour legal legislate major method occur percent period policy principle proceed process require research respond role section sector significant similar source specific structure theory vary achieve acquire administrate affect appropriate aspect assist category chapter commission community complex compute conclude conduct consequent construct consume credit culture design distinct element equate evaluate feature final focus impact injure institute invest item journal maintain normal obtain participate perceive positive potential previous primary purchase range region regulate relevant reside resource restrict secure seek select site strategy survey text tradition transfer alternative circumstance comment compensate component consent considerable constant constrain contribute convene coordinate core corporate correspond criteria deduce demonstrate document dominate emphasis ensure exclude framework fund illustrate immigrate imply initial instance interact justify layer link locate maximise minor negate outcome partner philosophy physical proportion publish react register rely remove scheme sequence sex shift specify sufficient task technical technique technology valid volume access adequate annual apparent approximate attitude attribute civil code commit communicate concentrate confer contrast cycle debate despite dimension domestic emerge error ethnic goal grant hence hypothesis implement implicate impose integrate internal investigate job label mechanism obvious occupy option output overall parallel parameter phase predict principal prior professional project promote regime resolve retain series statistic status stress subsequent sum summary undertake academy adjust alter amend aware capacity challenge clause compound conflict consult contact decline discrete draft enable energy enforce entity equivalent evolve expand expose external facilitate fundamental generate generation image liberal licence logic margin medical mental modify monitor network notion objective orient perspective precise prime psychology pursue ratio reject revenue stable style substitute sustain symbol target transit trend version welfare whereas abstract accurate acknowledge aggregate allocate assign attach author bond brief capable cite cooperate discriminate display diverse domain edit enhance estate exceed expert explicit federal fee flexible furthermore gender ignorant incentive incidence incorporate index inhibit initiate input instruct intelligent interval lecture migrate minimum ministry motive neutral nevertheless overseas precede presume rational recover reveal scope subsidy tape trace transform transport underlie utilise adapt adult advocate aid channel chemical classic comprehensive comprise confirm contrary convert couple decade definite deny differentiate dispose dynamic eliminate empirical equip extract file finite foundation globe grade guarantee hierarchy identical ideology infer innovate insert intervene isolate media mode paradigm phenomenon priority prohibit publication quote release reverse simulate sole somewhat submit successor survive thesis topic transmit ultimate unique visible voluntary abandon accompany accumulate ambiguous append appreciate arbitrary automate bias chart clarify commodity complement conform contemporary contradict crucial currency denote detect deviate displace drama eventual exhibit exploit fluctuate guideline highlight implicit induce inevitable infrastructure inspect intense manipulate minimise nuclear offset paragraph plus practitioner predominant prospect radical random reinforce restore revise schedule tense terminate theme thereby uniform vehicle via virtual visual widespread accommodate analogy anticipate assure attain behalf bulk cease coherent coincide commence compatible concurrent confine controversy converse device devote diminish distort duration erode ethic format found inherent insight integral intermediate manual mature mediate medium military minimal mutual norm overlap passive portion preliminary protocol qualitative refine relax restrain revolution rigid route scenario sphere subordinate supplement suspend team temporary trigger unify violate vision adjacent albeit assemble collapse colleague compile conceive convince depress encounter enormous forthcoming incline integrity intrinsic invoke levy likewise nonetheless notwithstanding odd ongoing panel persist pose reluctance so-called straightforward undergo whereby".split(" "));
+export const AWL_SIZE = AWL_WORDS.size;
+export function isAcademicWord(lemma){return AWL_WORDS.has(keyText(lemma));}
+export function academicScore(card){let n=0;if(isAcademicWord(card?.lemma))n+=2.2;if((card?.tags||[]).includes("IELTS"))n+=1.5;return n;}
 
 export const DEFAULT_INTERVALS = Object.freeze([1, 24, 168, 336, 720, 2160]);
 const STORE_NAMES = ["settings", "progress", "bookmarks", "srs_cards"];
@@ -34,12 +38,13 @@ export function normalizeSRSSettings(v={}){
   const steps=v.learningStepsMinutes??[1,10];
   if(!Array.isArray(steps)||!steps.length||steps.length>10||steps.some((x,i)=>!Number.isFinite(x)||x<=0||x>1440||(i&&x<=steps[i-1])))throw Error("Шаги заучивания: возрастающие минуты (1–10 шагов).");
   const pause=v.handsFreePauseSeconds??3;if(![2,3,4,5].includes(pause))throw Error("Пауза: 2, 3, 4 или 5 секунд.");
+  const checkpoint=v.handsFreeCheckpoint??0;if(![0,5,7].includes(checkpoint))throw Error("Проверка памяти: 0, 5 или 7 карточек.");
   const gradeMode=v.gradeMode??"swipe";if(!["swipe","classic"].includes(gradeMode))throw Error("Режим оценки: swipe или classic.");
   return {intervalsHours:validateIntervals(v.intervalsHours??[...DEFAULT_INTERVALS]),dailyLimit:bounded("dailyLimit",20,0,10000,true),
     history:datedMap(v.history),newHistory:datedMap(v.newHistory,true),newCardsPerDay:bounded("newCardsPerDay",10,5,30,true),
     desiredRetention:bounded("desiredRetention",.9,.8,.95),learningStepsMinutes:[...steps],autoDifficulty:v.autoDifficulty!==false,
     showTabBadge:v.showTabBadge===true,leechThreshold:bounded("leechThreshold",4,2,20,true),handsFreePauseSeconds:pause,gradeMode,
-    handsFreeExample:v.handsFreeExample===true,responseTimes:(Array.isArray(v.responseTimes)?v.responseTimes:[]).filter(x=>Number.isFinite(x)&&x>=300&&x<=120000).slice(-31),
+    handsFreeExample:v.handsFreeExample===true,handsFreeCheckpoint:checkpoint,handsFreeNightReviewOnly:v.handsFreeNightReviewOnly!==false,responseTimes:(Array.isArray(v.responseTimes)?v.responseTimes:[]).filter(x=>Number.isFinite(x)&&x>=300&&x<=120000).slice(-31),
     bonusNew:plain(v.bonusNew)&&typeof v.bonusNew.date==="string"?{date:v.bonusNew.date,count:clamp(int(v.bonusNew.count),0,1000)}:{date:"",count:0}};
 }
 export function intervalAt(stage,intervals){const i=int(stage);return i<intervals.length?intervals[i]:Math.min(MAX_HOURS,intervals.at(-1)*1.5**Math.min(100,i-intervals.length+1));}
@@ -98,7 +103,8 @@ function reviewIntervals(c,opts,now,trainingMode="auto"){
   return {hard,good,easy};
 }
 // Deliberately lightweight DSR heuristic, not official FSRS weights/training.
-export function scheduleCard(raw,rating,settings={},now=Date.now(),trainingMode="auto"){
+export function scheduleCard(raw,rating,settings={},now=Date.now(),trainingMode="auto",typedExact=false){
+  if(typedExact&&typeof typedExact==="object")typedExact=typedExact.typedExact===true;
   rating=ratingName(rating);
   if(!["again","hard","good","easy","known"].includes(rating))throw Error("Неизвестная оценка карточки.");
   const opts=normalizeSRSSettings(Array.isArray(settings)?{intervalsHours:settings}:settings);
@@ -109,7 +115,7 @@ export function scheduleCard(raw,rating,settings={},now=Date.now(),trainingMode=
   next.difficulty=clamp(c.difficulty*.96+5*.04+({again:.8,hard:.25,good:-.1,easy:-.45}[rating]),1,10);
   next.consecutive_good=rating==="again"?0:success?c.consecutive_good+1:c.consecutive_good;
   next.repetitions=int(c.repetitions)+(success?1:0);next.lapses=int(c.lapses)+(rating==="again"&&long?1:0);
-  if(success&&ACTIVE_STAGES.has(studyStage(c,trainingMode,opts)))next.active_passes=c.active_passes+1;
+  if(success&&(ACTIVE_STAGES.has(studyStage(c,trainingMode,opts))||(trainingMode==="audio"&&typedExact===true)))next.active_passes=c.active_passes+1;
   let ms;
   const steps=opts.learningStepsMinutes;
   if(rating==="again"){
@@ -248,7 +254,7 @@ export function newAllowance(options,now=Date.now()){
 export function buildQueue(cards,options,deck="Все слова",now=Date.now(),session="day"){
   const active=cards.map(c=>migrateCard(c,now)).filter(c=>c.status!=="known"&&deckMatches(c,deck));
   const due=active.filter(c=>c.fsrs_state!=="new"&&c.due_at<=now).sort((a,b)=>a.due_at-b.due_at);
-  const fresh=active.filter(c=>c.fsrs_state==="new").sort((a,b)=>(b.zipf??-Infinity)-(a.zipf??-Infinity)||num(a.created_at)-num(b.created_at)||a.key.localeCompare(b.key)).slice(0,newAllowance(options,now));
+  const fresh=active.filter(c=>c.fsrs_state==="new").sort((a,b)=>((b.zipf??0)+academicScore(b))-((a.zipf??0)+academicScore(a))||num(a.created_at)-num(b.created_at)||a.key.localeCompare(b.key)).slice(0,newAllowance(options,now));
   if(session==="morning")return due;
   if(session==="return")return due.sort((a,b)=>(b.zipf??-Infinity)-(a.zipf??-Infinity)||retrievability(b,now)-retrievability(a,now)).slice(0,12);
   const result=session==="evening"?[...fresh,...due]:[...due,...fresh];
@@ -570,6 +576,7 @@ export class ExcerptPlayer {
     finally{if(!ok&&token===this.token){clearInterval(this.timer);this.timer=null;this.pendingCancel=null;this.el.ontimeupdate=null;this.el.onended=null;this.el.onerror=null;}}
   }
 }
+export function filterHandsFreeQueue(cards,options,now=Date.now()){const hour=new Date(now).getHours();if(!options?.handsFreeNightReviewOnly||hour<22&&hour>=5)return [...cards];return cards.filter(c=>c.fsrs_state!=="new");}
 export class HandsFreePlayer {
   constructor(app,service,{excerpt=null}={}){this.app=app;this.service=service;this.excerpt=excerpt||new ExcerptPlayer(app);this.running=false;this.paused=false;this.generation=0;this.lock=null;this.wakePending=null;this.listeners=new Set();this.mediaOwned=false;this.controller=null;this.queue=[];this.index=0;this.onMainPlay=()=>{if(app.audio.playing)this.stop();};app.audio.el.addEventListener("play",this.onMainPlay);
     /* v1.9: аварийный выход (pagehide, возврат на вкладку книги, возврат на страницу) всегда возвращает обработчики MediaSession книги. */
@@ -597,7 +604,7 @@ export class HandsFreePlayer {
   async say(text,signal){if(!text||signal.aborted)return;await this.app.dictionary.speak(text);if(signal.aborted)return;const start=Date.now();await this.delay(150,signal);while((globalThis.speechSynthesis?.speaking||globalThis.speechSynthesis?.pending)&&Date.now()-start<45000)await this.delay(80,signal);}
   async start({deck="Все слова",cards=null,pauseSeconds=this.service.options.handsFreePauseSeconds,includeExample=this.service.options.handsFreeExample}={}){
     this.stop();const startup=this.generation;await this.service.ready;if(startup!==this.generation)return this.snapshot();this.app.audio.cancelShadowing?.("srs-handsfree");this.app.audio.setChunkLoop?.({enabled:false});this.app.audio.pause();
-    this.queue=(cards||buildQueue(this.service.cards,this.service.options,deck)).map(clone);this.index=0;this.pauseSeconds=[2,3,4,5].includes(pauseSeconds)?pauseSeconds:3;this.includeExample=includeExample;this.running=!!this.queue.length;this.paused=false;
+    this.queue=filterHandsFreeQueue((cards||buildQueue(this.service.cards,this.service.options,deck)),this.service.options).map(clone);this.index=0;this.pauseSeconds=[2,3,4,5].includes(pauseSeconds)?pauseSeconds:3;this.includeExample=includeExample;this.running=!!this.queue.length;this.paused=false;
     if(!this.running){this.publish("Нет карточек для аудиоповтора");return this.snapshot();}
     this.ownMedia();void this.wake();this.run();return this.snapshot();
   }
@@ -773,11 +780,11 @@ export function createSRSService(app){
     getDeckStats(now=Date.now()){return deckStatistics(cards,options,now);},
     async setOptions(patch){await ready;const requested=clone(patch);await serialize(async()=>{const next=normalizeSRSSettings({...options,...requested});await app.storage.put("settings",{key:"srs",value:next});options=next;lastUndo=null;});publish();return api.options;},
     async setGradeMode(gradeMode){await ready;await serialize(async()=>{const next=normalizeSRSSettings({...options,gradeMode});await app.storage.put("settings",{key:"srs",value:next});options=next;if(lastUndo)lastUndo.options={...lastUndo.options,gradeMode:next.gradeMode};});publish();return api.options;},
-    async rate(key,rating,{responseMs=null,mode="auto"}={}){
+    async rate(key,rating,{responseMs=null,mode="auto",typedExact=false}={}){
       await ready;let saved;
       await serialize(async()=>{
         const raw=await app.storage.get("srs_cards",key);if(!raw||raw.status==="known")throw Error("Карточка удалена или в архиве");
-        const now=Date.now(),before=migrateCard(raw,now),r=ratingName(rating),next=scheduleCard(before,r,options,now,mode);
+        const now=Date.now(),before=migrateCard(raw,now),r=ratingName(rating),next=scheduleCard(before,r,options,now,mode,typedExact);
         const oldOptions=clone(options),date=dayKey(new Date(now)),patch={...options};
         if(r!=="known"){
           patch.history={...options.history,[date]:(options.history[date]||0)+1};
@@ -1463,3 +1470,4 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
