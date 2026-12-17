@@ -51,6 +51,7 @@ export class AudioEngine extends EventTarget {
       this.playbackState();
       this.emit("state", { playing: this.playing });
       this.startFrames();
+      this.syncReserveTimer();
     });
 
     for (const name of ["pause", "ended"]) {
@@ -70,6 +71,7 @@ export class AudioEngine extends EventTarget {
         this.playbackState();
         this.emitTick();
         this.emit("state", { playing: false });
+        this.syncReserveTimer();
       });
     }
 
@@ -100,12 +102,22 @@ export class AudioEngine extends EventTarget {
     window.addEventListener("pageshow", () => this.checkSleep());
     window.addEventListener("pagehide", () => { this.cancelShadowing("pagehide"); this.setChunkLoop({ enabled: false }); });
 
-    this.reserveTimer = setInterval(() => {
-      this.checkSleep();
-      if (document.hidden && this.playing) this.emitTick();
-    }, 500);
+    this.reserveTimer = null;
+    this.syncReserveTimer();
 
     this.installMediaSession();
+  }
+
+  syncReserveTimer() {
+    const need = Boolean(this.url) && ((!this.el.paused && !this.el.ended) || (this.sleep && this.sleep.mode !== "off"));
+    if (need && !this.reserveTimer) {
+      this.reserveTimer = setInterval(() => {
+        this.checkSleep();
+        if (document.hidden && this.playing) this.emitTick();
+      }, 500);
+    } else if (!need && this.reserveTimer) {
+      clearInterval(this.reserveTimer); this.reserveTimer = null;
+    }
   }
 
   emit(name, detail) {
@@ -183,6 +195,7 @@ export class AudioEngine extends EventTarget {
     this.url = null;
     this.restoreVolume();
     this.setSleep("off");
+    this.syncReserveTimer();
   }
 
   armSmartResume(saved = false) { this.smartInitial = Boolean(saved); this.lastManualSeekAt = 0; }
@@ -310,6 +323,7 @@ export class AudioEngine extends EventTarget {
     this.restoreVolume();
     this.emit("sleepchange", { ...this.sleep });
     this.checkSleep();
+    this.syncReserveTimer();
   }
 
   restoreVolume() {
@@ -542,5 +556,6 @@ export class AudioEngine extends EventTarget {
     }
   }
 }
+
 
 

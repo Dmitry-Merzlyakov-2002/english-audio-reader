@@ -60,11 +60,12 @@ export function retrievability(card,now=Date.now()){
   return 1/(1+t/(9*c.stability));
 }
 export const intervalDays = (S,R=.9) => clamp(Math.round(9*S*(1/R-1)),1,3650);
+const ACTIVE_STAGES=new Set(["active","l1_to_l2"]);
 export function studyStage(card,mode="auto",options=null){
   if(mode!=="auto")return mode;
   const matureActive=!options||options.autoDifficulty===true;
-  if(matureActive&&((Number(card.stability)||0)>=7||(Number(card.interval_days)||0)>=7)&&int(card.active_passes)<2)return int(card.active_passes)%2===0?"active":"audio";
-  return int(card.consecutive_good)<2?"passive":int(card.consecutive_good)===2?"active":"audio";
+  if(matureActive&&((Number(card.stability)||0)>=7||(Number(card.interval_days)||0)>=7)&&int(card.active_passes)<2)return "active";
+  const cg=int(card.consecutive_good);return cg<2?"passive":cg%2===0?"active":"audio";
 }
 const ratingName = r => ({forgot:"again",remember:"good"}[r]||r);
 function reviewIntervals(c,opts,now,trainingMode="auto"){
@@ -73,7 +74,7 @@ function reviewIntervals(c,opts,now,trainingMode="auto"){
   const good=clamp(intervalDays(c.stability*(1+growth),opts.desiredRetention),2,3649);
   const hard=clamp(Math.min(good-1,intervalDays(c.stability*(1+growth*.35)*.8,opts.desiredRetention)),1,3648);
   const easy=clamp(Math.max(good+1,intervalDays(c.stability*(1+growth*1.8)*1.3,opts.desiredRetention)),3,3650);
-  const futurePasses=c.active_passes+(studyStage(c,trainingMode,opts)!=="passive"?1:0);
+  const futurePasses=c.active_passes+(ACTIVE_STAGES.has(studyStage(c,trainingMode,opts))?1:0);
   if(c.fsrs_state==="mastered"||(futurePasses>=2&&good/(9*(1/opts.desiredRetention-1))>=90))return {hard:120,good:240,easy:365};
   return {hard,good,easy};
 }
@@ -89,7 +90,7 @@ export function scheduleCard(raw,rating,settings={},now=Date.now(),trainingMode=
   next.difficulty=clamp(c.difficulty*.96+5*.04+({again:.8,hard:.25,good:-.1,easy:-.45}[rating]),1,10);
   next.consecutive_good=rating==="again"?0:success?c.consecutive_good+1:c.consecutive_good;
   next.repetitions=int(c.repetitions)+(success?1:0);next.lapses=int(c.lapses)+(rating==="again"&&long?1:0);
-  if(success&&studyStage(c,trainingMode,opts)!=="passive")next.active_passes=c.active_passes+1;
+  if(success&&ACTIVE_STAGES.has(studyStage(c,trainingMode,opts)))next.active_passes=c.active_passes+1;
   let ms;
   const steps=opts.learningStepsMinutes;
   if(rating==="again"){
@@ -122,12 +123,26 @@ export function sameSchedule(a,b){if(!a||!b||a.updated_at!==b.updated_at)return 
 export function senseSlug(text){return String(text||"").normalize("NFKC").toLocaleLowerCase("ru").replace(/[^\p{L}\p{N}]+/gu,"-").replace(/^-+|-+$/g,"").slice(0,40)||"sense";}
 export function senseCardKey(lemma,meaning){return `card:${keyText(lemma)}::${senseSlug(meaning)}`;}
 const stripAccents=s=>String(s||"").normalize("NFD").replace(/\u0301/g,"").normalize("NFC");
-export function normalizeRu(s){return stripAccents(s).toLocaleLowerCase("ru").replace(/ё/g,"е").replace(/\([^)]*\)/g," ").replace(/\s+/g," ").trim();}
+export function normalizeRu(s){return stripAccents(s).toLocaleLowerCase("ru").replace(/ё/g,"е").replace(/\([^)]*\)/g," ").replace(/\s+/g," ").trim().replace(/^\d{1,2}\s*[).]\s*/,"");}
 export function splitMeanings(text){return String(text||"").split(/[,;\/]/).map(normalizeRu).map(x=>x.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"")).filter(Boolean);}
 export function extractAltMeanings(ruCore,limit=12){const out=[];for(const m of splitMeanings(ruCore)){if(m.length<2||m.length>40||out.includes(m))continue;out.push(m);if(out.length>=limit)break;}return out;}
 function lev(a,b){const n=a.length,m=b.length;if(!n)return m;if(!m)return n;let p=Array.from({length:m+1},(_,j)=>j);for(let i=1;i<=n;i++){const c=[i];for(let j=1;j<=m;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]!==b[j-1]));p=c;}return p[m];}
 const ruMatch=(x,y)=>x===y||(Math.min(x.length,y.length)>=5&&lev(x,y)<=1);
-const normEn=s=>String(s||"").normalize("NFKC").toLocaleLowerCase("en").replace(/[’‘ʼ]/g,"'").replace(/\s+/g," ").trim().replace(/our\b/g,"or").replace(/ise\b/g,"ize").replace(/ising\b/g,"izing").replace(/ised\b/g,"ized").replace(/tre\b/g,"ter").replace(/bre\b/g,"ber");
+const commonSuffix=(x,y)=>{let n=0;while(n<x.length&&n<y.length&&x[x.length-1-n]===y[y.length-1-n])n++;return n;};
+const ruClose=(x,y)=>x!==y&&(ruMatch(x,y)||(Math.min(x.length,y.length)>=7&&lev(x,y)<=2&&commonSuffix(x,y)>=6));
+const UKUS_KEEP=new Set(["four","hour","tour","pour","sour","your","flour","rise","wise","prise","guise","raise","praise","noise","poise","arise","precise","promise","bruise","cruise","revise","expertise"]);
+const normEnWord=w=>{if(w.length<5||UKUS_KEEP.has(w))return w;
+  if(w.length>=6&&/ising$/.test(w))return w.replace(/ising$/,"izing");
+  if(w.length>=6&&/ised$/.test(w))return w.replace(/ised$/,"ized");
+  if(w.length>=6&&/ise$/.test(w))return w.replace(/ise$/,"ize");
+  if(/[a-z]{2,}our$/.test(w))return w.replace(/our$/,"or");
+  if(/[a-z]{2,}tre$/.test(w))return w.replace(/tre$/,"ter");
+  if(/[a-z]{2,}bre$/.test(w))return w.replace(/bre$/,"ber");
+  return w;};
+const normEn=s=>{let x=String(s||"").normalize("NFKC").toLocaleLowerCase("en").replace(/[’‘ʼ]/g,"'").replace(/\s+/g," ").trim();
+  const m=x.match(/^to\s+(.+)$/);if(m)x=m[1];
+  return x.split(" ").map(normEnWord).join(" ");};
+export {normEn};
 export function checkMeaningAnswer(userInput,card,{activeSense=null,direction="ru"}={}){
   if(direction==="en"){
     const u=normEn(userInput);if(!u)return {status:"miss",expected:card.lemma||""};
@@ -138,35 +153,63 @@ export function checkMeaningAnswer(userInput,card,{activeSense=null,direction="r
   }
   const answers=splitMeanings(userInput);const target=activeSense?.meaning_ru||card.translation||"";const targets=splitMeanings(target);
   const all=[...(card.senses||[]).map(s=>({m:s.meaning_ru,list:splitMeanings(s.meaning_ru)})),{m:card.translation,list:splitMeanings(card.translation)},...(card.alt_meanings||[]).map(a=>({m:a,list:[normalizeRu(a)]}))];
-  if(answers.some(a=>targets.some(t=>ruMatch(a,t))))return {status:"exact"};
-  for(const a of answers)for(const o of all)if(o.list.some(t=>ruMatch(a,t)))return {status:"other_sense",matched:o.m,target};
+  const whole=normalizeRu(userInput).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"");
+  const isKnown=a=>all.some(o=>o.list.includes(a));
+  if(targets.includes(whole)&&whole)return {status:"exact"};
+  const hit=answers.filter(a=>targets.includes(a));
+  if(hit.length){
+    const junk=answers.filter(a=>!isKnown(a)&&!all.some(o=>o.list.some(t=>ruClose(a,t))));
+    if(junk.length)return {status:"close",partial:true,target,junk};
+    return {status:"exact"};
+  }
+  for(const a of answers)for(const o of all)if(o.list.includes(a))return {status:"other_sense",matched:o.m,target};
+  for(const a of answers){
+    if(targets.some(t=>ruClose(a,t)))return {status:"close",target};
+    for(const o of all)if(o.list.some(t=>ruClose(a,t)))return {status:"close",matched:o.m,target};
+  }
   const known=[...new Set([target,...(card.senses||[]).map(s=>s.meaning_ru),card.translation].filter(Boolean))];
   return {status:"miss",target,all:known};
 }
 const normCtx=s=>String(s||"").replace(/\s+/g," ").trim().toLocaleLowerCase("en");
 export function isMature(card){return int(card.repetitions)>=3||num(card.stability)>=7||num(card.interval_days)>=7;}
+const lastTransfer=new Map();
 export function pickTransferContext(card){
-  const base={context:card.context||"",context_ru:card.context_ru||"",transfer:false,audio:null};
-  if(!isMature(card))return base;
+  const base={context:card.context||"",context_ru:card.context_ru||"",transfer:false,audio:null,senseId:null};
+  if(!(int(card.repetitions)>=2||num(card.stability)>=5||isMature(card)))return base;
   const cur=normCtx(card.context);
   const ok=t=>{const x=String(t||"");return x.trim()&&normCtx(x)!==cur&&makeCloze({...card,context:x}).matched;};
-  const cands=[...(card.contexts||[]).map(c=>({...c})),...(card.senses||[]).filter(s=>s.context).map(s=>({context:s.context,context_ru:s.context_ru,book_id:s.book_id,chapter_id:s.chapter_id,chunk_id:s.chunk_id,audio_start_ms:s.audio_start_ms,audio_end_ms:s.audio_end_ms}))];
-  for(const c of cands)if(ok(c.context))return {context:c.context,context_ru:c.context_ru||"",transfer:true,audio:c.audio_end_ms>c.audio_start_ms?{book_id:c.book_id,chapter_id:c.chapter_id,chunk_id:c.chunk_id,audio_start_ms:c.audio_start_ms,audio_end_ms:c.audio_end_ms}:null};
-  if(ok(card.en_example))return {context:card.en_example,context_ru:"",transfer:true,audio:null};
-  if(ok(card.transfer_example))return {context:card.transfer_example,context_ru:"",transfer:true,audio:null};
-  return base;
+  const cands=[...(card.contexts||[]).map(c=>({...c,senseId:c.senseId||c.sense_id||null})),...(card.senses||[]).filter(s=>s.context).map(s=>({context:s.context,context_ru:s.context_ru,senseId:s.id||null,book_id:s.book_id,chapter_id:s.chapter_id,chunk_id:s.chunk_id,audio_start_ms:s.audio_start_ms,audio_end_ms:s.audio_end_ms})),
+    ...(card.en_example?[{context:card.en_example,context_ru:""}]:[]),...(card.transfer_example?[{context:card.transfer_example,context_ru:""}]:[])];
+  const seen=new Set(),pool=[];
+  for(const c of cands){const n=normCtx(c.context);if(seen.has(n)||!ok(c.context))continue;seen.add(n);pool.push(c);}
+  if(!pool.length)return base;
+  const last=lastTransfer.get(card.key);
+  const c=pool.find(x=>normCtx(x.context)!==last)||pool[0];
+  lastTransfer.set(card.key,normCtx(c.context));
+  return {context:c.context,context_ru:c.context_ru||"",transfer:true,senseId:c.senseId||null,audio:c.audio_end_ms>c.audio_start_ms?{book_id:c.book_id,chapter_id:c.chapter_id,chunk_id:c.chunk_id,audio_start_ms:c.audio_start_ms,audio_end_ms:c.audio_end_ms}:null};
 }
 export function contextLabel(p){return p.transfer?"Новый контекст (перенос)":"Контекст из книги";}
 export function addSenseToCard(card,{meaning_ru,context,context_ru,book_id,chapter_id,chunk_id,audio_start_ms,audio_end_ms},now=Date.now()){
-  const c={...card};
-  if(meaning_ru){c.senses=[...(c.senses||[]),{id:senseSlug(meaning_ru)+"-"+now.toString(36),meaning_ru,context,context_ru,book_id,chapter_id,chunk_id,audio_start_ms,audio_end_ms,source:"manual"}].slice(0,20);c.alt_meanings=extractAltMeanings([...(c.alt_meanings||[]),meaning_ru].join(", "));}
-  if(context&&normCtx(context)!==normCtx(c.context)&&!(c.contexts||[]).some(x=>normCtx(x.context)===normCtx(context)))c.contexts=[...(c.contexts||[]),{context,context_ru,book_id,chapter_id,chunk_id,audio_start_ms,audio_end_ms,added_at:now}].slice(0,20);
+  const c={...card};const LIM=20;
+  const push=(list,item)=>{const out=[...list,item];if(out.length<=LIM)return out;const i=out.findIndex(x=>x.source!=="manual"&&x!==item);out.splice(i>=0?i:0,1);return out;};
+  if(meaning_ru){c.senses=push(c.senses||[],{id:senseSlug(meaning_ru)+"-"+now.toString(36),meaning_ru,context,context_ru,book_id,chapter_id,chunk_id,audio_start_ms,audio_end_ms,source:"manual"});c.alt_meanings=extractAltMeanings([...(c.alt_meanings||[]),meaning_ru].join(", "),20);}
+  if(context&&normCtx(context)!==normCtx(c.context)&&!(c.contexts||[]).some(x=>normCtx(x.context)===normCtx(context)))c.contexts=push(c.contexts||[],{context,context_ru,book_id,chapter_id,chunk_id,audio_start_ms,audio_end_ms,added_at:now});
   c.updated_at=now;return c;
 }
 export function contrastPair(card,cards){
-  const t=keyText(card.confusable_with);let other=null;
-  if(t)other=cards.find(c=>c.key!==card.key&&keyText(c.lemma)===t)||{lemma:card.confusable_with,virtual:true};
-  else{const pool=cards.filter(c=>c.key!==card.key&&c.status!=="known"&&(!card.pos||c.pos===card.pos));let best=null,bd=1e9;for(const c of pool){const d=lev(keyText(card.lemma),keyText(c.lemma));if(d<bd){bd=d;best=c;}}if(best&&bd<=3)other=best;}
+  const lem=keyText(card.lemma),t=keyText(card.confusable_with);let other=null;
+  if(t&&t!==lem)other=cards.find(c=>c.key!==card.key&&keyText(c.lemma)===t)||{lemma:card.confusable_with,virtual:true};
+  else{
+    const tags=new Set(card.tags||[]);let best=null,bs=1e9;
+    for(const c of cards){
+      if(c.key===card.key||c.status==="known"||keyText(c.lemma)===lem||c.lemma===card.lemma)continue;
+      if(card.pos&&c.pos!==card.pos)continue;
+      const l=keyText(c.lemma),d=lev(lem,l),lim=Math.min(lem.length,l.length)<=4?1:2;if(d>lim)continue;
+      const shared=(c.tags||[]).filter(x=>tags.has(x)).length,score=d*10-shared*2;
+      if(score<bs){bs=score;best=c;}
+    }
+    other=best;
+  }
   return other?{a:card,b:other}:null;
 }
 export function initialGridPatch(){return null;}
@@ -176,6 +219,9 @@ export function deckMatches(c,deck="Все слова"){
   if(deck==="Книга")return book;
   if(deck==="IELTS")return !book||c.tags?.includes("IELTS");
   return c.tags?.includes(deck)||false;
+}
+export function ieltsPool(cards,now=Date.now()){
+  return cards.map(c=>migrateCard(c,now)).filter(c=>c.status!=="known"&&c.lemma&&(deckMatches(c,"IELTS")||deckMatches(c,"Книга"))&&(c.translation||c.en_def));
 }
 export function newAllowance(options,now=Date.now()){
   const date=dayKey(new Date(now));return Math.max(0,options.newCardsPerDay+(options.bonusNew.date===date?options.bonusNew.count:0)-(options.newHistory[date]?.length||0));
@@ -208,6 +254,11 @@ export function deckStatistics(cards,options,now=Date.now()){
   });
 }
 export function requeueLearning(queue,key){const q=queue.filter(x=>x!==key);q.splice(Math.min(2,q.length),0,key);return q;}
+function wordForms(b){const f=new Set([b]);
+  if(/[^aeiou]y$/.test(b)){const x=b.slice(0,-1);f.add(x+"ies");f.add(x+"ied");f.add(b+"ing");f.add(b+"s");}
+  else{f.add(b+"s");f.add(b+"es");f.add(b+"ed");f.add(b+"ing");f.add(b+"d");if(b.endsWith("e"))f.add(b.slice(0,-1)+"ing");
+    if(/[^aeiou][aeiou][^aeiouwxy]$/.test(b)){const l=b.slice(-1);f.add(b+l+"ed");f.add(b+l+"ing");}}
+  return [...f];}
 function escaped(v){return v.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");}
 export function makeCloze(card){
   const context=String(card.context||"");if(!context.trim())return {text:"",matched:false,noContext:true,answer:card.surface||card.lemma||""};
@@ -217,7 +268,16 @@ export function makeCloze(card){
     const re=new RegExp(`(^|[^\\p{L}\\p{N}])(${parts.join("\\s+")})(?=$|[^\\p{L}\\p{N}])`,"giu");
     let matched=false;const text=context.replace(re,(_,prefix)=>{matched=true;return prefix+"______";});
     if(matched)return {text,matched:true,noContext:false,answer:target};
-  }return {text:context,matched:false,noContext:false,answer:card.surface||card.lemma||""};
+  }
+  for(const rawTarget of targets){const target=rawTarget.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"");if(!target||target.length<3)continue;
+    const words=target.split(/\s+/),first=words[0].toLowerCase();if(!/^[a-z]+$/.test(first))continue;
+    const forms=wordForms(first).sort((a,b)=>b.length-a.length).map(escaped);
+    const rest=words.slice(1).map(p=>escaped(p).replace(/[’']/g,"['’]"));
+    const re=new RegExp(`(^|[^\\p{L}\\p{N}])((?:${forms.join("|")})${rest.map(r=>"\\s+"+r).join("")})(?=$|[^\\p{L}\\p{N}])`,"iu");
+    const m=re.exec(context);if(!m)continue;
+    return {text:context.slice(0,m.index)+m[1]+"______"+context.slice(m.index+m[0].length),matched:true,noContext:false,answer:m[2],inflected:true};
+  }
+  return {text:context,matched:false,noContext:false,answer:card.surface||card.lemma||""};
 }
 export function activePrompt(card){
   const cloze=makeCloze(card);if(cloze.matched)return {kind:"cloze",text:cloze.text,answer:cloze.answer};
@@ -242,9 +302,14 @@ export async function recordFullBackup(app,count,timestamp=Date.now()){
   if(app.learning?.recordBackup)return app.learning.recordBackup(count,timestamp);
   const r=await app.storage.get("settings","learning"),value={...(r?.value||{}),lastBackupAt:timestamp,cardsAtLastBackup:count};await app.storage.put("settings",{key:"learning",value});emit("ear:backupdone",{lastBackupAt:timestamp,cardsAtLastBackup:count});return value;
 }
-export function ankiCSV(cards){const q=v=>'"'+String(v??"").replaceAll('"','""')+'"';const r=[["Word","IPA","Translation","Context","Context_RU","Note","Tags"]];for(const c of cards)r.push([c.lemma,c.ipa,c.translation,c.context,c.context_ru,c.note,(c.tags||[]).map(t=>String(t).trim().replace(/\s+/g,"_")).join(" ")]);return "\uFEFF"+r.map(row=>row.map(q).join(";")).join("\r\n")+"\r\n";}
-export function safeCell(v){let x=String(v??"");if(/^[=+\-@\t\r]/.test(x))x="'"+x;return x;}
-export function safeSpreadsheetCSV(cards){const q=v=>'"'+safeCell(v).replaceAll('"','""')+'"';const r=[["Word","IPA","Translation","Context","Context_RU","Note","Tags"]];for(const c of cards)r.push([c.lemma,c.ipa,c.translation,c.context,c.context_ru,c.note,(c.tags||[]).map(t=>String(t).trim().replace(/\s+/g,"_")).join(" ")]);return "\uFEFF"+r.map(row=>row.map(q).join(";")).join("\r\n")+"\r\n";}
+const csvRows=cards=>{const r=[["Word","IPA","Translation","Context","Context_RU","Note","Tags"]];
+  for(const c of cards){const extra=(c.senses?.length||0)>1||(c.senses?.length||0)>0?[...new Set((c.senses||[]).map(x=>x.meaning_ru).filter(m=>m&&m!==c.translation))]:[];
+    const tr=[c.translation,...extra].filter(Boolean).join(" | ");
+    r.push([c.lemma,c.ipa,tr,c.context,c.context_ru,c.note,(c.tags||[]).map(t=>String(t).trim().replace(/\s+/g,"_")).join(" ")]);}
+  return r;};
+export function ankiCSV(cards){const q=v=>'"'+String(v??"").replaceAll('"','""')+'"';return "\uFEFF"+csvRows(cards).map(row=>row.map(q).join(";")).join("\r\n")+"\r\n";}
+export function safeCell(v){let x=String(v??"");if(/^[\s\u00A0]*[=+\-@\t\r\n]/.test(x))x="'"+x;return x;}
+export function safeSpreadsheetCSV(cards){const q=v=>'"'+safeCell(v).replaceAll('"','""')+'"';return "\uFEFF"+csvRows(cards).map(row=>row.map(q).join(";")).join("\r\n")+"\r\n";}
 export function downloadText(text,filename,type){const url=URL.createObjectURL(new Blob([text],{type})),a=node("a");a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
 
 function renderImportChecklist(host,r){
@@ -267,6 +332,7 @@ export function validateBackup(input){
       if(store==="settings"){
         if(!plain(r.value))throw Error("Неверные настройки");
         if(r.key==="app")r.value=normalizeSettings(r.value);
+        if(["profile","learning","ai"].includes(r.key))scanSafe(r.value);
         if(r.key==="srs")r.value=normalizeSRSSettings(r.value);
         if(r.key==="dictionary"&&typeof r.value.autoPauseOnWordTap!=="boolean")throw Error("Неверная автопауза");
       }
@@ -285,14 +351,100 @@ export function validateBackup(input){
         if(r.zipf!==undefined&&r.zipf!==null&&(!Number.isFinite(r.zipf)||r.zipf<0||r.zipf>10))throw Error("Неверная частотность");
         if(r.tags!==undefined&&(!Array.isArray(r.tags)||r.tags.some(t=>typeof t!=="string")))throw Error("Неверные теги");
         for(const f of ["translation","surface","ipa","ipa_us","pos","context","context_ru","note","book_id","chapter_id","chunk_id","en_def","en_example","confusable_with","transfer_example"])if(r[f]!==undefined&&typeof r[f]!=="string")throw Error("Неверный текст: "+f);
-        if(r.alt_meanings!==undefined&&(!Array.isArray(r.alt_meanings)||r.alt_meanings.length>50||r.alt_meanings.some(t=>typeof t!=="string")))throw Error("Неверные alt_meanings");
-        for(const f of ["senses","contexts"])if(r[f]!==undefined&&(!Array.isArray(r[f])||r[f].length>50||r[f].some(x=>!plain(x)||(f==="senses"?typeof x.meaning_ru!=="string":typeof x.context!=="string"))))throw Error("Неверный список: "+f);
+        if(r.alt_meanings!==undefined){if(!Array.isArray(r.alt_meanings)||r.alt_meanings.length>50||r.alt_meanings.some(t=>typeof t!=="string"||t.length>120))throw Error("Неверные alt_meanings");r.alt_meanings=[...new Set(r.alt_meanings.map(t=>t.trim()).filter(Boolean))].slice(0,20);}
+        if(r.synonyms_en!==undefined&&(!Array.isArray(r.synonyms_en)||r.synonyms_en.length>20||r.synonyms_en.some(t=>typeof t!=="string"||t.length>120)))throw Error("Неверные synonyms_en");
+        const LIMITS={meaning_ru:300,context:1000,context_ru:1000,en_def:400,id:80};
+        for(const f of ["senses","contexts"])if(r[f]!==undefined){
+          if(!Array.isArray(r[f])||r[f].length>50||r[f].some(x=>!plain(x)||(f==="senses"?typeof x.meaning_ru!=="string":typeof x.context!=="string")))throw Error("Неверный список: "+f);
+          for(const x of r[f]){
+            for(const [k,max]of Object.entries(LIMITS))if(x[k]!==undefined&&(typeof x[k]!=="string"||x[k].length>max))throw Error(`Неверное поле ${f}.${k}`);
+            for(const k of ["audio_start_ms","audio_end_ms"])if(x[k]!==undefined&&!finiteNonnegative(x[k]))throw Error(`Неверное время ${f}.${k}`);
+            if(x.audio_start_ms!==undefined&&x.audio_end_ms!==undefined&&x.audio_start_ms>x.audio_end_ms)throw Error(`Неверный диапазон аудио ${f}`);
+          }
+          r[f]=r[f].slice(0,20);
+        }
       }
       return r;
     });
   }return out;
 }
-export function planMerge(incoming,existing){const writes=Object.fromEntries(STORE_NAMES.map(s=>[s,[]]));let skipped=0;for(const s of STORE_NAMES){const old=new Map((existing[s]||[]).map(r=>[r.key,r]));for(const r of incoming[s]){if(s==="settings"&&!SETTINGS_KEYS.includes(r.key))continue;const before=old.get(r.key);if(s!=="settings"&&before&&(before.updated_at||before.created_at||0)>(r.updated_at||r.created_at||0)){skipped++;continue;}writes[s].push({...before,...r});}}return {writes,summary:{cards:writes.srs_cards.length,books:new Set(writes.progress.map(r=>r.book_id)).size,bookmarks:writes.bookmarks.length,settings:writes.settings.length,skipped}};}
+const DATE_RE=/^\d{4}-\d{2}-\d{2}$/;
+const POLLUTION=new Set(["__proto__","constructor","prototype"]),RAW_KEYS=new Set(["geminiKey","groqKey","openrouterKey"]);
+function scanSafe(v,depth=0){
+  if(depth>8)throw Error("Слишком глубокая вложенность настроек");
+  if(Array.isArray(v)){if(v.length>100000)throw Error("Слишком длинный список");for(const x of v)scanSafe(x,depth+1);return;}
+  if(v&&typeof v==="object"){for(const k of Object.keys(v)){if(POLLUTION.has(k)||RAW_KEYS.has(k))throw Error("Недопустимый ключ в настройках: "+k);scanSafe(v[k],depth+1);}}
+}
+const uniqArr=(a,b,max)=>[...new Set([...(Array.isArray(a)?a:[]),...(Array.isArray(b)?b:[])].filter(x=>typeof x==="string"&&x&&x.length<200))].slice(-max);
+const maxMap=(a,b,keep=null,dateKeys=false)=>{const out={};for(const src of [a,b])if(plain(src))for(const [k,v]of Object.entries(src)){if(POLLUTION.has(k)||!Number.isFinite(Number(v))||Number(v)<=0)continue;out[k]=Math.max(out[k]||0,Number(v));}
+  let e=Object.entries(out);if(keep){e=dateKeys?e.sort((x,y)=>x[0]<y[0]?-1:1).slice(-keep):e.sort((x,y)=>y[1]-x[1]).slice(0,keep);}return Object.fromEntries(e);};
+const minStampMap=(a,b)=>{const out={};for(const src of [a,b])if(plain(src))for(const [k,v]of Object.entries(src)){const t=Number(v);if(POLLUTION.has(k)||!Number.isFinite(t)||t<=0)continue;out[k]=k in out?Math.min(out[k],t):t;}return out;};
+export function mergeProfileValue(local,imported){
+  const L=plain(local)?local:{},I=plain(imported)?imported:{};
+  const maxN=f=>Math.max(0,Number(L[f])||0,Number(I[f])||0);
+  const awards=new Map();for(const x of [...(Array.isArray(I.comebackAwards)?I.comebackAwards:[]),...(Array.isArray(L.comebackAwards)?L.comebackAwards:[])])if(plain(x)&&DATE_RE.test(x.date))awards.set(x.date,{date:x.date,gapDays:Math.max(1,Math.floor(Number(x.gapDays))||1)});
+  const dates=[L.lastActiveDate,I.lastActiveDate].filter(d=>typeof d==="string"&&DATE_RE.test(d)).sort();
+  const out={...I,...L,
+    unlockedRelics:minStampMap(L.unlockedRelics,I.unlockedRelics),
+    comebackAwards:[...awards.values()].sort((x,y)=>x.date<y.date?-1:1).slice(-50),
+    chaptersCompleted:uniqArr(I.chaptersCompleted,L.chaptersCompleted,2000),
+    goldenDays:uniqArr(I.goldenDays,L.goldenDays,180).sort(),frozenDates:uniqArr(I.frozenDates,L.frozenDates,180).sort(),
+    themesTried:uniqArr(I.themesTried,L.themesTried,5),leechKeys:uniqArr(I.leechKeys,L.leechKeys,300),
+    booksCompleted:uniqArr(I.booksCompleted,L.booksCompleted,500),pendingReveals:uniqArr(I.pendingReveals,L.pendingReveals,60),
+    listenByDay:maxMap(L.listenByDay,I.listenByDay,180,true),listenByBook:maxMap(L.listenByBook,I.listenByBook,200),
+    listenByPeriod:{...maxMap(L.listenByPeriod,I.listenByPeriod)},
+    casesOpened:minStampMap(L.casesOpened,I.casesOpened),
+    lastActiveDate:dates.length?dates[dates.length-1]:"",
+    whiteDoorTriggered:L.whiteDoorTriggered===true||I.whiteDoorTriggered===true,backfilled:L.backfilled===true||I.backfilled===true,
+    pendingComeback:plain(L.pendingComeback)?L.pendingComeback:null};
+  for(const f of ["listenSecTotal","handsFreeSecTotal","blurParagraphsRevealed","loopOrShadowUses","quickWarmupsDone","leechesTamed","nightListenSessions"])out[f]=maxN(f);
+  return out;
+}
+export function mergeSrsSettingsValue(local,imported){
+  const L=plain(local)?local:{},I=plain(imported)?imported:{};
+  const nh={};for(const src of [L.newHistory,I.newHistory])if(plain(src))for(const [d,list]of Object.entries(src)){if(POLLUTION.has(d)||!Array.isArray(list))continue;nh[d]=[...new Set([...(nh[d]||[]),...list.filter(x=>typeof x==="string")])];}
+  const nhKeys=Object.keys(nh).sort().slice(-35);
+  return {...L,...I,history:Object.fromEntries(Object.entries(maxMap(L.history,I.history,35,true))),newHistory:Object.fromEntries(nhKeys.map(k=>[k,nh[k]]))};
+}
+export function mergeAiValue(local,imported){
+  const I=plain(imported)?{...imported}:{},L=plain(local)?local:{};
+  for(const k of RAW_KEYS)delete I[k];
+  const state=["accepted","declined","unset"].includes(L.consentState)?L.consentState:"unset";
+  I.consentState=state;I.consentAccepted=L.consentAccepted===true&&state==="accepted";
+  return I;
+}
+const dedupeBy=(list,keyFn,max)=>{const seen=new Set(),out=[];for(const x of list){if(!plain(x))continue;const keys=keyFn(x).filter(Boolean);if(keys.some(k=>seen.has(k)))continue;keys.forEach(k=>seen.add(k));out.push(x);if(out.length>=max)break;}return out;};
+const stable=v=>JSON.stringify(v,(k,x)=>plain(x)?Object.fromEntries(Object.entries(x).sort((a,b)=>a[0]<b[0]?-1:1)):x);
+export function mergeCardRecords(before,incoming){
+  const newer=(before.updated_at||before.created_at||0)>(incoming.updated_at||incoming.created_at||0)?before:incoming,older=newer===before?incoming:before;
+  const out={...older,...newer};
+  if(Array.isArray(newer.senses))out.senses=dedupeBy([...newer.senses,...(Array.isArray(older.senses)?older.senses:[])],x=>[x.id,normalizeRu(x.meaning_ru)],20);else delete out.senses;
+  if(Array.isArray(newer.contexts))out.contexts=dedupeBy([...newer.contexts,...(Array.isArray(older.contexts)?older.contexts:[])],x=>[normCtx(x.context)],20);else delete out.contexts;
+  if(Array.isArray(newer.alt_meanings))out.alt_meanings=[...new Set([...newer.alt_meanings,...(Array.isArray(older.alt_meanings)?older.alt_meanings:[])].map(x=>String(x).trim()).filter(Boolean))].slice(0,20);else delete out.alt_meanings;
+  return out;
+}
+export function planMerge(incoming,existing){
+  const writes=Object.fromEntries(STORE_NAMES.map(s=>[s,[]]));let skipped=0;
+  for(const s of STORE_NAMES){const old=new Map((existing[s]||[]).map(r=>[r.key,r]));
+    for(const r of incoming[s]){
+      if(s==="settings"&&!SETTINGS_KEYS.includes(r.key))continue;const before=old.get(r.key);
+      if(s==="settings"){
+        const rec={...before,...r};
+        if(r.key==="profile")rec.value=mergeProfileValue(before?.value,r.value);
+        else if(r.key==="srs")rec.value=mergeSrsSettingsValue(before?.value,r.value);
+        else if(r.key==="ai")rec.value=mergeAiValue(before?.value,r.value);
+        writes[s].push(rec);continue;
+      }
+      if(s==="srs_cards"&&before){
+        const merged=mergeCardRecords(before,r);
+        if(stable(merged)===stable(before)){skipped++;continue;}
+        writes[s].push(merged);continue;
+      }
+      if(before&&(before.updated_at||before.created_at||0)>(r.updated_at||r.created_at||0)){skipped++;continue;}
+      writes[s].push({...before,...r});
+    }}
+  return {writes,summary:{cards:writes.srs_cards.length,books:new Set(writes.progress.map(r=>r.book_id)).size,bookmarks:writes.bookmarks.length,settings:writes.settings.length,skipped}};
+}
 async function openExistingDB(storage){
   if(storage.backend!=="indexeddb"||!globalThis.indexedDB)return null;
   return new Promise((resolve,reject)=>{const r=indexedDB.open("ear_pwa_db",1);r.onupgradeneeded=()=>r.transaction.abort();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error("Ошибка открытия базы"));r.onblocked=()=>reject(Error("Закройте другие вкладки"));});
@@ -336,7 +488,7 @@ export class HandsFreePlayer {
     /* v1.9: аварийный выход (pagehide, возврат на вкладку книги, возврат на страницу) всегда возвращает обработчики MediaSession книги. */
     this.onPageHide=()=>{if(this.running)this.stop();else this.restoreMedia();};
     this.onNavigate=e=>{if(e?.detail?.view==="reader"){if(this.running)this.stop();else this.restoreMedia();}};
-    this.onVisible=()=>{if(!document.hidden&&this.mediaOwned&&!this.running)this.restoreMedia();};
+    this.onVisible=()=>{if(document.hidden)return;if(this.mediaOwned&&!this.running)this.restoreMedia();if(this.running&&!this.paused)void this.wake();};
     globalThis.addEventListener?.("pagehide",this.onPageHide);document.addEventListener?.("ear:navigate",this.onNavigate);document.addEventListener?.("visibilitychange",this.onVisible);}
   publish(phase=this.phase){this.phase=phase;for(const f of this.listeners)try{f(this.snapshot());}catch(e){report(e);}}
   snapshot(){return {running:this.running,paused:this.paused,phase:this.phase||"",remaining:this.remaining||0,index:this.index,total:this.queue.length,card:this.queue[this.index]||null};}
@@ -521,7 +673,7 @@ export function hubPlan({ queueLength = 0, overdue = 0, warmN = 0, idleDays = 0 
 }
 
 export function createSRSService(app){
-  let cards=[],options=normalizeSRSSettings(),writes=Promise.resolve(),revision=0,lastUndo=null,enrichTask=null;
+  let cards=[],options=normalizeSRSSettings(),writes=Promise.resolve(),revision=0,lastUndo=null,enrichTask=null,enrichChecked=new Set();
   const listeners=new Set();const publish=()=>{for(const cb of listeners)try{cb();}catch(e){report(e);}};
   const ready=Promise.all([app.storage.get("settings","srs"),app.storage.all("srs_cards")]).then(([r,all])=>{if(r?.value)options=normalizeSRSSettings(r.value);cards=all.map(c=>migrateCard(c));}).catch(e=>{app.notify("Не удалось загрузить SRS: "+e.message);throw e;});
   const serialize=fn=>{const task=writes.catch(()=>{}).then(fn);writes=task;return task;};
@@ -551,10 +703,12 @@ export function createSRSService(app){
     },
     async undoLast(){await ready;let restored;
       await serialize(async()=>{if(!lastUndo)throw Error("Нет оценки для отмены");const undo=lastUndo,current=await app.storage.get("srs_cards",undo.raw.key);
-        if(!sameSchedule(current,undo.after))throw Error("Карточка изменилась после оценки; отмена недоступна");
-        await saveState(undo.raw,undo.options);restored=clone(undo.raw);lastUndo=null;
+        if(!current||!SCHEDULE_FIELDS.every(f=>current[f]===undo.after[f]))throw Error("Карточка изменилась после оценки; отмена недоступна");
+        const merged={...current};for(const f of [...SCHEDULE_FIELDS,"updated_at","last_review_at","interval_days","stage_index"]){if(undo.raw[f]===undefined)delete merged[f];else merged[f]=undo.raw[f];}
+        await saveState(merged,undo.options);restored=clone(merged);lastUndo=null;
       });await api.refresh();emit("ear:srschange",{action:"undo",key:restored.key,card:restored});return restored;
     },
+    getIeltsPool(now=Date.now()){return ieltsPool(cards,now);},
     async updateNotes(key,patch){await ready;await serialize(async()=>{const c=await app.storage.get("srs_cards",key);if(!c)return;for(const f of ["note","confusable_with"])if(typeof patch[f]==="string")c[f]=patch[f].slice(0,4000);c.updated_at=Date.now();await app.storage.put("srs_cards",c);lastUndo=null;});await api.refresh();emit("ear:srschange",{action:"edit",key});},
     async patchCard(key,patch){await ready;await serialize(async()=>{const c=await app.storage.get("srs_cards",key);if(!c)return;let sched=false;
       if(typeof patch.transfer_example==="string")c.transfer_example=patch.transfer_example.slice(0,300);
@@ -562,7 +716,7 @@ export function createSRSService(app){
       if(sched){c.updated_at=Date.now();lastUndo=null;}await app.storage.put("srs_cards",c);});await api.refresh();emit("ear:srschange",{action:"edit",key});},
     async enrichCardsFromDict(onProgress=()=>{}){
       if(enrichTask)return enrichTask;
-      const task=(async()=>{await api.refresh();const needed=cards.filter(c=>c.zipf==null||!c.en_def||!c.en_example||!c.ipa_us).map(c=>c.key);let done=0,updated=0,failed=0;
+      const task=(async()=>{await api.refresh();const needed=cards.filter(c=>(c.zipf==null||!c.en_def||!c.en_example||!c.ipa_us)&&!enrichChecked.has(c.key)).map(c=>c.key);let done=0,updated=0,failed=0;
         const progress=()=>{try{onProgress({completed:done,total:needed.length,updated,failed});}catch{}};progress();
         for(const key of needed){try{const old=await app.storage.get("srs_cards",key);if(!old){done++;progress();continue;}
           const info=await app.dictionary.lookupWord(old.lemma,{bookId:old.book_id||undefined,includeRu:false,includeExt:true});
@@ -571,6 +725,7 @@ export function createSRSService(app){
               if((c[to]==null||c[to]==="")&&info[from]!=null&&info[from]!==""){c[to]=typeof info[from]==="string"?info[from].slice(0,240):info[from];changed=true;}
             }
             if(changed){c.updated_at=Date.now();await app.storage.put("srs_cards",c);updated++;lastUndo=null;}
+            if(c.zipf==null||!c.ipa_us)enrichChecked.add(key);
           });
         }catch{failed++;}done++;progress();}
         await api.refresh();emit("ear:srschange",{action:"enrich",updated});return {completed:done,total:needed.length,updated,failed};
@@ -734,7 +889,7 @@ export function mountSRS(container,app,service){
     return svg;
   }
   function renderStudy(){
-    stopStudyAudio();if(!session||!alive)return;
+    stopStudyAudio();try{activeDict?.dispose?.();}catch{}activeDict=null;if(!session||!alive)return;
     const byKey=new Map(service.cards.map(c=>[c.key,c]));
     session.queue=session.queue.filter(key=>byKey.has(key)&&byKey.get(key).status!=="known");
     const current=byKey.get(session.queue[0]),o=service.options,swipeMode=o.gradeMode!=="classic";
@@ -758,7 +913,7 @@ export function mountSRS(container,app,service){
     const L1=stage==="l1_to_l2",ACT=stage==="active"||L1;
     const pc=ACT?pickTransferContext(c):{context:c.context||"",context_ru:c.context_ru||"",transfer:false,audio:null};
     const ce=ACT?{...c,context:pc.context||c.context||"",context_ru:pc.transfer?(pc.context_ru||""):(c.context_ru||""),...(pc.transfer?(pc.audio||{book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0}):{})}:c;
-    const activeSense=(c.senses||[]).find(s=>s.context&&s.context===pc.context)||null;
+    const activeSense=(pc.senseId&&(c.senses||[]).find(s=>s.id===pc.senseId))||(c.senses||[]).find(s=>s.context&&s.context===pc.context)||null;
     session.startedAt=Date.now();let revealed=false,answerMs=null,typed="",typedRu="";
     const counts={new:0,learning:0,review:0};for(const key of session.queue){const q=byKey.get(key);counts[q.fsrs_state==="new"?"new":["learning","relearning"].includes(q.fsrs_state)?"learning":"review"]++;}
     const top=makeTop(`🔵 ${counts.new} · 🔴 ${counts.learning} · 🟢 ${counts.review} · ${minutesLabel(estimateMinutes(session.queue.length,o))}`,true);
@@ -784,20 +939,21 @@ export function mountSRS(container,app,service){
       const meaning=activeSense?.meaning_ru||c.translation||"Перевод не заполнен",cz=makeCloze(ce),ask=node("div",undefined,"srs-l1");
       ask.append(node("h2",meaning,"srs-l1-meaning"));if(c.pos)ask.append(node("p",c.pos,"srs-l1-pos"));if(cz.matched)ask.append(node("p",cz.text,"srs-cloze"));
       const hintDef=node("p",c.en_def?makeCloze({...c,context:c.en_def}).text:"Нет английского определения.","srs-muted"),hint1=node("p",`${Array.from(c.lemma)[0]||""}… · ${Array.from(c.lemma).length} символов`,"srs-muted");hintDef.hidden=true;hint1.hidden=true;
-      front.append(ask,button("Подсказка (EN определение, без слова)",()=>{hintDef.hidden=false;}),hintDef,button("1-я буква",()=>{hint1.hidden=false;}),hint1);
+      const hintRow=node("div",undefined,"srs-hint-row");hintRow.append(button("EN определение",()=>{hintDef.hidden=false;}),button("1-я буква",()=>{hint1.hidden=false;}));front.append(ask,hintRow,hintDef,hint1);
     }else{
       wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;
       front.append(node("h2","Узнайте на слух","srs-audio-prompt"),node("p","1. Послушай и вспомни смысл/слово → 2. Проверь себя","srs-muted srs-audio-steps"),button("🎧 Послушать снова",()=>audioCard(ce),"srs-audio-big"),button("0.75× Медленнее",()=>audioCard(ce,{rate:.75})),sound,button("Подсказка (показать написание)",()=>{wordEl.hidden=false;}),wordEl,ipaEl,ctxEl,button("Стоп",stopStudyAudio));
     }
     {const nb=needActiveBadge(c);if(nb)front.prepend(nb);}
     const spelling=input();spelling.placeholder="Можно ввести слово — необязательно";spelling.maxLength=180;spelling.autocomplete="off";spelling.spellcheck=false;spelling.setAttribute("autocapitalize","none");
-    spelling.addEventListener("input",()=>typed=spelling.value);if(L1){spelling.placeholder="Английское слово или выражение";front.append(field("Ваш ответ (EN)",spelling));const row=node("div",undefined,"srs-actions");row.append(button("🎤 Надиктовать (EN)",()=>dictate(spelling),"srs-secondary"),button("Проверить",()=>{typed=spelling.value;reveal();},"srs-primary"));front.append(row);}
+    spelling.addEventListener("input",()=>typed=spelling.value);if(L1){spelling.placeholder="Английское слово или выражение";front.append(field("Ваш ответ (EN)",spelling));const row=node("div",undefined,"srs-actions srs-mic-row"),mic=button("🎤 Надиктовать (EN)",()=>{},"srs-secondary");row.append(mic);front.append(row);attachMic(mic,spelling);}
     else if(stage!=="passive")front.append(field("Проверка орфографии",spelling));
     const ruIn=input();ruIn.placeholder="Своё значение по-русски — необязательно";ruIn.maxLength=120;ruIn.autocomplete="off";ruIn.addEventListener("input",()=>typedRu=ruIn.value);
     if(stage==="passive"||stage==="audio")front.append(field("Значение (RU)",ruIn));
     if((c.senses?.length||0)>0){front.prepend(node("p",`${c.pos?c.pos+" · ":""}несколько значений (${c.senses.length+1}) — смотрите на контекст`,"srs-sense-chip"));}
     if(ACT&&ce.context)front.prepend(node("p",contextLabel(pc),"srs-context-label"));
-    const showBtn=button("Показать ответ",()=>reveal(),"srs-primary srs-show");
+    const showBtn=button(L1?"Проверить / Показать ответ":"Показать ответ",()=>{if(L1||stage==="active")typed=spelling.value;reveal();},"srs-primary srs-show");
+    if(L1||stage==="active"){spelling.setAttribute("enterkeyhint","done");spelling.addEventListener("focus",()=>{try{spelling.scrollIntoView({block:"center",behavior:"smooth"});}catch{}});spelling.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();typed=spelling.value;spelling.blur();reveal();}});}
     const ru=node("div",undefined,"srs-russian");ru.hidden=true;
     ru.append(node("p",c.translation||"Перевод не заполнен.","srs-translation"));if(ce.context_ru)ru.append(node("p",ce.context_ru,"srs-context-ru"));
     const ruToggle=button("Показать перевод (RU)",()=>setRu(ru.hidden),"srs-ru-toggle");ruToggle.setAttribute("aria-expanded","false");
@@ -832,7 +988,7 @@ export function mountSRS(container,app,service){
       }).catch(()=>{if(isCurrent()){breakdown.hidden=true;setRu(true);}});
     }
     function reveal(){
-      if(revealed||session?.queue[0]!==cardKey)return;revealed=true;answerMs=Date.now()-session.startedAt;
+      if(revealed||session?.queue[0]!==cardKey)return;revealed=true;try{activeDict?.stop?.();}catch{}answerMs=Date.now()-session.startedAt;
       wordEl.hidden=false;if(ipaEl.textContent)ipaEl.hidden=false;if(ctxText){ctxEl.hidden=false;if(clozeEl&&promptKind==="cloze")clozeEl.hidden=true;}
       back.hidden=false;back.classList.add("srs-answer-in");showBtn.hidden=true;if(!swipeMode)classicRow.hidden=false;fxSound("flip");
       if(typed){const diff=node("p",undefined,"srs-spelling-diff");for(const part of spellingDiff(typed,stage==="active"?activePrompt(ce).answer:c.lemma)){const x=node("span",part.text,part.ok?"srs-letter-ok":"srs-letter-error");if(!part.ok)x.title="Ожидалось: "+(part.expected||"без символа");diff.append(x);}back.prepend(diff);}
@@ -1058,6 +1214,11 @@ export function mountSRS(container,app,service){
     dlg.append(node("h3",`«${lemma}» уже есть в словаре`),node("p","Что сделать с новым значением или примером? Расписание повторов не сбрасывается.","srs-muted"),
       button("Добавить к существующей карточке",()=>done("append"),"srs-primary"),button("Создать отдельную карточку для этого значения",()=>done("separate"),"srs-secondary"),button("Отмена",()=>done(null),"srs-secondary"));
     dlg.addEventListener("close",()=>done(null));root.append(dlg);dlg.showModal();});}
+  let activeDict=null;
+  function attachMic(btn,target){
+    if(app.aiTutor?.attachDictation){try{activeDict?.dispose?.();}catch{}activeDict=app.aiTutor.attachDictation(btn,target,{dialogEl:study,lang:"en-US",continuous:false});}
+    else btn.addEventListener("click",()=>dictate(target));
+  }
   function dictate(target){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
     if(!SR){target.focus();app.notify("Распознавание недоступно: нажмите 🎤 на клавиатуре и надиктуйте слово.");return;}
     try{const r=new SR();r.lang="en-US";r.interimResults=false;r.maxAlternatives=3;r.onresult=e=>{target.value=String(e.results[0]?.[0]?.transcript||"").trim();target.dispatchEvent(new Event("input"));};r.onerror=()=>{target.focus();app.notify("Не удалось распознать. Используйте 🎤 клавиатуры.");};r.start();}catch{target.focus();}}
@@ -1192,6 +1353,7 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
 
 
 

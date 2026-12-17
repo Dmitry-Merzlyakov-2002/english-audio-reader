@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS } from "./art.js";
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "2.2";
+export const APP_VERSION = "2.3";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -579,7 +579,10 @@ export class ProfileController {
   /* ----- srs events ----- */
   snapshotCards() { this.prevCards = new Map((this.app.srs?.cards || []).map(c => [c.key, { lapses: c.lapses || 0, repetitions: c.repetitions || 0, fsrs_state: c.fsrs_state }])); }
   onSrsChange(detail) {
-    if (detail?.action === "import") { this.store.load().then(() => this.evaluate()).catch(() => {}); this.snapshotCards(); return; }
+    if (detail?.action === "import") {
+      /* v2.3: импорт — это активность; старый lastActiveDate из файла не должен давать ложное «С возвращением». */
+      this.store.load().then(() => this.store.update(draft => { const today = dayKey(this.now()); if (!DATE.test(draft.lastActiveDate) || draft.lastActiveDate < today) draft.lastActiveDate = today; draft.pendingComeback = null; })).then(() => this.evaluate()).catch(() => {}); this.snapshotCards(); return;
+    }
     if (detail?.action === "save") { this.markDetail("dictionary"); this.markDetail("newword"); }
     if (detail?.action !== "rate" || !detail.card) { this.snapshotCards(); this.scheduleEvaluate(); return; }
     const card = detail.card, prev = this.prevCards.get(card.key), verdict = classifyRating(prev, card);
@@ -1006,6 +1009,7 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

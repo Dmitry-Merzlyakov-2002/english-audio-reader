@@ -279,3 +279,10 @@
 .srs-extra-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin: 6px 0; overflow-wrap: anywhere; }
 .srs-dup-dialog { max-width: min(92vw, 380px); padding: 16px; border-radius: var(--radius-card, 16px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); }
 .srs-dup-dialog button { display: block; width: 100%; min-height: 44px; margin: 8px 0 0; }
+
+
+/* ===== Release v2.3: L1 → L2 / Cloze под клавиатурой Android ===== */
+.srs-hint-row { display: flex; flex-wrap: nowrap; gap: 8px; margin: 8px 0; }
+.srs-hint-row > button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 8px 10px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 13.5px/1.2 var(--font-ui); }
+.srs-mic-row { margin: 6px 0; }
+.srs-study-dialog input:focus { scroll-margin-block: 35vh; }

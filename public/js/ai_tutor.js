@@ -2373,7 +2373,8 @@ export function installAiTutor(app) {
     const chapter = payload.chapter || reader.chapter, book = reader.book;
     const ci = chapter?.chunks.findIndex(c => c.id === payload.chunk.id) ?? -1;
     if (ci < 0) { out.textContent = "Фраза не найдена в текущей главе."; return; }
-    const o = store.options, bookId = book.book_id, chunk = chapter.chunks[ci];
+    const o = store.options, bookId = payload.bookId || book?.book_id, chunk = chapter.chunks[ci];
+    if (!bookId) { out.textContent = "Книга не определена."; return; }
     const wordText = String(payload.wordText || "").trim();
     const cacheChunkId = phraseCacheChunkId(chunk.id, wordText);
     const key = phraseKey(bookId, chapter.chapter_id, cacheChunkId, o.level, o.explainLang);
@@ -2508,10 +2509,17 @@ export function installAiTutor(app) {
       return res.result;
     },
     /* v2.1: разбор конкретной фразы (очередь «С прогулки»). */
-    async openPhrase({ bookId, chapterIndex, chunkId } = {}) {
-      if (!reader.book || reader.book.book_id !== bookId) throw new AiError("Откройте эту книгу, чтобы разобрать фразу с ИИ.", 0);
-      const chapter = reader.chapter?.chapter_index === chapterIndex ? reader.chapter : await reader.loadChapter(chapterIndex);
-      const chunk = chapter?.chunks?.find(x => x.id === chunkId);
+    async openPhrase({ bookId, chapterIndex, chunkId, chapter: givenChapter, chunk: givenChunk, readOnly = false } = {}) {
+      let chapter, chunk;
+      if (givenChapter && givenChunk) {
+        /* v2.3: read-only разбор — без reader.loadChapter / openBook, позиция чтения не двигается. */
+        chapter = givenChapter; chunk = givenChunk;
+        if (!bookId) throw new AiError("Не указана книга для разбора фразы.", 0);
+      } else {
+        if (!reader.book || reader.book.book_id !== bookId) throw new AiError("Откройте эту книгу, чтобы разобрать фразу с ИИ.", 0);
+        chapter = reader.chapter?.chapter_index === chapterIndex ? reader.chapter : await reader.loadChapter(chapterIndex);
+        chunk = chapter?.chunks?.find(x => x.id === chunkId);
+      }
       if (!chunk) throw new AiError("Фраза не найдена в главе.", 0);
       const head = $el("div", "sheet-heading"), close = $el("button", undefined, "Закрыть"); close.type = "button";
       close.addEventListener("click", () => dialog.close());
@@ -2521,7 +2529,7 @@ export function installAiTutor(app) {
       dialog.replaceChildren(head, body);
       session.wasPlaying = false; session.pausedByMe = false; session.allowResume = false;
       if (!dialog.open) dialog.showModal();
-      await analysePhrase(box, { chunk, wordText: "", chapter }, "note");
+      await analysePhrase(box, { chunk, wordText: "", chapter, bookId, readOnly }, "note");
     },
     /* v1.4Б: короткое напоминание сцены перед текущей точкой (кэш phrases → каскад провайдеров). */
     async recapScene({ bookId, chapter, chunkIndex } = {}) {
@@ -2551,6 +2559,7 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 
 

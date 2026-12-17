@@ -444,7 +444,8 @@ export async function installLearning(app){
   function selectTocTab(tab){tocTab=tab;for(const[key,panel]of Object.entries(panels))panel.hidden=key!==tab;for(const[key,btn]of tocButtons)btn.setAttribute("aria-pressed",String(key===tab));
     if(tab==="bookmarks")renderBookmarks().catch(reportError);if(tab!=="search")search.cancel();}
   function openTocTab(tab){if(!app.reader.book&&!(tab==="bookmarks"&&bmFilter==="walk")){app.notify("Сначала откройте книгу.");return;}selectTocTab(tab);app.openSheet("bottom-sheet-toc");}
-  let bmFilter="all",walkPlayer=null;
+  let bmFilter="all",walkPlayer=null,walkSaveTarget=null;
+  document.addEventListener("ear:srschange",e=>{if(e.detail?.action==="save"&&walkSaveTarget){walkSaveTarget.hidden=false;walkSaveTarget=null;}});
   const isPending=b=>b.inbox===true&&b.inboxStatus==="pending";
   async function getWalkPlayer(){if(!walkPlayer){const {ExcerptPlayer}=await import("./srs.js");walkPlayer=new ExcerptPlayer(app);}return walkPlayer;}
   async function walkListen(item){
@@ -454,9 +455,20 @@ export async function installLearning(app){
   async function walkAI(item){
     if(!app.aiTutor?.openPhrase){app.notify("ИИ-репетитор ещё загружается.");return;}
     walkPlayer?.stop();
-    if(app.reader.book?.book_id!==item.book_id)await jumpToLearningMoment(app,{bookId:item.book_id,timeMs:item.current_time_ms,chapterIndex:item.chapter_index||0,play:false});
-    else app.closeSheets();
-    await app.aiTutor.openPhrase({bookId:item.book_id,chapterIndex:item.chapter_index||0,chunkId:item.chunk_id});
+    const book=app.library.find(item.book_id);
+    if(!book){app.notify("Книга недоступна: импортируйте её ZIP в Библиотеке.");return;}
+    try{
+      const metaUrl=book.meta_url,meta=await fetchJSON(metaUrl),idx=item.chapter_index||0;
+      const desc=(meta.chapters||[]).find(c=>c.chapter_index===idx)||(meta.chapters||[]).find(c=>item.chapter_id&&c.chapter_id===item.chapter_id);
+      if(!desc)throw new Error("Глава не найдена в книге.");
+      const raw=await fetchJSON(resolvePath(desc.file,metaUrl)),chapter={...raw,chapter_id:raw.chapter_id||desc.chapter_id,chapter_index:desc.chapter_index};
+      const norm=x=>String(x||"").replace(/\s+/g," ").trim().toLocaleLowerCase();
+      let chunk=(chapter.chunks||[]).find(c=>c.id===item.chunk_id);
+      if(!chunk&&item.text_snippet){const snip=norm(item.text_snippet).slice(0,80);chunk=(chapter.chunks||[]).find(c=>norm(c.text).includes(snip));}
+      if(!chunk)throw new Error("Фраза не найдена в главе.");
+      app.closeSheets();
+      await app.aiTutor.openPhrase({bookId:item.book_id,chapter,chapterId:chapter.chapter_id,chapterIndex:desc.chapter_index,chunk,chunkId:chunk.id,text:chunk.text,readOnly:true});
+    }catch(error){app.notify(error?.message||"Не удалось открыть разбор фразы.");}
   }
   async function walkAdd(item){
     if(!app.srs?.openAddWithContext){app.notify("Тренажёр SRS ещё загружается.");return;}
@@ -479,10 +491,12 @@ export async function installLearning(app){
       if(bmFilter==="walk"){
         const quote=button(item.text_snippet||"Момент без текста",()=>{translation.hidden=!translation.hidden;},"walk-quote");quote.setAttribute("aria-expanded","false");
         quote.addEventListener("click",()=>quote.setAttribute("aria-expanded",String(!translation.hidden)));
-        const row=el("div",undefined,"walk-actions");
-        row.append(button("🎧 Послушать",()=>walkListen(item),"walk-act"),button("✦ С ИИ",()=>walkAI(item),"walk-act"),button("+ В словарь",()=>walkAdd(item),"walk-act"),
-          button("✓ Готово",async()=>{await api.markWalkDone(item.key);await renderBookmarks();},"walk-act"));
-        card.append(quote,meta,translation,row);
+        const row=el("div",undefined,"walk-actions"),menu=el("div",undefined,"walk-more"),saved=el("span","✓ Сохранено","walk-saved");menu.hidden=true;saved.hidden=true;
+        const more=button("Разобрать ▾",()=>{menu.hidden=!menu.hidden;more.textContent=menu.hidden?"Разобрать ▾":"Разобрать ▴";more.setAttribute("aria-expanded",String(!menu.hidden));},"walk-act walk-act-more");more.setAttribute("aria-expanded","false");
+        const addBtn=button("+ В словарь",async()=>{walkSaveTarget=saved;await walkAdd(item);},"walk-act");
+        menu.append(button("✦ С ИИ",()=>walkAI(item),"walk-act"),addBtn,button("↗ В книгу",()=>jumpToLearningMoment(app,{bookId:item.book_id,timeMs:item.current_time_ms,chapterIndex:item.chapter_index||0}),"walk-act"));
+        row.append(button("🎧 Послушать",()=>walkListen(item),"walk-act"),button("✓ Готово",async()=>{await api.markWalkDone(item.key);await renderBookmarks();},"walk-act walk-act-done"),more);
+        card.append(quote,meta,translation,row,menu,saved);
       }else{
         card.append(el("p",item.text_snippet||"Момент без текста"),meta);
         card.append(button("Перейти и послушать",()=>jumpToLearningMoment(app,{bookId:item.book_id,timeMs:item.current_time_ms,chapterIndex:item.chapter_index})),
@@ -689,6 +703,7 @@ export async function installLearning(app){
 function boot(app){installLearning(app).catch(error=>app.notify("Учебный слой: "+error.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",event=>boot(event.detail||window.earApp),{once:true});
+
 
 
 

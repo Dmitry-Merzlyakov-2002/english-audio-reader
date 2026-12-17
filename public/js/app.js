@@ -266,7 +266,9 @@ async function start() {
     ],
     closeLayer: id => { if (id === "night-peek") closeNight(); else $(id)?.close(); }
   });
-  const overlayObserver = new MutationObserver(() => { overlayHistory.sync(); wake.update(); });
+  let overlayTimer = 0;
+  const overlayFlush = () => { overlayTimer = 0; overlayHistory.sync(); wake.update(); };
+  const overlayObserver = new MutationObserver(() => { if (!overlayTimer) overlayTimer = setTimeout(overlayFlush, 40); });
   overlayObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "hidden"] });
   const settingsBody = id => document.querySelector(`#settings-group-${id} .settings-body`) ||
     document.querySelector("#bottom-sheet-settings .settings-grid");
@@ -917,13 +919,13 @@ async function start() {
     const fill = make("i", undefined, "night-lock-fill"); const text = make("span", "Удерживайте 1 сек, чтобы разблокировать");
     hold.append(fill, text); overlay.append(hold);
     peek.querySelector(".night-top")?.append(lockBtn); peek.append(overlay);
-    let timer = 0, lastTap = 0;
+    let timer = 0;
     const vibe = p => { try { navigator.vibrate?.(p); } catch {} };
     const stop = () => { clearTimeout(timer); timer = 0; fill.classList.remove("filling"); };
     const unlock = () => { stop(); overlay.hidden = true; peek.classList.remove("locked"); vibe(25); };
     const lock = () => { overlay.hidden = false; peek.classList.add("locked"); vibe(15); };
     lockBtn.addEventListener("click", lock);
-    hold.addEventListener("pointerdown", event => { event.preventDefault(); const now = Date.now(); if (now - lastTap < 400) { unlock(); return; } lastTap = now; fill.classList.add("filling"); timer = setTimeout(unlock, 1000); });
+    hold.addEventListener("pointerdown", event => { event.preventDefault(); clearTimeout(timer); fill.classList.add("filling"); timer = setTimeout(unlock, 1000); });
     for (const name of ["pointerup", "pointercancel", "pointerleave"]) hold.addEventListener(name, stop);
     overlay.addEventListener("click", event => event.stopPropagation());
     window.addEventListener("pagehide", unlock);
@@ -937,6 +939,8 @@ async function start() {
     $("app").inert = false;
     $("night-open").focus({ preventScroll: true });
   }
+
+  window.addEventListener("pagehide", () => { clearTimeout(nightTimer); if (!$("night-peek").hidden) closeNight(); else { nightLock.reset(); hideNightText(); } });
 
   $("night-open").addEventListener("click", () => {
     if (!currentBook) {
@@ -1383,32 +1387,61 @@ async function start() {
       learning: { blurTextMode: l.blurTextMode, highlightSrsWords: l.highlightSrsWords }, ai: { nightHide: a.nightHide }, sleep: audio.sleep?.mode ?? "off" };
   }
   const defined = o => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== undefined));
-  const setSleepSafe = mode => { try { if (audio.loaded) audio.setSleep(mode); } catch { /* без аудио таймер сна недоступен */ } };
-  async function applyScenario(id) {
-    const prev = readPreset()?.prev || snapshotPrefs();
-    let patch, learn, ai, sleep, text;
-    if (id === "walk") { patch = { readingMode: "listen", smartResume: true, seekStepSec: 10 }; learn = { blurTextMode: false }; sleep = "off"; text = "Сценарий «Прогулка»: слушаем, текст не размыт."; }
-    else if (id === "sleep") { patch = { readingMode: "listen", oledDimmer: 60 }; if (LIGHT_THEMES.includes(settings.theme)) patch.theme = "rammstein"; ai = { nightHide: true }; sleep = 30; text = "Сценарий «Перед сном»: таймер 30 мин, тёмный экран. Ночной экран — кнопка в строке «Сценарий»."; }
-    else { patch = { readingMode: "sync", rate: 1 }; learn = { blurTextMode: false, highlightSrsWords: true }; ai = { nightHide: false }; sleep = "off"; text = "Сценарий «Учёба»: текст вместе со звуком, слова SRS подсвечены."; }
-    writePreset({ active: id, prev });
-    await api.updateSettings(patch);
-    if (learn) await api.learning?.setOptions?.(learn);
-    if (ai) await api.aiTutor?.setOptions?.(ai);
-    setSleepSafe(sleep); paintScenarios(); notify(text);
-  }
-  async function revertScenario() {
-    const prev = readPreset()?.prev; if (!prev) { writePreset(null); paintScenarios(); return; }
+  let pendingSleep = null, scenarioBusy = false, scenarioModified = false, scenarioApplied = null, scenarioChain = Promise.resolve();
+  const setSleepSafe = mode => {
+    try { if (audio.loaded) { audio.setSleep(mode); pendingSleep = null; return true; } } catch { /* таймер сна недоступен */ }
+    pendingSleep = mode === "off" ? null : mode; return false;
+  };
+  audio.addEventListener("state", e => { if (pendingSleep !== null && e.detail?.playing && audio.loaded) { const m = pendingSleep; pendingSleep = null; try { audio.setSleep(m); } catch { /* ok */ } } });
+  const queueScenario = fn => { const run = scenarioChain.then(fn); scenarioChain = run.catch(() => {}); return run; };
+  async function restorePrefs(prev) {
     await api.updateSettings(defined(prev.settings));
     if (Object.keys(defined(prev.learning)).length) await api.learning?.setOptions?.(defined(prev.learning));
     if (Object.keys(defined(prev.ai)).length) await api.aiTutor?.setOptions?.(defined(prev.ai));
-    setSleepSafe(prev.sleep ?? "off"); writePreset(null); paintScenarios(); notify("Личные настройки возвращены.");
+    setSleepSafe(prev.sleep ?? "off");
+  }
+  const scenarioKey = snap => JSON.stringify([snap.settings.theme, snap.settings.readingMode, snap.learning.blurTextMode, snap.sleep, snap.settings.seekStepSec, snap.settings.oledDimmer]);
+  function checkScenarioModified() {
+    if (scenarioBusy || !scenarioApplied || !readPreset()?.active || scenarioModified) return;
+    if (scenarioKey(snapshotPrefs()) !== scenarioApplied) { scenarioModified = true; paintScenarios(); }
+  }
+  document.addEventListener("ear:settingschange", () => setTimeout(checkScenarioModified, 0));
+  document.addEventListener("change", () => setTimeout(checkScenarioModified, 60));
+  audio.addEventListener("sleepchange", () => setTimeout(checkScenarioModified, 0));
+  const applyScenario = id => queueScenario(() => applyScenarioNow(id));
+  const revertScenario = () => queueScenario(() => revertScenarioNow());
+  async function applyScenarioNow(id) {
+    scenarioBusy = true;
+    try {
+      const existing = readPreset(), prev = existing?.prev || snapshotPrefs();
+      if (existing?.prev) await restorePrefs(prev);
+      let patch, learn, ai, sleep, text;
+      if (id === "walk") { patch = { readingMode: "listen", smartResume: true, seekStepSec: 10 }; learn = { blurTextMode: false }; sleep = "off"; text = "Сценарий «Прогулка»: слушаем, текст не размыт."; }
+      else if (id === "sleep") { patch = { readingMode: "listen", oledDimmer: 60 }; if (LIGHT_THEMES.includes(settings.theme)) patch.theme = "rammstein"; ai = { nightHide: true }; sleep = 30; text = audio.loaded ? "Сценарий «Перед сном»: таймер 30 мин, тёмный экран. Ночной экран — кнопка в строке «Сценарий»." : "Сценарий «Перед сном» (таймер сна включится после загрузки аудио)"; }
+      else { patch = { readingMode: "sync", rate: 1 }; learn = { blurTextMode: false, highlightSrsWords: true }; ai = { nightHide: false }; sleep = "off"; text = "Сценарий «Учёба»: текст вместе со звуком, слова SRS подсвечены."; }
+      writePreset({ active: id, prev });
+      await api.updateSettings(patch);
+      if (learn) await api.learning?.setOptions?.(learn);
+      if (ai) await api.aiTutor?.setOptions?.(ai);
+      setSleepSafe(sleep);
+      scenarioModified = false; scenarioApplied = scenarioKey(snapshotPrefs());
+      paintScenarios(); notify(text);
+    } finally { scenarioBusy = false; }
+  }
+  async function revertScenarioNow() {
+    scenarioBusy = true;
+    try {
+      const prev = readPreset()?.prev; if (!prev) { writePreset(null); scenarioModified = false; scenarioApplied = null; paintScenarios(); return; }
+      await restorePrefs(prev); pendingSleep = null; writePreset(null); scenarioModified = false; scenarioApplied = null; paintScenarios(); notify("Личные настройки возвращены.");
+    } finally { scenarioBusy = false; }
   }
   function paintScenarios() {
     const active = readPreset()?.active || "";
     for (const row of scenarioRows) {
       if (!row.isConnected) { scenarioRows.delete(row); continue; }
-      for (const b of row.querySelectorAll("[data-scenario]")) b.setAttribute("aria-pressed", String(b.dataset.scenario === active));
-      row.querySelector(".scenario-revert").hidden = !active;
+      for (const b of row.querySelectorAll("[data-scenario]")) b.setAttribute("aria-pressed", String(b.dataset.scenario === active && !scenarioModified));
+      const back = row.querySelector(".scenario-revert");
+      back.hidden = !active; back.textContent = scenarioModified ? "\u21a9 Вернуть (изменён)" : "\u21a9 Вернуть";
       row.querySelector(".scenario-night").hidden = active !== "sleep";
     }
   }
@@ -1427,8 +1460,7 @@ async function start() {
     row.append(back, night); scenarioRows.add(row); paintScenarios(); return row;
   }
   function mountScenarioRows() {
-    const body = document.querySelector("#settings-group-appearance .settings-body");
-    if (body && !body.querySelector(".scenario-row")) body.prepend(buildScenarioRow());
+    document.querySelector("#settings-group-appearance .scenario-row")?.remove();
     const sheet = $("bottom-sheet-more");
     if (sheet && !sheet.querySelector(".scenario-row")) {
       const train = sheet.querySelector(".phrase-training");
@@ -1664,6 +1696,7 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+
 
 
 
