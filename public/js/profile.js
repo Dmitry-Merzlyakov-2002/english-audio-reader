@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS, ARTIFACT_IDS } from 
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "3.2";
+export const APP_VERSION = "3.2.1";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";
@@ -564,6 +564,7 @@ export class ProfileController {
     this.chapterListen = new Map(); this.nightRun = 0; this.nightCounted = false; this.prevCards = new Map();
     this.flags = { date: "", listen: false, detail: false }; this.warmup = { armed: 0, ratings: 0 }; this.shadowActive = false; this.hfTimer = null;
     this.evalChain = Promise.resolve(); this.evalTimer = null; this.renderTimer = null; this.tvChannel = 0; this.filter = "all"; this.pathTrack = "totalCards"; this.revealing = false; this.revealState = null; this.pocket = null; this.shelfFx = null; this.revealTimer = null; this.ready = null; this.lastEvents = null; this.metrics = null; this.streak = 0; this.view = "library"; this.folds = new Map();
+    this.profileTab = "overview"; this.phraseFilter = "all";
     this.currentBookId = () => app.reader?.book?.book_id || app.library?.books?.[0]?.book_id || "unknown";
   }
   /* ----- tracker ----- */
@@ -762,9 +763,12 @@ Object.assign(ProfileController.prototype, {
   },
   mountFooters() {
     const doc = this.doc;
-    const mount = parent => { if (parent && !parent.querySelector(".ear-app-footer")) parent.append(createAppFooter(doc)); };
-    mount(this.host);
-    mount(doc.getElementById("bottom-sheet-settings") || doc.getElementById("settings-grid")?.closest?.(".bottom-sheet, dialog"));
+    const view = doc.getElementById("view-profile");
+    if (view && !view.querySelector(":scope > .ear-app-footer")) {
+      const footer = createAppFooter(doc); footer.classList.add("profile-app-footer"); view.append(footer);
+    }
+    const settings = doc.getElementById("bottom-sheet-settings") || doc.getElementById("settings-grid")?.closest?.(".bottom-sheet, dialog");
+    if (settings && !settings.querySelector(".ear-app-footer")) settings.append(createAppFooter(doc));
   },
   buildSoundControls() {
     const doc = this.doc, actions = doc.getElementById("topbar-actions"), settings = doc.getElementById("settings-open");
@@ -854,9 +858,77 @@ Object.assign(ProfileController.prototype, {
     this.foldAllButton = btn("Свернуть все", "link-button cab-fold-all", () => this.toggleAllFolds());
     const toolbar = h("div", "cab-toolbar"); toolbar.append(this.foldAllButton);
     const profileRootNode = this.profileRootNode || (this.profileRootNode = this.doc.getElementById("profile-root"));
-    body.replaceChildren(...[dossier, rank, profileRootNode, this.pocketEntry(), almost, toolbar, this.pathCard(m), vitrine, stats].filter(Boolean));
+    const path = this.pathCard(m), clean = h("section", "profile-clean"), head = h("header", "profile-clean-head");
+    const headRow = h("div", "profile-clean-head-row");
+    const headCopy = h("div", "profile-clean-head-copy"); headCopy.append(h("p", "cabinet-eyebrow", "Тихий кабинет"), h("p", "profile-clean-lead", "Досье, коллекция и фразы — в одном спокойном месте."));
+    headRow.append(headCopy, btn("⚡ Вылазка · 60 сек", "profile-expedition", () => this.app.zone?.openExpedition?.()));
+    head.append(headRow, dossier);
+    const surprise = [...(p.zoneSurprises || [])].slice(-1)[0];
+    if (surprise?.text) head.append(h("p", "profile-surprise", surprise.text));
+    const nav = this.profileTabs(), overview = h("section", "profile-clean-panel"), collection = h("section", "profile-clean-panel"), phrases = h("section", "profile-clean-panel");
+    overview.dataset.profilePanel = "overview"; collection.dataset.profilePanel = "collection"; phrases.dataset.profilePanel = "phrases";
+    overview.append(...[stats, path, this.profileJournal(p), rank, profileRootNode, this.pocketEntry()].filter(Boolean));
+    collection.append(...[almost, ...this.profileCollectionExtras(p), toolbar, vitrine].filter(Boolean));
+    phrases.append(this.profilePhrases(p));
+    for (const [key, panel] of [["overview", overview], ["collection", collection], ["phrases", phrases]]) panel.hidden = this.profileTab !== key;
+    clean.append(head, nav, overview, collection, phrases);
+    body.replaceChildren(clean);
     this.syncFoldAll(); applyFontGrid(body);
     const trackScroller = body.querySelector(".path-scroll"), sparkEl = body.querySelector(".path-spark"); if (trackScroller && sparkEl) trackScroller.scrollLeft = Math.max(0, sparkEl.getBoundingClientRect().left - trackScroller.getBoundingClientRect().left + trackScroller.scrollLeft - trackScroller.clientWidth / 2);
+  },
+  profileTabs() {
+    const nav = h("div", "profile-tabs"); nav.setAttribute("role", "tablist"); nav.setAttribute("aria-label", "Разделы профиля");
+    for (const [key, label] of [["overview", "Обзор"], ["collection", "Коллекция"], ["phrases", "Фразы"]]) {
+      const tab = btn(label, "profile-tab", () => { this.profileTab = key; this.render(); const active = this.body?.querySelector('.profile-tab[aria-selected="true"]'); active?.focus?.({ preventScroll: true }); });
+      tab.setAttribute("role", "tab"); tab.dataset.profileTab = key; tab.setAttribute("aria-selected", String(this.profileTab === key));
+      nav.append(tab);
+    }
+    return nav;
+  },
+  profileJournal(p) {
+    const entries = [...(p.zoneJournal || [])].reverse().slice(0, 8), body = [];
+    if (!entries.length) body.push(h("p", "muted small", "Ходок пока нет. Журнал молчит во время чтения."));
+    for (const entry of entries) {
+      const row = h("article", "profile-journal-row");
+      row.append(h("span", "profile-journal-date", entry.date || ""), h("p", "", entry.text || ""));
+      body.push(row);
+    }
+    return this.fold("profile-journal", `КПК-журнал · Ходки (${(p.zoneJournal || []).length})`, body, { cls: "profile-journal-fold", fallback: false });
+  },
+  profileCollectionExtras(p) {
+    const unlocked = Object.keys(p.zoneArtifacts || {}).length, belt = Array.isArray(p.artifactBelt) ? p.artifactBelt.filter(Boolean) : [];
+    const beltText = belt.length ? `На поясе: ${belt.join(" · ")} (${belt.length}/2)` : "Пояс пуст. Артефакты дают только вид, навигацию и атмосферу.";
+    const artifactText = `Открыто ${unlocked} из ${ARTIFACT_IDS.length}. Артефакты появляются между сессиями, без давления.`;
+    return [this.fold("profile-belt", "Пояс", [h("p", "muted small", beltText)], { cls: "profile-collection-fold", fallback: false }),
+      this.fold("profile-artifacts", `Артефакты Зоны (${unlocked}/${ARTIFACT_IDS.length})`, [h("p", "muted small", artifactText)], { cls: "profile-collection-fold", fallback: false })];
+  },
+  profilePhrases(p) {
+    const wrap = h("section", "profile-phrases"), filters = h("div", "profile-phrase-filters");
+    filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Фильтр Архива фраз");
+    for (const [key, label] of [["all", "Все"], ["book", "Книги"], ["ielts", "IELTS"], ["ai", "ИИ"], ["manual", "Вручную"]]) {
+      const filter = btn(label, "profile-phrase-filter", () => { this.phraseFilter = key; this.render(); });
+      filter.setAttribute("aria-pressed", String(this.phraseFilter === key)); filters.append(filter);
+    }
+    wrap.append(filters);
+    const manual = h("details", "profile-manual-add"); manual.append(h("summary", "", "Добавить фразу вручную"));
+    const input = h("textarea", "profile-phrase-input"); input.maxLength = 1000; input.rows = 3; input.placeholder = "Фраза, которая осталась с вами"; input.setAttribute("aria-label", "Фраза вручную");
+    const save = btn("Сохранить фразу", "profile-primary", async () => {
+      const text = input.value; if (!text.trim()) return;
+      try { const saved = await this.app.zone?.savePhrase?.({ text, source: "Профиль", sourceType: "manual" }); if (saved) { input.value = ""; this.render(); } }
+      catch (error) { this.app.notify?.(error.message); }
+    });
+    const addBox = h("div", "profile-phrase-add"); addBox.append(input, save); manual.append(addBox); wrap.append(manual);
+    const labels = { book: "Книга", ielts: "IELTS", ai: "ИИ", manual: "Вручную" };
+    const list = [...(p.phraseArchive || [])].reverse().filter(phrase => this.phraseFilter === "all" || (phrase.sourceType || "manual") === this.phraseFilter).slice(0, 30);
+    if (!list.length) wrap.append(h("p", "muted small", "Архив пока пуст."));
+    for (const phrase of list) {
+      const row = h("article", "profile-phrase"), meta = h("div", "profile-phrase-meta"), type = labels[phrase.sourceType] ? phrase.sourceType : "manual";
+      meta.append(h("span", "profile-phrase-source", labels[type])); if (phrase.source) meta.append(h("span", "muted small", phrase.source));
+      row.append(h("p", "", phrase.text), meta);
+      if (phrase.bookTitle || phrase.chapterTitle) row.append(h("p", "muted small", [phrase.bookTitle, phrase.chapterTitle].filter(Boolean).join(" · ")));
+      wrap.append(row);
+    }
+    return wrap;
   },
   openRelic(id) {
     const r = RELICS.find(x => x.id === id), p = this.store.snapshot(), stamp = p.unlockedRelics[id], dialog = this.dialogs.relic, c = dialog.content, metrics = this.metrics || this.model().metrics;
@@ -1092,4 +1164,5 @@ export async function installProfile(app, options = {}) {
 function boot(app) { installProfile(app).catch(error => app.notify?.("Кабинет памяти: " + error.message)); }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 

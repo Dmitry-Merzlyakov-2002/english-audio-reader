@@ -172,3 +172,56 @@
 .fluency-compare { flex: 1; color: var(--muted); font: 500 12.5px var(--font-ui); }
 .fluency-entry { display: block; width: 100%; min-height: 48px; margin: 8px 0; padding: 10px 14px; text-align: left; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 14px var(--font-ui); }
 #app.fluency-on .ai-margin-dot { display: none !important; }
+
+
+/* ===== v3.2.1: единый переключатель режимов чтения ===== */
+#app[data-screen="reader"] { --modes-h: 56px; }
+.mode-strip {
+  height: var(--modes-h);
+  padding: 0;
+  background: transparent;
+  border-bottom: 0;
+  align-items: flex-start;
+}
+.mode-capsule {
+  width: calc(100% - 24px);
+  max-width: 360px;
+  height: 44px;
+  margin: 4px auto 8px;
+  padding: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  box-shadow: 0 4px 14px -10px rgb(0 0 0 / 50%), 0 1px 0 rgb(255 255 255 / 8%) inset;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.mode-capsule .mode-chip,
+.mode-capsule .mode-chip:first-child,
+.mode-capsule .mode-chip:last-child,
+.mode-capsule .mode-chip + .mode-chip {
+  height: 36px;
+  min-height: 36px;
+  border-radius: 999px;
+  transition: transform 140ms cubic-bezier(.22,1,.36,1), background-color 200ms ease, color 200ms ease, box-shadow 200ms ease;
+}
+.mode-capsule .mode-chip:active { transform: scale(.96); }
+.mode-capsule .mode-chip.is-active {
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--accent-fill) 30%, transparent), 0 1px 0 rgb(255 255 255 / 18%) inset;
+}
+:root[data-theme="rusty-parchment"] .mode-capsule {
+  background: #f8f1e2;
+  border-color: #bfae8c;
+  box-shadow: 0 4px 12px rgb(60 40 20 / 14%), 0 1px 0 rgb(255 255 255 / 65%) inset;
+}
+:root[data-theme="rusty-parchment"] .mode-capsule .mode-chip.is-active {
+  box-shadow: 0 2px 8px rgb(124 45 45 / 20%);
+}
+:root[data-theme="editorial-light"] .mode-capsule {
+  background: #fff;
+  border-color: #e4e4e8;
+  box-shadow: 0 4px 12px rgb(17 17 17 / 10%), 0 1px 0 rgb(255 255 255 / 80%) inset;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mode-capsule .mode-chip { transition: none; }
+  .mode-capsule .mode-chip:active { transform: none; }
+}

@@ -1031,6 +1031,14 @@ async function start() {
   };
 
   $("settings-open").addEventListener("click", () => showSettings());
+  const guideButton = $("btn-open-guide");
+  guideButton?.addEventListener("click", () => {
+    guideButton.setAttribute("aria-busy", "true");
+    import("./guide.js")
+      .then(guide => guide.openGuide({ trigger: guideButton }))
+      .catch(error => notify("Не удалось открыть руководство: " + error.message))
+      .finally(() => guideButton.removeAttribute("aria-busy"));
+  });
   document.addEventListener("ear:opensettings", event => showSettings(event.detail?.tab, event.detail?.scroll));
   $("rate-indicator").addEventListener("click", () => showSettings("reading"));
   $("sleep-indicator").addEventListener("click", () => showSettings("reading"));
@@ -1382,7 +1390,7 @@ async function start() {
   const PRESET_LS = "ear_preset_prev_v1", LIGHT_THEMES = ["editorial-light", "rusty-parchment"];
   const readPreset = () => { try { const v = JSON.parse(localStorage.getItem(PRESET_LS) || "null"); return v && typeof v === "object" ? v : null; } catch { return null; } };
   const writePreset = v => { try { if (v) localStorage.setItem(PRESET_LS, JSON.stringify(v)); else localStorage.removeItem(PRESET_LS); } catch { /* хранилище недоступно */ } };
-  const SCENARIOS = [["walk", "\ud83d\udeb6 Прогулка"], ["sleep", "\ud83c\udf19 Перед сном"], ["study", "\ud83d\udcda Учёба"]];
+  const SCENARIOS = [["walk", "Прогулка", "headphones"], ["sleep", "Перед сном", "moon"], ["study", "Учёба", "reader"]];
   const scenarioRows = new Set();
   function snapshotPrefs() {
     const s = settings, l = api.learning?.options || {}, a = api.aiTutor?.options || {};
@@ -1456,8 +1464,9 @@ async function start() {
   function buildScenarioRow() {
     const row = make("div", undefined, "scenario-row"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "Сценарий");
     row.append(make("span", "Сценарий", "scenario-label"));
-    for (const [id, label] of SCENARIOS) {
-      const b = make("button", label, "scenario-chip"); b.type = "button"; b.dataset.scenario = id;
+    for (const [id, label, iconName] of SCENARIOS) {
+      const b = make("button", undefined, "scenario-chip"); b.type = "button"; b.dataset.scenario = id;
+      b.append(icon(iconName, { size: 22 }), make("span", label, "scenario-chip-text"));
       b.addEventListener("click", () => applyScenario(id).catch(e => notify(e.message)));
       row.append(b);
     }

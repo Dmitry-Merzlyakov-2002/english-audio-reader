@@ -333,3 +333,37 @@
 @media (prefers-reduced-motion: reduce) {
   .srs-root button:not(:disabled):active { transform: none; }
 }
+
+
+/* ===== v3.2.1: спокойные аккордеоны «Управление» ===== */
+.srs-fold {
+  border-radius: 16px;
+}
+.srs-root .srs-fold-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 52px;
+  padding: 14px 18px;
+  line-height: 1.4;
+}
+.srs-fold-summary::after {
+  content: "∨";
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  color: var(--muted);
+  font: 700 18px/18px var(--font-ui);
+  transform: rotate(0deg);
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(.2,.8,.2,1);
+}
+.srs-fold[open] > .srs-fold-summary::after { transform: rotate(180deg); }
+.srs-root .srs-fold-body { padding: 0 18px 16px; }
+@media (prefers-reduced-motion: reduce) {
+  .srs-fold-summary::after { transition: none; }
+}

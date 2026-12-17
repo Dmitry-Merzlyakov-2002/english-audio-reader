@@ -355,3 +355,116 @@ details.cab-fold[open] > .cab-fold-summary::after { transform: rotate(-135deg); 
   .cabinet-card, .path-card, .cab-fold-all, .cab-tab, .cab-fold-summary { transition: none; }
   .cab-fold-all:active, .cab-tab:active, .cab-fold-summary:active { transform: none; }
 }
+
+
+/* ===== v3.2.1: лаконичный Профиль, три вкладки и подвал строго внизу ===== */
+#view-profile { min-width: 0; overflow-x: clip; }
+#view-profile > .ear-app-footer.profile-app-footer {
+  margin-top: 12px;
+  padding: 14px 12px 0;
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
+}
+.profile-clean { display: grid; gap: 12px; min-width: 0; }
+.profile-clean-head { display: grid; gap: 12px; min-width: 0; }
+.profile-clean-head-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.profile-clean-head-copy { min-width: 0; }
+.profile-clean-head-copy .cabinet-eyebrow { margin-bottom: 4px; }
+.profile-clean-lead { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.profile-expedition,
+.profile-primary {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--accent-fill, var(--accent));
+  color: var(--on-accent, #111);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+.profile-expedition:focus-visible,
+.profile-primary:focus-visible,
+.profile-tab:focus-visible,
+.profile-phrase-filter:focus-visible,
+.profile-manual-add > summary:focus-visible { outline: 3px solid var(--focus, var(--accent)); outline-offset: 2px; }
+.profile-surprise { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface-raised, var(--surface)); color: var(--text); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.profile-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.profile-tab {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill, 999px);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  touch-action: manipulation;
+}
+.profile-tab[aria-selected="true"] { border-color: var(--accent-fill, var(--accent)); background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); }
+.profile-clean-panel { display: grid; gap: 12px; min-width: 0; }
+.profile-clean-panel[hidden] { display: none; }
+.profile-clean-panel > * { min-width: 0; }
+.profile-clean-panel > .cabinet-card,
+.profile-clean-panel > .vitrine,
+.profile-clean-panel > .path-card,
+.profile-clean-panel > .profile-phrases { box-shadow: none; }
+.profile-clean-panel > .cabinet-card + .cabinet-card { margin-top: 0; }
+.profile-clean-panel > .cabinet-card,
+.profile-clean-panel > .vitrine { padding: 14px 16px; }
+.profile-collection-fold,
+.profile-journal-fold { border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); padding: 0 14px; }
+.profile-journal-row { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.profile-journal-row:last-child { border-bottom: 0; }
+.profile-journal-row p { margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.profile-journal-date { color: var(--muted); font-size: 11px; }
+.profile-phrases { display: grid; gap: 10px; min-width: 0; }
+.profile-phrase-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.profile-phrase-filter {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 7px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill, 999px);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  touch-action: manipulation;
+}
+.profile-phrase-filter[aria-pressed="true"] { border-color: var(--accent-fill, var(--accent)); background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); font-weight: 700; }
+.profile-manual-add { border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.profile-manual-add > summary { display: flex; align-items: center; min-height: 44px; padding: 9px 12px; cursor: pointer; list-style: none; font-weight: 650; }
+.profile-manual-add > summary::-webkit-details-marker { display: none; }
+.profile-manual-add > summary::after { content: "+"; margin-left: auto; color: var(--accent); font-size: 1.1rem; }
+.profile-manual-add[open] > summary::after { content: "−"; }
+.profile-phrase-add { display: grid; gap: 8px; padding: 0 12px 12px; }
+.profile-phrase-input { width: 100%; box-sizing: border-box; min-height: 76px; resize: vertical; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-raised, var(--surface)); color: var(--text); font: inherit; }
+.profile-phrase { padding: 9px 0; border-bottom: 1px solid var(--border); min-width: 0; }
+.profile-phrase:last-child { border-bottom: 0; }
+.profile-phrase > p { margin: 0 0 5px; overflow-wrap: anywhere; }
+.profile-phrase-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.profile-phrase-source { display: inline-flex; align-items: center; min-height: 25px; padding: 2px 9px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: 999px; color: var(--accent); font-size: 11px; font-weight: 700; }
+@media (max-width: 360px) {
+  .profile-tabs { gap: 4px; }
+  .profile-tab { padding-inline: 3px; font-size: 11.5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .profile-expedition, .profile-primary, .profile-tab, .profile-phrase-filter { transition: none; }
+}
+
+/* ===== v3.2.1: тактильные вкладки Профиля ===== */
+.profile-tab {
+  transition: transform 140ms cubic-bezier(.22,1,.36,1), background-color 200ms ease, color 200ms ease, box-shadow 200ms ease;
+}
+.profile-tab:active { transform: scale(.96); }
+@media (prefers-reduced-motion: reduce) {
+  .profile-tab { transition: none; }
+  .profile-tab:active { transform: none; }
+}

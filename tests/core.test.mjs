@@ -360,7 +360,7 @@ test("v2.9: APP_RELEASE offline.js равен APP_VERSION profile.js", () => {
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
   const release = offline.match(/APP_RELEASE\s*=\s*"([^"]+)"/)?.[1];
   const version = profile.match(/APP_VERSION\s*=\s*"([^"]+)"/)?.[1];
-  assert.equal(release, version); assert.equal(release, "3.2");
+  assert.equal(release, version); assert.equal(release, "3.2.1");
 });
 
 
@@ -508,7 +508,7 @@ test("v3.0: sound.js знает пятую погоду zone и UI stash/expedit
 });
 
 test("v3.0: profile APP_VERSION и THEME_LIST синхронны релизу", () => {
-  assert.equal(profile30.APP_VERSION, "3.2"); assert.equal(profile30.PROFILE_META.version, "3.2");
+  assert.equal(profile30.APP_VERSION, "3.2.1"); assert.equal(profile30.PROFILE_META.version, "3.2.1");
   assert.deepEqual([...profile30.THEME_LIST], ["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light", "stalker-pda"]);
 });
 
@@ -667,4 +667,47 @@ test("v3.2: Bluetooth offset округляется до шага 25 и огра
 test("v3.2: Speaking 4-3-2 пресеты не содержат Band-полей", () => {
   assert.equal(Object.hasOwn(ielts.SPEAKING_432_PRESETS.quick, "band"), false);
   assert.equal(ielts.SPEAKING_432_PRESET_LIST.length, 2);
+});
+
+
+// ===== v3.2.1: лаконичный Профиль, подвал и синхронизация релиза =====
+test("v3.2.1: кэш оболочки и релиз синхронны", () => {
+  const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
+  const offline = readFileSync(new URL("../public/js/offline.js", import.meta.url), "utf8");
+  const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
+  assert.match(sw, /SHELL_CACHE\s*=\s*"ear-shell-v321-1"/);
+  assert.match(offline, /SHELL_CACHE\s*=\s*"ear-shell-v321-1"/);
+  assert.match(offline, /APP_RELEASE\s*=\s*"3\.2\.1"/);
+  assert.match(profile, /APP_VERSION\s*=\s*"3\.2\.1"/);
+  assert.match(offline, /DATA_CACHE\s*=\s*"ear-data-v7b-1"/);
+  assert.match(offline, /EXT_CACHE\s*=\s*"ear-dict-ext-v7b-1"/);
+});
+test("v3.2.1: 66 путей, guide.js и library.json последним", () => {
+  const text = readFileSync(new URL("../public/js/offline.js", import.meta.url), "utf8");
+  const block = text.match(/SHELL_PATHS\s*=\s*\[(.*?)\]\s*;/s)?.[1] || "";
+  const paths = [...block.matchAll(/"([^"]+)"/g)].map(m => m[1]);
+  assert.equal(paths.length, 66);
+  assert.equal(paths.filter(path => path === "./js/guide.js").length, 1);
+  assert.equal(paths.at(-1), "./data/library.json");
+});
+test("v3.2.1: руководство содержит шесть разделов и безопасный ленивый модуль", async () => {
+  const guide = await import("../public/js/guide.js");
+  assert.deepEqual(guide.GUIDE_SECTIONS.map(section => section.label), ["Старт", "Карта", "Режимы", "Наука", "Сценарии", "Шпаргалка"]);
+  assert.equal(guide.GUIDE_SECTIONS.length, 6);
+  assert.ok(guide.GUIDE_SECTIONS.every(section => section.markdown.length > 100));
+  const source = readFileSync(new URL("../public/js/guide.js", import.meta.url), "utf8");
+  assert.match(source, /export function openGuide/);
+  assert.doesNotMatch(source, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/);
+  const html = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="btn-open-guide"/);
+  assert.doesNotMatch(html, /<script[^>]+guide\.js/);
+});
+test("v3.2.1: Профиль содержит три вкладки и подвал последним", () => {
+  const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
+  const zone = readFileSync(new URL("../public/js/zone.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../public/css/profile.css", import.meta.url), "utf8");
+  for (const label of ["Обзор", "Коллекция", "Фразы"]) assert.match(profile, new RegExp(`"${label}"`));
+  assert.match(profile, /view\.append\(footer\)/);
+  assert.match(zone, /host\.insertBefore\(panel, footer\)/);
+  assert.match(css, /padding-bottom:\s*calc\(96px \+ env\(safe-area-inset-bottom\)\)/);
 });

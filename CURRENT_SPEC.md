@@ -1,7 +1,7 @@
-# CURRENT_SPEC — earApp v3.2
+# CURRENT_SPEC — earApp v3.2.1
 
 ## Кэши и SW
-`SHELL_CACHE=ear-shell-v32-1` (65 путей, `library.json` последним), `APP_RELEASE=3.2`, `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
+`SHELL_CACHE=ear-shell-v321-1` (66 путей, `library.json` последним), `APP_RELEASE=3.2.1`, `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
 `forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")` с точной сверкой `reg.scope === new URL("./", location.href).href`; `reg.update()`, при появлении `reg.installing` — ожидание `installed`/`redundant` (15 с), затем `SKIP_WAITING` (ошибка `postMessage` → статус `false`); оболочка пересобирается и чужие `ear-shell-*` удаляются только если нет активного `reg.installing`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
 
 ## Хранилища
@@ -147,3 +147,14 @@
 - Reading: Paper/Night surfaces только для текста, measure 62ch, highlight word/phrase, short/scene resume, shadowing 0.7/1/1.2 без потолка 4.5 с, Bluetooth offset −600…600 мс.
 - IELTS: Speaking 4-3-2 офлайн, пресеты 2→1.5→1 мин и 4→3→2 мин, без Band; Register Upgrade с LCS diff.
 - Зона: месячный нарратив и session debrief без потерь; бэкапы принимают новые поля v3.2 неразрушающе. `RELIC_IDS.length === 68`, `ARTIFACT_IDS.length === 12`.
+
+
+## v3.2.1 — «Лаконичный Профиль»
+
+- Профиль собран как компактная шапка с досье дня и три вкладки: `Обзор`, `Коллекция`, `Фразы`; выбранная вкладка запоминается в сессии контроллера (по умолчанию `Обзор`). Вкладки не переносятся на 360 px и имеют минимум 44 px.
+- Подвал версии и копирайта всегда последний элемент `#view-profile`; `.zone-panel` вставляется перед ним. Нижний отступ подвала — `calc(96px + env(safe-area-inset-bottom))`, чтобы карточки не уходили под фиксированный док.
+- Коллекция: пояс и артефакты `(X/12)`, дела/телевизор `(X/6)` и ветки реликвий `(X/68)` остаются сворачиваемыми; `Свернуть все` и все summary имеют минимум 44 px. Фразы: фильтры `Все · Книги · IELTS · ИИ · Вручную`, ручное добавление в закрытом `<details>`.
+- Версии: `SHELL_CACHE=ear-shell-v321-1` в `public/sw.js` и `public/js/offline.js`; `APP_VERSION=3.2.1` в `public/js/profile.js`; `APP_RELEASE=3.2.1` в `public/js/offline.js`; `DATA_CACHE=ear-data-v7b-1` и `EXT_CACHE=ear-dict-ext-v7b-1` не менялись; `SHELL_PATHS` — ровно 66 путей, `./js/guide.js` перед `./data/library.json` последним.
+- Публичные API профиля и Зоны, события `ear:*`, сохранение фраз, Пояс, Вылазка, экспорт/импорт, схемы БД и реестры `RELIC_IDS.length === 68` / `ARTIFACT_IDS.length === 12` не меняются. Zero-XSS и контрастные правила сохранены.
+- Визуальная полировка: компактная стеклянная `#topbar` с круглыми иконочными кнопками 40×40; аккордеоны SRS с радиусом 16 px, отступами 14/18 px и спокойной стрелкой; отдельный режимный переключатель 44/36 px; стеклянный док и нижний плеер с чипами 40 px, тактильным Play/Pause и скраббером; декоративное движение отключается при `prefers-reduced-motion: reduce`.
+- Шторка «Ещё»: кнопки скорости `0.8×`–`1.15×` центрируют текст через `inline-flex`, `padding: 0 6px`, `min-height: 44px` и табличные цифры; строка «Размытый текст (тренировка слуха)» — одна flex-строка `gap: 12px` с чекбоксом `flex: 0 0 auto; margin: 0`; сценарии «Прогулка», «Перед сном», «Учёба» используют единые SVG-иконки в слоте 22×22, `gap: 12px` и вертикальные строки с общим левым краем; все строки шторки сохраняют выравнивание и минимум 44 px.

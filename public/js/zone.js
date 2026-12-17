@@ -368,7 +368,9 @@ export function installZone(app) {
     host = document.getElementById("view-profile");
     if (!host) return null;
     panel = host.querySelector(".zone-panel");
-    if (!panel) { panel = h("section", "zone-panel"); host.append(panel); }
+    if (!panel) panel = h("section", "zone-panel");
+    const footer = host.querySelector(":scope > .ear-app-footer");
+    if (footer) host.insertBefore(panel, footer); else host.append(panel);
     return panel;
   }
 
@@ -533,13 +535,12 @@ export function installZone(app) {
   function renderPanel() {
     if (!ensurePanel()) return; const profile = profileValue();
     persistArtifacts(); persistSnapshot();
-    const header = h("div", "zone-panel-head"); header.append(h("div", "", ""), btn(ZONE_LABELS.expedition, "zone-expedition", () => { void openDialog(app, dialog, copy); }));
-    header.firstChild.append(h("p", "zone-kicker", "Зона"), h("h2", "", "Тихий кабинет"), h("p", "zone-muted", "Артефакты и ходки появляются только между сессиями."));
     const body = h("div", "zone-panel-body");
     if (tab === "artifacts") { const grid = h("div", "zone-artifacts"); for (const artifact of ARTIFACTS) grid.append(artifactCard(profile, artifact)); body.append(grid, beltView(profile)); }
     else if (tab === "path") body.append(journalView(profile), growthView(profile));
     else body.append(archiveView(profile));
-    panel.replaceChildren(header, tabRow(), body);
+    panel.setAttribute("aria-label", "Зона и рост");
+    panel.replaceChildren(tabRow(), body);
   }
 
   document.addEventListener("ear:profileready", () => { renderPanel(); void runDailySurprise(); });
@@ -607,4 +608,5 @@ function boot(app) {
 
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 

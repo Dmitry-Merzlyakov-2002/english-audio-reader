@@ -150,7 +150,7 @@ jobs:
           if m_release and f"APP_RELEASE={m_release.group(1)}" not in spec.replace(" ", ""):
               errors.append("CURRENT_SPEC.md: нет APP_RELEASE, равного APP_RELEASE из offline.js")
 
-          # 8) v3.1: тема Зоны, отдельные реестры 68/12, 65 путей, 7 иконок и манифестов
+          # 8) v3.1: тема Зоны, отдельные реестры 68/12, 66 путей, 7 иконок и манифестов
           storage_js = (pub / "js/storage.js").read_text(encoding="utf-8")
           icons_js = (pub / "js/icons.js").read_text(encoding="utf-8")
           app_js = (pub / "js/app.js").read_text(encoding="utf-8")
@@ -163,13 +163,13 @@ jobs:
           for needle in ('id: "stalker-pda"', '"stalker-pda": "#0b0f0c"'):
               if needle not in icons_js + app_js:
                   errors.append(f"v3.0: не найден реестровый маркер {needle}")
-          if len(sw_paths) != 65:
-              errors.append(f"v3.1: SHELL_PATHS должен содержать 65 путей, найдено {len(sw_paths)}")
+          if len(sw_paths) != 66:
+              errors.append(f"v3.1: SHELL_PATHS должен содержать 66 путей, найдено {len(sw_paths)}")
           for new_path in ("./icons/icon-zone.svg", "./manifest-zone.webmanifest"):
               if sw_paths.count(new_path) != 1:
                   errors.append(f"v3.1: {new_path} должен встречаться в SHELL_PATHS ровно один раз")
-          if sw_cache != "ear-shell-v32-1":
-              errors.append(f"v3.2: SHELL_CACHE должен быть ear-shell-v32-1, найден {sw_cache}")
+          if sw_cache != "ear-shell-v321-1":
+              errors.append(f"v3.2: SHELL_CACHE должен быть ear-shell-v321-1, найден {sw_cache}")
           manifests = sorted(pub.glob("manifest*.webmanifest"))
           if len(manifests) != 7:
               errors.append(f"v3.1: ожидалось 7 манифестов, найдено {len(manifests)}")
@@ -309,4 +309,5 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+
 
