@@ -42,6 +42,7 @@ export class AudioEngine extends EventTarget {
     this.el.addEventListener("timeupdate", () => {
       this.checkSleep();
       this.emitTick();
+      this.positionState();
     });
 
     this.el.addEventListener("play", () => {
@@ -78,10 +79,10 @@ export class AudioEngine extends EventTarget {
     this.el.addEventListener("seeked", () => {
       this.checkSleep();
       this.emitTick();
-      this.positionState();
+      this.positionState({ immediate: true });
     });
 
-    this.el.addEventListener("ratechange", () => this.positionState());
+    this.el.addEventListener("ratechange", () => this.positionState({ immediate: true }));
     this.el.addEventListener("loadedmetadata", () => this.playbackState());
     this.el.addEventListener("error", () => {
       if (this.el.getAttribute("src")) {
@@ -155,7 +156,7 @@ export class AudioEngine extends EventTarget {
           reject(new DOMException("Загрузка отменена", "AbortError"));
           return;
         }
-        this.positionState();
+        this.positionState({ immediate: true });
         resolve(this.el.duration * 1000);
       };
       const failed = () => {
@@ -249,7 +250,7 @@ export class AudioEngine extends EventTarget {
     const end = Number.isFinite(duration) ? duration : Math.max(0, ms / 1000);
     this.el.currentTime = clamp(ms / 1000, 0, end);
     this.shadowCurrent = this.learningChunkAt(this.timeMs); this.shadowLastId = null;
-    this.checkSleep(); this.emitTick(); this.positionState();
+    this.checkSleep(); this.emitTick(); this.positionState({ immediate: true });
   }
 
   setSeekStepSec(value) {
@@ -270,7 +271,7 @@ export class AudioEngine extends EventTarget {
     if (this.chunkLoop.enabled && !internal) this.loopSavedRate = value;
     this.el.playbackRate = this.chunkLoop.enabled && this.chunkLoop.rate && !internal ? this.chunkLoop.rate : value;
     this.el.preservesPitch = true;
-    this.positionState();
+    this.positionState({ immediate: true });
   }
 
   setBook(book, coverUrl) {
@@ -382,19 +383,23 @@ export class AudioEngine extends EventTarget {
   playbackState() {
     if (!navigator.mediaSession) return;
     navigator.mediaSession.playbackState = this.playing ? "playing" : "paused";
-    this.positionState();
+    this.positionState({ immediate: true });
   }
 
-  positionState() {
+  /* v2.7: регулярные обновления — throttle ~1 с и пропуск при неизменной сигнатуре; явные события (play/pause/seek/rate/глава) — сразу. */
+  positionState({ immediate = false } = {}) {
     if (!navigator.mediaSession?.setPositionState) return;
     const duration = this.el.duration;
     if (!Number.isFinite(duration) || duration <= 0) return;
+    const position = clamp(this.el.currentTime || 0, 0, duration), rate = this.el.playbackRate, t = Date.now();
+    const sig = `${Math.round(duration)}|${rate}|${Math.floor(position)}`;
+    if (!immediate) {
+      if (sig === this.lastPositionSig) return;
+      if (this.lastPositionAt && t - this.lastPositionAt < 1000) return;
+    }
     try {
-      navigator.mediaSession.setPositionState({
-        duration,
-        playbackRate: this.el.playbackRate,
-        position: clamp(this.el.currentTime || 0, 0, duration)
-      });
+      navigator.mediaSession.setPositionState({ duration, playbackRate: rate, position });
+      this.lastPositionSig = sig; this.lastPositionAt = t;
     } catch {
       // Отдельная возможность Media Session может не поддерживаться.
     }
@@ -556,6 +561,7 @@ export class AudioEngine extends EventTarget {
     }
   }
 }
+
 
 
 

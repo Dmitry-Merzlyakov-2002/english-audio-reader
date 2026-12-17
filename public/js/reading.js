@@ -252,8 +252,12 @@ export class DailyThread {
     const opts = this.signal ? { signal: this.signal } : undefined;
     this.doc.addEventListener("ear:navigate", () => this.update(), opts);
     this.doc.addEventListener("ear:settingschange", () => this.update(), opts);
-    this.interval = this.timers.setInterval(() => this.update(), this.intervalMs);
-    this.signal?.addEventListener?.("abort", () => { this.timers.clearInterval(this.interval); this.timers.clearTimeout(this.flashTimer); }, { once: true });
+    /* v2.7: в фоне (document.hidden) таймер не крутится; возобновляется по visibilitychange. */
+    const start = () => { if (this.interval || this.doc.hidden) return; this.interval = this.timers.setInterval(() => this.update(), this.intervalMs); };
+    const stop = () => { if (this.interval) { this.timers.clearInterval(this.interval); this.interval = 0; } };
+    this.doc.addEventListener("visibilitychange", () => { if (this.doc.hidden) stop(); else { start(); this.update(); } }, opts);
+    start();
+    this.signal?.addEventListener?.("abort", () => { stop(); this.timers.clearTimeout(this.flashTimer); }, { once: true });
     this.update(); return this;
   }
   doneToday() { try { return this.ls?.getItem(GOAL_DONE_KEY) === this.day; } catch { return false; } }
@@ -494,7 +498,11 @@ export class ReadingController {
     this.guardReturnButton();
     if (this.win.ResizeObserver) { this.ro = new this.win.ResizeObserver(() => this.measure()); for (const id of ["player", "topbar", "read-progress"]) { const node = this.$(id); if (node) this.ro.observe(node); } }
     if (this.win.MutationObserver) { this.mo = new this.win.MutationObserver(() => this.measure()); const player = this.$("player"); if (player) this.mo.observe(player, { attributes: true, attributeFilter: ["hidden"] }); }
-    this.refreshTimer = this.timers.setInterval(() => { if (this.mode === "listen" && this.app.view === "reader" && !this.doc.hidden) this.updateListen(true); }, 500);
+    /* v2.7: таймер .listen-view останавливается при скрытой вкладке и возобновляется при возврате. */
+    const startRefresh = () => { if (this.refreshTimer || this.doc.hidden) return; this.refreshTimer = this.timers.setInterval(() => { if (this.mode === "listen" && this.app.view === "reader" && !this.doc.hidden) this.updateListen(true); }, 500); };
+    const stopRefresh = () => { if (this.refreshTimer) { this.timers.clearInterval(this.refreshTimer); this.refreshTimer = 0; } };
+    this.doc.addEventListener("visibilitychange", () => { if (this.doc.hidden) stopRefresh(); else { startRefresh(); this.updateListen(true); } }, sg);
+    startRefresh();
     this.applyMode(true);
     try { this.buildFluencyEntry(); } catch { /* шторка «Ещё» недоступна */ }
     try { this.productivity = new ProductivityLayer(this.app, { doc: this.doc, win: this.win, timers: this.timers, signal: this.ac.signal }).init(); }
@@ -504,7 +512,7 @@ export class ReadingController {
   destroy() {
     this.fluencyStop?.(); this.fluencyStop = null;
     this.ac?.abort(); this.ro?.disconnect?.(); this.mo?.disconnect?.(); this.rmo?.disconnect?.(); this.navAc?.abort();
-    this.timers.clearInterval(this.refreshTimer); this.timers.clearTimeout(this.idleTimer); this.productivity?.catchup?.hide?.();
+    this.timers.clearInterval(this.refreshTimer); this.refreshTimer = 0; this.timers.clearTimeout(this.idleTimer); this.productivity?.catchup?.hide?.();
   }
   /* «Читать»: кнопка «К текущему месту» не появляется ни при каком скролле (JS-страж поверх CSS). */
   guardReturnButton() {
@@ -740,6 +748,7 @@ export function installReading(app) {
 function boot(app) { try { installReading(app); } catch (error) { app.notify?.("Режимы чтения: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", event => boot(event.detail || window.earApp), { once: true });
+
 
 
 

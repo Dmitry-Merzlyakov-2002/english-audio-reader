@@ -158,6 +158,57 @@ jobs:
           node --check public/sw.js
           echo "JS syntax OK"
 
+      - name: WCAG Contrast Check (5 themes)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re, sys, pathlib
+          css = re.sub(r"/\*.*?\*/", "", pathlib.Path("public/css/themes.css").read_text(encoding="utf-8"), flags=re.S)
+          THEMES = ["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light"]
+          tokens = {t: {} for t in THEMES}
+          for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+              m = re.fullmatch(r'\s*:root\[data-theme="([^"]+)"\]\s*', sel)
+              if m and m.group(1) in tokens:
+                  for k, v in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", body):
+                      tokens[m.group(1)][k] = v.strip()
+                  cs = re.search(r"color-scheme\s*:\s*(dark|light)", body)
+                  if cs:
+                      tokens[m.group(1)]["color-scheme"] = cs.group(1)
+          def lum(h):
+              h = h.lstrip("#")
+              if len(h) == 3:
+                  h = "".join(c * 2 for c in h)
+              r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+              f = lambda c: c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+              return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+          def ratio(a, b):
+              la, lb = lum(a), lum(b)
+              return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+          PAIRS = [("--text", "--bg", 7.0), ("--text", "--surface-raised", 7.0), ("--muted", "--surface-raised", 4.5), ("--accent", "--surface-raised", 4.5), ("--on-accent", "--accent-fill", 4.5)]
+          errors = []
+          for theme in THEMES:
+              t = tokens[theme]
+              if "color-scheme" not in t:
+                  errors.append(f"{theme}: нет color-scheme")
+              for fg, bg, need in PAIRS:
+                  if not (re.fullmatch(r"#[0-9a-fA-F]{3,6}", t.get(fg, "")) and re.fullmatch(r"#[0-9a-fA-F]{3,6}", t.get(bg, ""))):
+                      errors.append(f"{theme}: нет hex-значения {fg} или {bg}")
+                      continue
+                  r = ratio(t[fg], t[bg])
+                  if r < need:
+                      errors.append(f"{theme}: {fg} на {bg} = {r:.2f} (< {need})")
+          if errors:
+              print("Contrast check FAILED:")
+              for e in errors:
+                  print(" -", e)
+              sys.exit(1)
+          print("Contrast OK:", ", ".join(THEMES))
+          PY
+
+      - name: Unit Tests
+        run: node --test tests/core.test.mjs
+
       - name: Upload public
         uses: actions/upload-pages-artifact@v4
         with:
@@ -166,4 +217,5 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+
 

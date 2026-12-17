@@ -1,7 +1,7 @@
-# CURRENT_SPEC — earApp v2.6
+# CURRENT_SPEC — earApp v2.7
 
 ## Кэши и SW
-`SHELL_CACHE=ear-shell-v26-1` (61 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
+`SHELL_CACHE=ear-shell-v27-1` (61 путей, `library.json` последним), `DATA_CACHE=ear-data-v7b-1`, `EXT_CACHE=ear-dict-ext-v7b-1`. `navigate` — сначала оболочка из кэша. SW не вызывает `skipWaiting()` сам: только по сообщению `SKIP_WAITING`. `activate` удаляет только устаревшие `ear-shell-*` (и legacy `ear-data-v5-1`); `ear-data-*` и `ear-dict-ext-*` не удаляются автоматически. Сетевой fallback `navigate` без оболочки в кэше — 3500 мс.
 `forceRefresh()` неразрушающий: офлайн → отмена; пробник `fetch("./sw.js",{cache:"reload"})` (8 с) не OK → отмена, ничего не удалено; затрагивается только `getRegistration("./")`; `reg.update()` + `SKIP_WAITING`; затем оболочка пересобирается и удаляются только чужие `ear-shell-*`; `ear-data-*`, `ear-dict-ext-*`, OPFS, IndexedDB и `ear_ai_keys_v1` не трогаются. `checkForUpdate()` → `update_ready | latest | offline | failed | unsupported`.
 
 ## Хранилища
@@ -73,8 +73,19 @@
 - IELTS Lab: генерация cloze/paraphrase — `profile: deep`, `maxTokens ≥ 8192`, `timeout 105000`, `temperature 0.25`; судья однозначности — `deep`, `temperature 0`, `maxTokens 6144`, `timeout 95000`; speaking/register — генерация 6144/95000, проверка `temperature 0.15`, 4096/85000. Band score по-прежнему запрещён (`hasBandScore`).
 - Заметки: необязательное поле `register_tag` (`academic|neutral|spoken|literary|slang`) — бейдж `.ai-register`, для `literary`/`slang` карточка IELTS получает тег `register_*` и предупреждение. Connected Speech: `1–4` реальных явления, необязательное `stress_words` (`.ai-cs-stress`). `sanitizeRecapReview(raw, answer)` отбрасывает `fixes[].original`, которых нет в ответе пользователя.
 
+## Полировка и производительность v2.7
+- Темы: `color-scheme` задан явно в каждой из 5 тем (`dark`: rammstein, rusty-lake, midnight-glow; `light`: rusty-parchment, editorial-light); `applySettings()` обновляет `<meta name="theme-color">` (rammstein `#000000`, rusty-parchment `#f3ead8`, rusty-lake `#0f1715`, midnight-glow `#0b0c10`, editorial-light `#ffffff`) и `documentElement.style.colorScheme`.
+- Настройки: выбор темы — `#settings-mood-strip`; `<select id="setting-theme">` остаётся в DOM скрытым; редкие параметры (`textAlign`, `textMargins`, `paragraphStyle`, `fontWeight`, `hyphenation`, `progressScope`, `progressUnit`, иконка приложения) — в `<details class="settings-advanced">`. Все ID сохранены.
+- Шапка: `data-tb-role` в HTML (`shelf`, `title`, `toc`, `ai`, `add`, `settings`) главнее эвристики `topbarRole`; динамические кнопки получают авто-роль (`data-tb-role-auto`).
+- Импорт бэкапа (`ear:srschange` `action=import`) удаляет `localStorage["ear_preset_prev_v1"]` и перерисовывает сценарии.
+- SRS: общее IndexedDB-соединение для `writeRecords` (сброс по `onclose`/`onversionchange`), кэш `migrateCard` (WeakMap по ссылке), `retrievability` берёт опорное время `last_review_at` → `due_at − interval_days` → `created_at` → `updated_at`. В `L1 → L2` и Cloze «Снова» (miss) или «Трудно» (успех с подсказкой) получают `.srs-grade-suggested` — ничего не блокируется. Селектор режима — внизу экрана. Файлы CSV: `ear_srs_excel_safe_YYYY-MM-DD.csv` и `ear_srs_anki_YYYY-MM-DD.csv`.
+- «С прогулки»: кнопка `Очистить разобранные (N)` удаляет только `inbox && inboxStatus === "done"` (`app.learning.clearDoneWalks`).
+- Батарея: `DailyThread` и таймер `.listen-view` не работают при `document.hidden`; `positionState()` — throttle ~1 с и дедупликация по `(round(duration), rate, floor(position))`, явные события — немедленно.
+- Тесты: `tests/core.test.mjs` (`node --test`, только `node:test` и `node:assert/strict`), вне `public/` и вне `SHELL_PATHS`. CI: шаг WCAG Contrast Check (`--text`/`--bg` ≥ 7, `--text`/`--surface-raised` ≥ 7, `--muted`/`--surface-raised` ≥ 4.5, `--accent`/`--surface-raised` ≥ 4.5, `--on-accent`/`--accent-fill` ≥ 4.5, наличие `color-scheme`) и шаг Unit Tests.
+
 ## CI (pages.yml, Sanity Check)
 Оболочка sw.js ≡ offline.js; fonts.css; Zero-XSS guard (`js/*.js`, `sw.js`); CSS semantic guard (нет `--accent-2` в правилах успеха ai_tutor.css, нет `accent-contrast` и голого `background: var(--accent)` у кнопок/вкладок вне themes/fonts); Spec & Version sync (`SHELL_CACHE`, число путей, `APP_VERSION` ↔ заголовок спецификации); `node --check` для JS.
+
 
 
 

@@ -351,6 +351,7 @@ export async function installLearning(app){
     },
     listBookmarks:()=>listBookmarks(app.storage,app.reader.book?.book_id),
     async removeBookmark(key){await app.storage.remove("bookmarks",key);document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));},
+    async clearDoneWalks(){const done=(await app.storage.all("bookmarks")).filter(b=>b.inbox===true&&b.inboxStatus==="done");for(const b of done)await app.storage.remove("bookmarks",b.key);if(done.length)document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));return done.length;},
     async walkQueue(){return(await app.storage.all("bookmarks")).filter(b=>b.inbox===true&&b.inboxStatus==="pending").sort((a,b)=>(b.created_at||0)-(a.created_at||0));},
     async walkQueueCount(){return(await api.walkQueue()).length;},
     async markWalkDone(key){const r=await app.storage.get("bookmarks",key);if(!r)return;await app.storage.put("bookmarks",{...r,inboxStatus:"done"});document.dispatchEvent(new CustomEvent("ear:walkqueuechange"));},
@@ -483,6 +484,8 @@ export async function installLearning(app){
     const bar=el("div",undefined,"walk-filter");bar.setAttribute("role","group");bar.setAttribute("aria-label","Фильтр закладок");
     for(const[key,label]of[["all","Все закладки"],["walk",`С прогулки (${pending.length})`]]){const b=button(label,()=>{bmFilter=key;renderBookmarks().catch(reportError);},"walk-filter-btn");b.setAttribute("aria-pressed",String(bmFilter===key));bar.append(b);}
     fragment.append(bar);
+    const doneWalks=all.filter(b=>b.inbox===true&&b.inboxStatus==="done");
+    if(doneWalks.length)fragment.append(button(`Очистить разобранные (${doneWalks.length})`,async()=>{if(window.confirm(`Удалить разобранные закладки с прогулки (${doneWalks.length})? Ожидающие и обычные закладки останутся.`)){await api.clearDoneWalks();await renderBookmarks();}},"walk-clear-done"));
     if(!items.length)fragment.append(el("p",bmFilter==="walk"?"Очередь пуста: фразы, отложенные в режиме «Слушать», появятся здесь.":"Пока нет закладок. Кнопка 🔖 сохраняет момент без остановки аудио.","muted"));
     for(const item of items){
       const card=el("article",undefined,"learning-bookmark"+(bmFilter==="walk"?" walk-item":""));
@@ -703,6 +706,7 @@ export async function installLearning(app){
 function boot(app){installLearning(app).catch(error=>app.notify("Учебный слой: "+error.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",event=>boot(event.detail||window.earApp),{once:true});
+
 
 
 

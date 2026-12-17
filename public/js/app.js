@@ -572,6 +572,7 @@ async function start() {
     notify
   });
 
+  const LIGHT_THEMES_APP = ["rusty-parchment", "editorial-light"];
   const THEME_COLORS = {
     rammstein: "#000000", "rusty-parchment": "#f3ead8", "rusty-lake": "#0f1715",
     "midnight-glow": "#0b0c10", "editorial-light": "#ffffff"
@@ -631,8 +632,8 @@ async function start() {
     root.dataset.immersive = String(settings.immersiveScroll);
     root.style.setProperty("--font-size", settings.fontSize + "px");
     root.style.setProperty("--line-height", String(settings.lineHeight));
-    document.querySelector('meta[name="theme-color"]')
-      .setAttribute("content", THEME_COLORS[settings.theme]);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", THEME_COLORS[settings.theme] || THEME_COLORS.rammstein);
+    root.style.colorScheme = LIGHT_THEMES_APP.includes(settings.theme) ? "light" : "dark";
     if (decorTheme !== settings.theme) {
       decorTheme = settings.theme;
       for (const id of ["view-library", "view-srs", "view-profile"]) mountDecor($(id), settings.theme);
@@ -1445,6 +1446,11 @@ async function start() {
       row.querySelector(".scenario-night").hidden = active !== "sleep";
     }
   }
+  /* v2.7: после импорта бэкапа снимок «до сценария» устарел — «Вернуть» не должно затирать свежие настройки. */
+  document.addEventListener("ear:srschange", e => {
+    if (e.detail?.action !== "import") return;
+    writePreset(null); scenarioModified = false; scenarioApplied = null; pendingSleep = null; paintScenarios();
+  });
   function buildScenarioRow() {
     const row = make("div", undefined, "scenario-row"); row.setAttribute("role", "group"); row.setAttribute("aria-label", "Сценарий");
     row.append(make("span", "Сценарий", "scenario-label"));
@@ -1524,6 +1530,8 @@ async function start() {
   };
   const TB_ID_ROLES = { "library-open": "shelf", "chapter-title": "title", "toc-open": "toc", "library-add": "add", "settings-open": "settings", "ai-status-open": "ai", "profile-sound-button": "sound" };
   function topbarRole(b) {
+    /* v2.7: явный data-tb-role из HTML главнее эвристик; авто-роль помечается tbRoleAuto и может пересчитываться. */
+    if (b.dataset.tbRole && !b.dataset.tbRoleAuto) return b.dataset.tbRole;
     if (TB_ID_ROLES[b.id]) return TB_ID_ROLES[b.id];
     if (b.classList.contains("profile-sound-button")) return "sound";
     const hay = [b.id, b.className, b.getAttribute("aria-label"), b.title, b.dataset.icon, b.textContent].join(" ");
@@ -1538,7 +1546,7 @@ async function start() {
     const bar = $("topbar"); if (!bar) return;
     const screen = view || $("app")?.dataset.screen || "library", allowed = new Set(TB_ALLOWED[screen] || TB_ALLOWED.library);
     for (const b of bar.querySelectorAll("button")) {
-      const role = topbarRole(b); b.dataset.tbRole = role;
+      const explicit = Boolean(b.dataset.tbRole) && !b.dataset.tbRoleAuto, role = topbarRole(b); if (!explicit) { b.dataset.tbRole = role; b.dataset.tbRoleAuto = "1"; }
       b.classList.toggle("tb-ctx-hidden", !allowed.has(role));
     }
     const screenTitle = $("topbar-screen-title"); if (screenTitle && screenTitle.textContent !== (SCREEN_TITLES[screen] || "")) screenTitle.textContent = SCREEN_TITLES[screen] || "";
@@ -1696,6 +1704,7 @@ start().catch(error => {
   console.error(error);
   notify("Ошибка запуска: " + error.message);
 });
+
 
 
 

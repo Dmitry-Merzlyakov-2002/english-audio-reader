@@ -43,7 +43,17 @@ export function normalizeSRSSettings(v={}){
     bonusNew:plain(v.bonusNew)&&typeof v.bonusNew.date==="string"?{date:v.bonusNew.date,count:clamp(int(v.bonusNew.count),0,1000)}:{date:"",count:0}};
 }
 export function intervalAt(stage,intervals){const i=int(stage);return i<intervals.length?intervals[i]:Math.min(MAX_HOURS,intervals.at(-1)*1.5**Math.min(100,i-intervals.length+1));}
+const migrateCache=new WeakMap();
 export function migrateCard(raw,now=Date.now()){
+  /* v2.7: результат кэшируется по ссылке на исходный объект (проверяются поля, влияющие на результат). */
+  const cacheable=raw&&typeof raw==="object"&&Number.isFinite(raw.due_at);
+  if(cacheable){const hit=migrateCache.get(raw);
+    if(hit&&hit.u===raw.updated_at&&hit.d===raw.due_at&&hit.l===raw.last_review_at&&hit.f===raw.fsrs_state&&hit.s===raw.stability&&hit.st===raw.status&&hit.r===raw.repetitions)return hit.v;}
+  const v=migrateCardRaw(raw,now);
+  if(cacheable)migrateCache.set(raw,{u:raw.updated_at,d:raw.due_at,l:raw.last_review_at,f:raw.fsrs_state,s:raw.stability,st:raw.status,r:raw.repetitions,v});
+  return v;
+}
+function migrateCardRaw(raw,now){
   const c={...raw};c.status=c.status==="known"?"known":"active";
   const valid=["new","learning","review","relearning","mastered"];
   if(!valid.includes(c.fsrs_state))c.fsrs_state=int(c.repetitions)===0&&int(c.lapses)===0?"new":"review";
@@ -55,8 +65,16 @@ export function migrateCard(raw,now=Date.now()){
   c.due_at=Math.max(0,num(c.due_at,now));
   return c;
 }
+/* v2.7: опорное время последнего повторения. Правка заметки (updated_at) его не двигает. */
+export function reviewAnchor(card){
+  const last=Number(card?.last_review_at);if(last>0)return last;
+  const due=Number(card?.due_at),iv=Number(card?.interval_days);
+  if(due>0&&iv>0)return due-iv*DAY;
+  const created=Number(card?.created_at);if(created>0)return created;
+  return Number(card?.updated_at)||0;
+}
 export function retrievability(card,now=Date.now()){
-  const c=migrateCard(card,now),t=Math.max(0,now-(c.last_review_at||c.updated_at||now))/DAY;
+  const c=migrateCard(card,now),anchor=reviewAnchor(card||{}),t=anchor>0?Math.max(0,now-anchor)/DAY:0;
   return 1/(1+t/(9*c.stability));
 }
 export const intervalDays = (S,R=.9) => clamp(Math.round(9*S*(1/R-1)),1,3650);
@@ -471,9 +489,21 @@ async function openExistingDB(storage){
   return new Promise((resolve,reject)=>{const r=indexedDB.open("ear_pwa_db",1);r.onupgradeneeded=()=>r.transaction.abort();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error||Error("Ошибка открытия базы"));r.onblocked=()=>reject(Error("Закройте другие вкладки"));});
 }
 async function databaseSnapshot(storage){const db=await openExistingDB(storage);if(!db)return Object.fromEntries(await Promise.all(STORE_NAMES.map(async s=>[s,await storage.all(s)])));try{return await new Promise((resolve,reject)=>{const tx=db.transaction(STORE_NAMES,"readonly"),out={};for(const s of STORE_NAMES){const r=tx.objectStore(s).getAll();r.onsuccess=()=>out[s]=r.result;}tx.oncomplete=()=>resolve(out);tx.onerror=tx.onabort=()=>reject(tx.error||Error("Ошибка чтения базы"));});}finally{db.close();}}
+/* v2.7: одно переиспользуемое соединение для частых записей (оценки карточек); сбрасывается при close/versionchange. */
+let sharedDb=null;
+export function resetSharedDb(){const p=sharedDb;sharedDb=null;p?.then(db=>{try{db.close();}catch{/* ok */}}).catch(()=>{});}
+function getSharedDB(storage){
+  if(storage.backend!=="indexeddb"||!globalThis.indexedDB)return null;
+  if(!sharedDb)sharedDb=openExistingDB(storage).then(db=>{db.onversionchange=()=>{try{db.close();}catch{/* ok */}sharedDb=null;};db.onclose=()=>{sharedDb=null;};return db;}).catch(e=>{sharedDb=null;throw e;});
+  return sharedDb;
+}
 async function writeRecords(storage,writes){
-  const names=Object.keys(writes),db=await openExistingDB(storage);
-  if(db){try{await new Promise((resolve,reject)=>{const tx=db.transaction(names,"readwrite");for(const s of names)for(const r of writes[s])tx.objectStore(s).put(r);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error("Запись отменена"));});}finally{db.close();}return;}
+  const names=Object.keys(writes);
+  const attempt=async()=>{const db=await getSharedDB(storage);if(!db)return false;
+    await new Promise((resolve,reject)=>{const tx=db.transaction(names,"readwrite");for(const s of names)for(const r of writes[s])tx.objectStore(s).put(r);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error("Запись отменена"));});return true;};
+  if(storage.backend==="indexeddb"&&globalThis.indexedDB){
+    try{if(await attempt())return;}catch(e){if(e?.name!=="InvalidStateError")throw e;sharedDb=null;if(await attempt())return;}
+  }
   const undo=[];
   try{for(const s of names)for(const r of writes[s]){undo.push({s,key:r.key,old:await storage.get(s,r.key)});await storage.put(s,r);}}
   catch(e){let bad=false;for(const x of undo.reverse())try{if(x.old)await storage.put(x.s,x.old);else await storage.remove(x.s,x.key);}catch{bad=true;}throw Error(e.message+(bad?"; откат не завершён":"; изменения отменены"));}
@@ -945,7 +975,7 @@ export function mountSRS(container,app,service){
     const pc=ACT?pickTransferContext(c):{context:c.context||"",context_ru:c.context_ru||"",transfer:false,audio:null};
     const ce=ACT?{...c,context:pc.context||c.context||"",context_ru:pc.transfer?(pc.context_ru||""):(c.context_ru||""),...(pc.transfer?(pc.audio||{book_id:"",chapter_id:"",chunk_id:"",audio_start_ms:0,audio_end_ms:0}):{})}:c;
     const activeSense=(pc.senseId&&(c.senses||[]).find(s=>s.id===pc.senseId))||(c.senses||[]).find(s=>s.context&&s.context===pc.context)||null;
-    session.startedAt=Date.now();let revealed=false,answerMs=null,typed="",typedRu="";
+    session.startedAt=Date.now();let revealed=false,hintUsed=false,answerMs=null,typed="",typedRu="";const gradeEls=new Map();
     const counts={new:0,learning:0,review:0};for(const key of session.queue){const q=byKey.get(key);counts[q.fsrs_state==="new"?"new":["learning","relearning"].includes(q.fsrs_state)?"learning":"review"]++;}
     const top=makeTop(`🔵 ${counts.new} · 🔴 ${counts.learning} · 🟢 ${counts.review} · ${minutesLabel(estimateMinutes(session.queue.length,o))}`,true);
     const modeSelect=node("select");modeSelect.setAttribute("aria-label","Режим этой сессии");for(const [v,t]of [["auto","Авто-усложнение"],["passive","Пассив"],["active","Актив"],["audio","На слух"],["l1_to_l2","L1 → L2"]]){const x=node("option",t);x.value=v;modeSelect.append(x);}modeSelect.value=mode;
@@ -964,13 +994,13 @@ export function mountSRS(container,app,service){
     else if(stage==="active"){
       const prompt=activePrompt(ce);promptKind=prompt.kind;wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;clozeEl=node("p",prompt.text,"srs-cloze");
       front.append(wordEl,ipaEl,node("p",prompt.kind==="cloze"?"Восстановите пропуск":prompt.kind==="definition"?"Which word fits this meaning?":"Вспомните английское слово","srs-muted"),clozeEl,ctxEl);
-      const hint=node("p",`${Array.from(prompt.answer)[0]||""}… · ${Array.from(prompt.answer).length} символов`,"srs-muted");hint.hidden=true;front.append(button("Подсказка (1-я буква)",()=>{hint.hidden=false;}),hint);if(bookPhrase)front.append(bookPhrase,srcBadge);
+      const hint=node("p",`${Array.from(prompt.answer)[0]||""}… · ${Array.from(prompt.answer).length} символов`,"srs-muted");hint.hidden=true;front.append(button("Подсказка (1-я буква)",()=>{hint.hidden=false;hintUsed=true;}),hint);if(bookPhrase)front.append(bookPhrase,srcBadge);
     }else if(L1){
       wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;
       const meaning=activeSense?.meaning_ru||c.translation||"Перевод не заполнен",cz=makeCloze(ce),ask=node("div",undefined,"srs-l1");
       ask.append(node("h2",meaning,"srs-l1-meaning"));if(c.pos)ask.append(node("p",c.pos,"srs-l1-pos"));if(cz.matched)ask.append(node("p",cz.text,"srs-cloze"));
       const hintDef=node("p",c.en_def?makeCloze({...c,context:c.en_def}).text:"Нет английского определения.","srs-muted"),hint1=node("p",`${Array.from(c.lemma)[0]||""}… · ${Array.from(c.lemma).length} символов`,"srs-muted");hintDef.hidden=true;hint1.hidden=true;
-      const hintRow=node("div",undefined,"srs-hint-row");hintRow.append(button("EN определение",()=>{hintDef.hidden=false;}),button("1-я буква",()=>{hint1.hidden=false;}));front.append(ask,hintRow,hintDef,hint1);
+      const hintRow=node("div",undefined,"srs-hint-row");hintRow.append(button("EN определение",()=>{hintDef.hidden=false;hintUsed=true;}),button("1-я буква",()=>{hint1.hidden=false;hintUsed=true;}));front.append(ask,hintRow,hintDef,hint1);
     }else{
       wordEl.hidden=true;ipaEl.hidden=true;ctxEl.hidden=true;
       front.append(node("h2","Узнайте на слух","srs-audio-prompt"),node("p","1. Послушай и вспомни смысл/слово → 2. Проверь себя","srs-muted srs-audio-steps"),button("🎧 Послушать снова",()=>audioCard(ce),"srs-audio-big"),button("0.75× Медленнее",()=>audioCard(ce,{rate:.75})),sound,button("Подсказка (показать написание)",()=>{wordEl.hidden=false;}),wordEl,ipaEl,ctxEl,button("Стоп",stopStudyAudio));
@@ -1029,20 +1059,33 @@ export function mountSRS(container,app,service){
           else if(r.status==="other_sense")verdict.textContent=`Тоже верное значение этого слова! В этом примере имелось в виду: «${r.target||c.translation||""}»`;
           else if(r.status==="close")verdict.textContent="Почти верно — проверьте написание.";
           else verdict.textContent=L1?`Ожидалось: ${c.lemma}`:`Значения: ${(r.all||[]).join("; ")||c.translation||"—"}`;}}
+      suggestGrade();
       fillBreakdown();
+    }
+    /* v2.7: мягкая подсказка оценки (ничего не блокирует): промах → «Снова», успех с подсказкой → «Трудно». */
+    function suggestGrade(){
+      if(!(L1||stage==="active")||!typed.trim())return;
+      const expected=L1?c.lemma:activePrompt(ce).answer,r=checkMeaningAnswer(typed,{lemma:expected,surface:c.surface},{direction:"en"});
+      let want=null,note="";
+      if(r.status==="miss"){want="again";}
+      else if(hintUsed&&(r.status==="exact"||r.status==="other_sense")){want="hard";note="Использована подсказка";}
+      if(!want)return;
+      const el=gradeEls.get(want);
+      if(el){el.classList.add("srs-grade-suggested");el.append(node("em","рекомендуем","srs-grade-hint"));}
+      else if(note){verdict.hidden=false;verdict.textContent=(verdict.textContent?verdict.textContent+" ":"")+note+"."+" Оцените осторожнее.";}
     }
     const classicRow=node("div",undefined,"srs-grade-row srs-grade-row-4");classicRow.hidden=true;
     const label=r=>timeLabel(scheduleCard(c,r,o,Date.now(),mode).due_at-Date.now());
     grades.append(showBtn);
     if(swipeMode){
       const row=node("div",undefined,"srs-grade-row srs-grade-row-2");
-      for(const [r,t,cls]of [["again","✕ Забыл","srs-grade-again"],["good","✓ Помню","srs-grade-good"]]){const b=button("",()=>commit(r),"srs-grade srs-grade-big "+cls);b.append(node("span",t),node("small",label(r)));row.append(b);}
+      for(const [r,t,cls]of [["again","✕ Забыл","srs-grade-again"],["good","✓ Помню","srs-grade-good"]]){const b=button("",()=>commit(r),"srs-grade srs-grade-big "+cls);b.append(node("span",t),node("small",label(r)));gradeEls.set(r,b);row.append(b);}
       grades.append(row);
     }else{
-      for(const [r,t]of [["again","Снова"],["hard","Трудно"],["good","Хорошо"],["easy","Легко"]]){const b=button("",()=>grade(r),"srs-grade srs-grade-"+r);b.append(node("span",t),node("small",label(r)));classicRow.append(b);}
+      for(const [r,t]of [["again","Снова"],["hard","Трудно"],["good","Хорошо"],["easy","Легко"]]){const b=button("",()=>grade(r),"srs-grade srs-grade-"+r);b.append(node("span",t),node("small",label(r)));gradeEls.set(r,b);classicRow.append(b);}
       grades.append(classicRow);
     }
-    body.append(front,back);wrap.append(body,stampGood,stampAgain);study.replaceChildren(top,modeSelect,wrap,grades);
+    body.append(front,back);wrap.append(body,stampGood,stampAgain);modeSelect.classList.add("srs-mode-bottom");study.replaceChildren(top,wrap,modeSelect,grades);
     function commit(rating){
       if(ratingBusy||session?.queue[0]!==cardKey)return;ratingBusy=true;const sign=rating==="good"?1:-1;
       fxSound("flip");fxVibe("pocket");body.classList.add("srs-flying");body.style.transform=swipeTransform(sign*(window.innerWidth+240));body.style.opacity="0";
@@ -1344,7 +1387,7 @@ export function mountSRS(container,app,service){
   function showBackup(){
     showPage("Бэкап и Anki");const status=node("p","JSON включает все настройки, карточки и прогресс; книги и .m4b храните отдельно.","srs-muted"),file=node("input");file.type="file";file.accept=".json,application/json";file.hidden=true;
     file.addEventListener("change",async()=>{const f=file.files?.[0];file.value="";if(!f)return;try{if(f.size>25*1048576)throw Error("Файл больше 25 МиБ");const data=JSON.parse(await f.text());validateBackup(data);if(!window.confirm("Объединить бэкап с текущими данными без удаления новых записей?"))return;const r=await service.importFullBackup(data);renderImportChecklist(status,r);}catch(e){status.textContent=e.message;report(e);}});
-    page.append(status,button("Сохранить полный JSON-бэкап",async()=>{const data=await service.exportFullBackup();downloadText(JSON.stringify(data,null,2),`ear_full_backup_${dayKey()}.json`,"application/json");status.textContent="Бэкап подготовлен. Убедитесь, что браузер сохранил файл вне PWA.";}),button("Импорт JSON",()=>file.click()),button("Экспорт CSV Anki",async()=>downloadText(await service.exportAnkiCSV(),`ear_srs_anki_${dayKey()}.csv`,"text/csv;charset=utf-8")),button("CSV для Excel (безопасный)",async()=>downloadText(await service.exportSafeSpreadsheetCSV(),`ear_srs_sheet_${dayKey()}.csv`,"text/csv;charset=utf-8")),file);
+    page.append(status,button("Сохранить полный JSON-бэкап",async()=>{const data=await service.exportFullBackup();downloadText(JSON.stringify(data,null,2),`ear_full_backup_${dayKey()}.json`,"application/json");status.textContent="Бэкап подготовлен. Убедитесь, что браузер сохранил файл вне PWA.";}),button("Импорт JSON",()=>file.click()),button("Экспорт CSV Anki",async()=>downloadText(await service.exportAnkiCSV(),`ear_srs_anki_${dayKey()}.csv`,"text/csv;charset=utf-8")),button("CSV для Excel (безопасный)",async()=>downloadText(await service.exportSafeSpreadsheetCSV(),`ear_srs_excel_safe_${dayKey()}.csv`,"text/csv;charset=utf-8")),file);
   }
   async function showEnrichment(){showPage("Дополнение слов из v2");const generation=formToken,p=node("p","Подготавливаем…");page.append(p);const r=await service.enrichCardsFromDict(v=>{if(alive&&generation===formToken)p.textContent=`Обработано ${v.completed} / ${v.total} · дополнено ${v.updated} · ошибок ${v.failed}`;});if(alive&&generation===formToken)p.textContent=`Готово: дополнено ${r.updated}, ошибок ${r.failed}. Расписание, переводы и ваши примеры не менялись.`;}
   function showSettings(){
@@ -1384,6 +1427,7 @@ export async function installSRS(app){
 function boot(app){void installSRS(app).catch(e=>app.notify("SRS: "+e.message));}
 if(globalThis.window?.earApp)boot(window.earApp);
 else if(globalThis.document)document.addEventListener("ear:ready",e=>boot(e.detail||window.earApp),{once:true});
+
 
 
 

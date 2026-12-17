@@ -419,3 +419,15 @@ html:has(#app.has-mini-player) #toast { bottom: calc(var(--nav-h, 84px) + var(--
 @media (max-width: 380px) {
   #app[data-screen="reader"] #chapter-title.topbar-title { flex: 1 1 0; max-width: none; }
 }
+
+
+/* ===== Release v2.7: расширенные настройки и скрытый дубль темы ===== */
+.setting-legacy[hidden] { display: none !important; }
+.settings-advanced { margin: 10px 0; border: 1px solid var(--border); border-radius: var(--radius-card, 16px); background: var(--surface); }
+.settings-advanced > summary { min-height: 48px; display: flex; align-items: center; padding: 0 14px; cursor: pointer; font: 600 14px var(--font-ui); color: var(--text); list-style: none; }
+.settings-advanced > summary::-webkit-details-marker { display: none; }
+.settings-advanced > summary::after { content: "▾"; margin-left: auto; color: var(--muted); transition: transform 160ms ease; }
+.settings-advanced[open] > summary::after { transform: rotate(180deg); }
+.settings-advanced > :not(summary) { margin-left: 14px; margin-right: 14px; }
+.settings-advanced > :last-child { margin-bottom: 14px; }
+.walk-clear-done { min-height: 44px; margin: 0 0 12px; padding: 8px 14px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--muted); font: 600 13px var(--font-ui); }

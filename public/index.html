@@ -36,18 +36,18 @@
 <body>
   <div id="app" data-screen="library">
     <header class="topbar" id="topbar">
-      <button id="library-open" class="tb-button tb-shelf" type="button" aria-label="Полка">
+      <button id="library-open" data-tb-role="shelf" class="tb-button tb-shelf" type="button" aria-label="Полка">
         <span class="tb-shelf-icon" data-icon="shelf"></span><span class="tb-shelf-label">Полка</span><span class="tb-dot" hidden aria-hidden="true"></span>
       </button>
-      <button id="chapter-title" class="topbar-title" type="button" aria-label="Оглавление: название главы">Аудиоридер</button>
+      <button id="chapter-title" data-tb-role="title" class="topbar-title" type="button" aria-label="Оглавление: название главы">Аудиоридер</button>
       <div id="topbar-screen-title" class="topbar-screen" aria-live="polite">Полка</div>
       <div class="topbar-actions" id="topbar-actions">
-        <button id="toc-open" class="tb-button tb-reader" type="button"
+        <button id="toc-open" data-tb-role="toc" class="tb-button tb-reader" type="button"
                 data-icon="list" aria-label="Оглавление и закладки"></button>
-        <button id="ai-status-open" class="tb-button tb-reader tb-ai" type="button" data-ai-state="off" aria-label="ИИ-репетитор: статус" aria-haspopup="dialog" aria-expanded="false"><span class="ai-st-glyph" aria-hidden="true">✦</span><span class="ai-st-count"></span></button>
-        <button id="library-add" class="tb-button tb-add tb-library" type="button"
+        <button id="ai-status-open" data-tb-role="ai" class="tb-button tb-reader tb-ai" type="button" data-ai-state="off" aria-label="ИИ-репетитор: статус" aria-haspopup="dialog" aria-expanded="false"><span class="ai-st-glyph" aria-hidden="true">✦</span><span class="ai-st-count"></span></button>
+        <button id="library-add" data-tb-role="add" class="tb-button tb-add tb-library" type="button"
                 data-icon="plus" aria-label="Добавить книгу (.zip)"></button>
-        <button id="settings-open" class="tb-button" type="button"
+        <button id="settings-open" data-tb-role="settings" class="tb-button" type="button"
                 data-icon="settings" aria-label="Настройки"></button>
       </div>
     </header>
@@ -163,8 +163,8 @@
             <span class="setting-block-title">Настроение</span>
             <div id="settings-mood-strip" class="mood-strip"></div>
           </div>
-          <label>Тема
-            <select id="setting-theme">
+          <label class="setting-legacy" hidden aria-hidden="true">Тема
+            <select id="setting-theme" tabindex="-1">
               <option value="rammstein">Rammstein · Industrial OLED</option>
               <option value="rusty-parchment">Rusty Lake · Пергамент</option>
               <option value="rusty-lake">Rusty Lake · Ночное озеро</option>
@@ -185,6 +185,15 @@
                    min="1.4" max="2.2" step="0.05">
             <output id="line-value"></output>
           </label>
+          <label>Режим чтения
+            <select id="setting-reading-mode">
+              <option value="sync">Слушать + читать</option>
+              <option value="listen">Только слушать</option>
+              <option value="read">Только читать</option>
+            </select>
+          </label>
+          <details class="settings-advanced">
+            <summary>Расширенная типографика и прогресс</summary>
           <label>Выравнивание текста
             <select id="setting-text-align">
               <option value="justify">По ширине</option>
@@ -217,13 +226,6 @@
             <input id="setting-hyphenation" type="checkbox">
             Автопереносы слов
           </label>
-          <label>Режим чтения
-            <select id="setting-reading-mode">
-              <option value="sync">Слушать + читать</option>
-              <option value="listen">Только слушать</option>
-              <option value="read">Только читать</option>
-            </select>
-          </label>
           <label>Прогресс в режиме «Только читать»
             <select id="setting-progress-scope">
               <option value="chapter">По главе</option>
@@ -241,6 +243,7 @@
             <div id="setting-app-icon" class="icon-picker" role="radiogroup" aria-label="Иконка приложения"></div>
             <p class="muted small">Для смены ярлыка на рабочем столе Samsung нажмите ⋮ в Chrome → «Добавить на главный экран».</p>
           </div>
+          </details>
           <label class="check">
             <input id="setting-karaoke" type="checkbox">
             Подсвечивать слово — караоке
@@ -345,6 +348,7 @@
   <noscript>Для работы аудиоридера включите JavaScript.</noscript>
 </body>
 </html>
+
 
 
 
