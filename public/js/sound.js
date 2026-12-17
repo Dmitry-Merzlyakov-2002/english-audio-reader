@@ -135,7 +135,7 @@ export class SoundEngine {
     this.isSpeaking = isSpeaking || (() => Boolean(win.speechSynthesis?.speaking));
     this.timers = timers || { setTimeout: (...a) => { const id = setTimeout(...a); id?.unref?.(); return id; }, clearTimeout: id => clearTimeout(id) };
     this.options = { ...DEFAULT_SOUND };
-    this.ctx = null; this.hidden = false; this.scene = null; this.disposed = false; this.gestureDone = false; this.teardownTimer = null; this.unlockHandler = null;
+    this.ctx = null; this.retireTimers = new Set(); this.retireJobs = new Map(); this.hidden = false; this.scene = null; this.disposed = false; this.gestureDone = false; this.teardownTimer = null; this.unlockHandler = null;
   }
   get available() { return Boolean(this.win.AudioContext || this.win.webkitAudioContext); }
   get running() { return Boolean(this.scene); }
@@ -261,10 +261,10 @@ export class SoundEngine {
     return true;
   }
   startScene(theme, crossfade, fade = FADE_IN) {
-    const c = this.ctx, weather = this.options.weather, plan = ambientPlan(theme, weather), gain = c.createGain(), nodes = [], timeouts = new Set();
+    const c = this.ctx, weather = this.options.weather, plan = ambientPlan(theme, weather), gain = c.createGain(), nodes = [];
     gain.gain.setValueAtTime(0, c.currentTime); gain.gain.linearRampToValueAtTime(1, c.currentTime + fade);
     gain.connect(this.ambientBus);
-    const scene = { theme, weather, gain, nodes, timeouts, plan, stopped: false, born: c.currentTime };
+    const scene = { theme, weather, gain, nodes, weatherTimeouts: new Set(), musicTimeouts: new Set(), musicStarters: [], plan, stopped: false, eventsPaused: false, born: c.currentTime };
     const connectSend = (node, amount) => { const s = c.createGain(); s.gain.value = amount; node.connect(s); s.connect(this.ambientSend); nodes.push(s); };
     const osc = (type, freq, detune, dest) => { const o = c.createOscillator(); o.type = type; o.frequency.value = freq; o.detune.value = detune || 0; o.connect(dest); o.start(); nodes.push(o); return o; };
     const lfo = (rate, depth, param, base) => { if (!rate) return; const o = c.createOscillator(); o.type = "sine"; o.frequency.value = rate; const g = c.createGain(); g.gain.value = base * depth; o.connect(g); g.connect(param); o.start(); nodes.push(o, g); };
@@ -297,8 +297,9 @@ export class SoundEngine {
             vg.connect(f); const o = c.createOscillator(); o.type = layer.shimmer ? "sine" : "triangle"; o.frequency.value = hz(midi) * (layer.shimmer && d ? 2 : 1); o.detune.value = layer.shimmer ? 0 : d; o.connect(vg); o.start(now); o.stop(now + layer.hold + 2.1);
             o.onended = () => { try { o.disconnect(); vg.disconnect(); } catch { /* ok */ } };
           }
-          const id = this.timers.setTimeout(() => { timeouts.delete(id); playChord(); }, layer.hold * 1000); timeouts.add(id);
+          const id = this.timers.setTimeout(() => { scene.musicTimeouts.delete(id); playChord(); }, layer.hold * 1000); scene.musicTimeouts.add(id);
         };
+        scene.musicStarters.push(playChord);
         playChord();
       }
     }
@@ -306,8 +307,9 @@ export class SoundEngine {
       const schedule = () => {
         if (scene.stopped) return;
         const n = plan.notes, wait = (n.minGap + this.random() * (n.maxGap - n.minGap)) * 1000;
-        const id = this.timers.setTimeout(() => { timeouts.delete(id); if (scene.stopped) return; this.ambientNote(scene, n); schedule(); }, wait); timeouts.add(id);
+        const id = this.timers.setTimeout(() => { scene.musicTimeouts.delete(id); if (scene.stopped) return; this.ambientNote(scene, n); schedule(); }, wait); scene.musicTimeouts.add(id);
       };
+      scene.musicStarters.push(schedule);
       schedule();
     }
     scene.events = plan.events || [];
@@ -318,19 +320,22 @@ export class SoundEngine {
   }
   clearWeatherTimers(scene = this.scene) {
     if (!scene) return;
-    for (const id of scene.timeouts) this.timers.clearTimeout(id);
-    scene.timeouts.clear(); scene.eventsPaused = true;
+    for (const id of scene.weatherTimeouts) this.timers.clearTimeout(id);
+    for (const id of scene.musicTimeouts) this.timers.clearTimeout(id);
+    scene.weatherTimeouts.clear(); scene.musicTimeouts.clear(); scene.eventsPaused = true;
   }
   resumeWeatherTimers(scene = this.scene) {
     if (!scene || scene.stopped || !scene.eventsPaused) return;
     scene.eventsPaused = false;
     for (const ev of scene.events || []) this.scheduleWeatherEvent(scene, ev);
+    /* Музыкальные циклы (аккорды и ноты) перезапускаются вместе с погодой. */
+    for (const start of scene.musicStarters || []) start();
   }
   scheduleWeatherEvent(scene, ev) {
     const next = () => {
       if (scene.stopped) return;
       const wait = ev.kind === "thump" ? ev.period * 1000 : (ev.minGap + this.random() * (ev.maxGap - ev.minGap)) * 1000;
-      const id = this.timers.setTimeout(() => { scene.timeouts.delete(id); if (scene.stopped) return; this.weatherEvent(scene, ev); next(); }, wait); scene.timeouts.add(id);
+      const id = this.timers.setTimeout(() => { scene.weatherTimeouts.delete(id); if (scene.stopped) return; this.weatherEvent(scene, ev); next(); }, wait); scene.weatherTimeouts.add(id);
     };
     next();
   }
@@ -365,9 +370,14 @@ export class SoundEngine {
     oscs[0].onended = () => { try { for (const x of oscs) x.disconnect(); env.disconnect(); pan?.disconnect(); s.disconnect(); } catch { /* ok */ } };
   }
   retire(scene, seconds) {
-    scene.stopped = true; for (const id of scene.timeouts) this.timers.clearTimeout(id); scene.timeouts.clear();
+    scene.stopped = true;
+    for (const id of scene.weatherTimeouts) this.timers.clearTimeout(id);
+    for (const id of scene.musicTimeouts) this.timers.clearTimeout(id);
+    scene.weatherTimeouts.clear(); scene.musicTimeouts.clear();
     const now = this.ctx.currentTime; try { scene.gain.gain.cancelScheduledValues?.(now); scene.gain.gain.setValueAtTime(scene.gain.gain.value, now); scene.gain.gain.linearRampToValueAtTime(0, now + seconds); } catch { scene.gain.gain.value = 0; }
-    this.timers.setTimeout(() => { for (const n of scene.nodes) { try { n.stop?.(); } catch { /* not started */ } try { n.disconnect(); } catch { /* ok */ } } try { scene.gain.disconnect(); } catch { /* ok */ } }, (seconds + 0.2) * 1000);
+    const cleanup = () => { for (const n of scene.nodes) { try { n.stop?.(); } catch { /* not started */ } try { n.disconnect(); } catch { /* ok */ } } try { scene.gain.disconnect(); } catch { /* ok */ } };
+    const id = this.timers.setTimeout(() => { this.retireTimers.delete(id); this.retireJobs.delete(id); cleanup(); }, (seconds + 0.2) * 1000);
+    this.retireTimers.add(id); this.retireJobs.set(id, cleanup);
   }
   endScene() { if (this.scene) { const s = this.scene; this.scene = null; this.retire(s, 0.3); } if (this.hidden || !this.options.ambientEnabled) { try { this.ctx?.suspend?.()?.catch?.(() => {}); } catch { /* ok */ } } }
   /* ----- integration ----- */
@@ -396,8 +406,12 @@ export class SoundEngine {
   dispose() {
     this.disposed = true; if (this.teardownTimer) this.timers.clearTimeout(this.teardownTimer);
     if (this.scene) this.retire(this.scene, 0.1); this.scene = null;
+    for (const id of [...this.retireTimers]) this.timers.clearTimeout(id);
+    for (const job of this.retireJobs.values()) { try { job(); } catch { /* ok */ } }
+    this.retireTimers.clear(); this.retireJobs.clear();
     try { this.ctx?.close?.()?.catch?.(() => {}); } catch { /* ok */ }
   }
 }
 export function createSound(options) { return new SoundEngine(options); }
+
 

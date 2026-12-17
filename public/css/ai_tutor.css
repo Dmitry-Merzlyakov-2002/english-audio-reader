@@ -117,7 +117,7 @@
 .ai-recap-result { display: grid; gap: 10px; }
 .ai-recap-status:empty { display: none; }
 .ai-fix-old { text-decoration: line-through; color: var(--muted); }
-.ai-fix-new { color: var(--accent-2); font-weight: 600; }
+.ai-fix-new { color: var(--ai-ok, #4fd18b); font-weight: 600; }
 .ai-fix { margin-bottom: 6px; }
 .ai-native p { font-family: var(--font-book); }
 #reader-content.learning-blur .ai-recap-box { opacity: 1; }
@@ -169,7 +169,7 @@
 .ai-help { display: grid; gap: 6px; padding: 12px 14px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: var(--radius-box, 14px); overflow: hidden; overflow-wrap: anywhere; line-height: 1.45; background: var(--surface); }
 .ai-help p { margin: 0; }
 .ai-live { display: grid; gap: 6px; padding: 6px 0; }
-.ai-live-status[data-state="active"] { color: var(--accent-2); }
+.ai-live-status[data-state="active"] { color: var(--ai-ok, #4fd18b); }
 .ai-live-status[data-state="nokeys"], .ai-live-status[data-state="offline"] { color: var(--danger); }
 .ai-live-test { min-height: 44px; margin-top: 6px; }
 .ai-live-result { display: grid; gap: 4px; margin-top: 6px; overflow-wrap: anywhere; }
@@ -201,9 +201,6 @@
 
 
 /* ===== Release v2.0 ===== */
-.ai-consent{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:60;padding:14px;border-radius:14px;background:var(--surface,#222);color:var(--text,#eee);border:1px solid var(--border,#555);box-shadow:0 8px 28px rgba(0,0,0,.4)}
-.ai-consent p{margin:0 0 10px;font-size:.9rem;line-height:1.4}
-.ai-consent button{min-height:44px;padding:0 16px;margin-right:8px;border-radius:12px}
 .ai-mp-usage{margin:6px 0;font-size:.8rem;opacity:.75}
 .ai-mic,.ai-practice-check{min-height:44px;padding:0 14px;border-radius:12px}
 .ai-practice{margin-top:10px}
@@ -219,3 +216,24 @@
 #ai-mini-panel .ai-mp-cancel { background: transparent; color: var(--danger); border: 1px solid var(--danger); min-height: 44px; }
 .ai-cooldown-status { overflow-wrap: anywhere; margin: 8px 0 4px; }
 .ai-cooldown-reset { min-height: 44px; padding: 8px 14px; border-radius: var(--radius-box, 14px); border: 1px solid var(--border); background: var(--surface-raised); color: var(--text); font: 600 14px var(--font-ui); }
+
+
+/* ===== Release v2.2: поля ввода ИИ, диалог согласия, диктовка ===== */
+.ai-practice-input,
+.ai-note-dialog :is(textarea, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])),
+.ai-recap-box :is(textarea, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])),
+.ai-phrase-box :is(textarea, input:not([type="range"]):not([type="checkbox"]):not([type="radio"])) {
+  color: var(--text); background: var(--surface-raised, var(--surface)); border: 1px solid var(--border);
+  border-radius: var(--radius-box, 12px); font: inherit; padding: 10px 12px; width: 100%; box-sizing: border-box;
+}
+.ai-practice-input:focus-visible, .ai-note-dialog textarea:focus-visible, .ai-recap-box textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ai-mic[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, var(--surface-raised, var(--surface))); border-color: var(--accent); }
+.ai-consent-dialog { z-index: 100; }
+.ai-consent-dialog h2 { margin: 0 0 10px; font: 700 18px/1.3 var(--font-heading); color: var(--text); }
+.ai-consent-dialog p { margin: 0 0 10px; font: 400 14px/1.5 var(--font-ui); color: var(--text); overflow-wrap: anywhere; }
+.ai-consent-dialog .ai-consent-dictation { color: var(--muted); font-size: 13px; }
+.ai-consent-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.ai-consent-actions button { flex: 1 1 140px; min-height: 48px; padding: 8px 16px; border-radius: var(--radius-box, 12px); font: 600 14px/1.2 var(--font-ui); cursor: pointer; }
+.ai-consent-ok { background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); border: 1px solid transparent; }
+.ai-consent-no { background: var(--surface-raised, var(--surface)); color: var(--text); border: 1px solid var(--border); }
+.ai-consent-status { overflow-wrap: anywhere; }

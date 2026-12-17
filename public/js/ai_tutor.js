@@ -70,7 +70,7 @@ export const LEGACY_MODEL_FIXES = Object.freeze({
   openrouterMain: { "z-ai/glm-latest:free": "openrouter/free", "~z-ai/glm-latest:free": "openrouter/free", "recursive/flint-latest:free": "openrouter/free", "~recursive/flint-latest:free": "openrouter/free" }
 });
 export const DEFAULT_AI = Object.freeze({
-  enabled: true, consentAccepted: false, level: "B2", minPriority: 7, nightHide: false, explainLang: "ru",
+  enabled: true, consentAccepted: false, consentState: "unset", level: "B2", minPriority: 7, nightHide: false, explainLang: "ru",
   geminiThinking: "balanced", prefetchAhead: 2,
   models: DEFAULT_MODELS, ignoredPatterns: []
 });
@@ -109,13 +109,22 @@ export function bumpUsage(kind = "requests", storage = globalThis.localStorage) 
   return u;
 }
 export const CONSENT_TEXT = "Текст читаемых фрагментов и ваши пересказы будут отправляться напрямую в выбранный вами API (Gemini / Groq / OpenRouter) по вашим ключам. Файл книги целиком никуда не загружается.";
+export const CONSENT_DICTATION_TEXT = "При использовании голосового ввода 🎤 браузер может отправлять аудио на сервер распознавания речи ОС/Google.";
+export const CONSENT_STATES = Object.freeze(["unset", "accepted", "declined"]);
+/* v2.2: при старте автоматически принимаем ТОЛЬКО для старых пользователей с ключами, у которых состояние ещё не задано; явный отказ уважается. */
+export function resolveStartupConsent(options, hasKeys) {
+  return options?.consentState === "unset" && Boolean(hasKeys) ? "accepted" : (options?.consentState || "unset");
+}
 export function quoteInChunk(quote, chunkText) {
   const norm = s => String(s || "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
   const q = norm(quote), t = norm(chunkText);
   if (!q) return true;
   if (!t) return false;
   if (t.includes(q)) return true;
-  const words = q.split(" ").filter(w => w.length > 2);
+  const all = q.split(" ").filter(Boolean);
+  /* Короткие фразы/идиомы из 1–2-буквенных слов («in on it») проверяем только как целое нормализованное вхождение. */
+  if (all.length && all.every(w => w.length <= 2)) return (" " + t + " ").includes(" " + q + " ");
+  const words = all.filter(w => w.length > 2);
   if (!words.length) return false;
   const set = new Set(t.split(" "));
   return words.filter(w => set.has(w)).length / words.length >= 0.6;
@@ -144,9 +153,11 @@ export function normalizeAiSettings(value = {}) {
     if (tag && !seen.has(tag)) { seen.add(tag); ignored.push(tag); }
   }
   const mp = Math.round(Number(v.minPriority));
+  const consentState = CONSENT_STATES.includes(v.consentState) ? v.consentState : (v.consentAccepted === true ? "accepted" : "unset");
   return {
     enabled: typeof v.enabled === "boolean" ? v.enabled : DEFAULT_AI.enabled,
-    consentAccepted: v.consentAccepted === true,
+    consentAccepted: consentState === "accepted",
+    consentState,
     level: LEVELS.includes(v.level) ? v.level : DEFAULT_AI.level,
     minPriority: Number.isFinite(mp) ? Math.min(10, Math.max(1, mp)) : DEFAULT_AI.minPriority,
     nightHide: v.nightHide === true,
@@ -418,20 +429,44 @@ export class AiError extends Error {
 }
 
 export const COOLDOWN_STORAGE_KEY = "ear_ai_cooldowns_v1";
-export function classify429(detail = "", retryAfter = null, now = Date.now()) {
+export function parseRetryAfter(value, now = Date.now()) {
+  if (value === null || value === undefined || value === "") return 0;
+  const text = String(value).trim();
+  if (/^\d+(?:\.\d+)?$/.test(text)) { const sec = Number.parseFloat(text); return Number.isFinite(sec) && sec > 0 ? Math.round(sec * 1000) : 0; }
+  const when = Date.parse(text);
+  return Number.isFinite(when) && when > now ? when - now : 0;
+}
+/* Ближайшая полночь America/Los_Angeles (00:00 PT) в мс epoch; fallback — 08:00 UTC (PST). */
+export function nextPacificMidnight(now = Date.now()) {
+  try {
+    const fmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const parts = Object.fromEntries(fmt.formatToParts(new Date(now)).map(p => [p.type, p.value]));
+    const elapsed = (((Number(parts.hour) % 24) * 60 + Number(parts.minute)) * 60 + Number(parts.second)) * 1000 + (((now % 1000) + 1000) % 1000);
+    if (Number.isFinite(elapsed)) return now + (86400000 - elapsed);
+  } catch { /* ниже — запасной расчёт */ }
+  const d = new Date(now); d.setUTCHours(8, 0, 0, 0);
+  if (d.getTime() <= now) d.setUTCDate(d.getUTCDate() + 1);
+  return d.getTime();
+}
+export function classify429(detail = "", retryAfter = null, now = Date.now(), provider = "gemini") {
   const text = String(detail || "").toLowerCase();
-  const minuteHint = /per\s*minute|perminute|rpm|requests per min/.test(text);
-  const daily = /per\s*day|perday|daily|requests_per_day|limit:\s*0/.test(text) || (/quota/.test(text) && !minuteHint);
-  if (daily) {
-    const d = new Date(now); d.setHours(24, 0, 5, 0);
-    const toMidnight = d.getTime() - now, SIX = 6 * 3600000, DAYMS = 24 * 3600000;
-    return { kind: "daily", ms: Math.min(DAYMS, Math.max(SIX, toMidnight > 0 ? Math.min(toMidnight, DAYMS) : SIX)), label: "Дневная квота исчерпана" };
+  const minuteHint = /per\s*minute|perminute|rpm|requests per min|tokens per min|\btpm\b/.test(text);
+  const daily = /per\s*day|perday|daily|requests_per_day|generaterequestsperday|\brpd\b|limit:\s*0/.test(text);
+  const ra = parseRetryAfter(retryAfter, now), DAYMS = 24 * 3600000;
+  if (daily && !minuteHint) {
+    let reset;
+    if (provider === "gemini") reset = nextPacificMidnight(now) + 5000 - now;
+    else { const d = new Date(now); d.setHours(24, 0, 5, 0); reset = d.getTime() - now; }
+    const ms = Math.min(DAYMS, Math.max(30000, reset, ra));
+    return { kind: "daily", ms, label: "Дневная квота исчерпана" };
   }
-  let ms = 0;
-  const ra = Number.parseFloat(retryAfter);
-  if (Number.isFinite(ra) && ra > 0 && ra <= 600) ms = Math.round(ra * 1000);
-  if (!ms) ms = (60 + Math.floor(Math.random() * 31)) * 1000;
-  return { kind: "minute", ms: Math.max(ms, 1000), label: "Минутный лимит" };
+  if (minuteHint) {
+    const ms = ra > 0 && ra <= 3600000 ? ra : (60 + Math.floor(Math.random() * 31)) * 1000;
+    return { kind: "minute", ms: Math.max(ms, 1000), label: "Минутный лимит" };
+  }
+  /* Неоднозначный 429 (в т.ч. просто слово quota): короткая консервативная пауза 90–120 с. */
+  const ms = ra > 0 && ra <= 3600000 ? ra : (90 + Math.floor(Math.random() * 31)) * 1000;
+  return { kind: "minute", ms: Math.max(ms, 1000), label: "Лимит запросов (пауза)" };
 }
 export function loadCooldowns(storage = globalThis.localStorage, now = Date.now()) {
   const out = new Map(), kinds = new Map();
@@ -481,6 +516,7 @@ export function resolveThinkingConfig(mode = "balanced", override = null, model 
   if (mode === "balanced") return { thinkingBudget: THINKING_BUDGETS.balanced };
   return null;
 }
+export const isAuthKeyError = text => /API_KEY_INVALID|INVALID_API_KEY|API key not valid|key not valid|permission[\s_]denied/i.test(String(text || ""));
 export const isThinkingError = text => /thinking(?:config|budget)?/i.test(String(text || ""));
 
 export function buildRequest(link, system, user, opts = {}) {
@@ -490,8 +526,8 @@ export function buildRequest(link, system, user, opts = {}) {
     if (thinking) generationConfig.thinkingConfig = thinking;
     if (Number.isFinite(opts.maxOutputTokens) && opts.maxOutputTokens > 0) generationConfig.maxOutputTokens = Math.floor(opts.maxOutputTokens);
     return {
-      url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(link.model)}:generateContent?key=${encodeURIComponent(link.key)}`,
-      init: { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(link.model)}:generateContent`,
+      init: { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": link.key }, body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: "user", parts: [{ text: user }] }],
         generationConfig,
@@ -557,24 +593,25 @@ export class ProviderChain {
     if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener("abort", onAbort, { once: true }); }
     try {
       let override = link.provider === "gemini" ? (this.noThinkingModels.has(link.model) ? "none" : (this.thinkingOverride.get(link.model) || null)) : null;
+      let probing = false;
       for (let attempt = 0; ; attempt++) {
         const { url, init } = buildRequest(link, system, user, { thinking: mode, thinkingOverride: override, maxOutputTokens: opts.maxOutputTokens });
         const response = await this.fetchImpl(url, { ...init, signal: controller.signal });
+        /* Модель запоминается как «без thinking» только после того, как повтор без thinkingConfig не вернул HTTP 400. */
+        if (probing) {
+          probing = false;
+          if (response.status !== 400) { this.noThinkingModels.add(link.model); this.thinkingOverride.set(link.model, "none"); }
+        }
         if (response.ok) return extractText(link, await response.json());
         let detail = ""; try { detail = await response.text(); } catch { /* тело недоступно */ }
         const raw = rawApiError(response.status, detail);
-        if (response.status === 400 && link.provider === "gemini" && attempt < 2) {
+        const authKey = response.status === 400 && link.provider === "gemini" && isAuthKeyError(detail + " " + raw);
+        if (response.status === 400 && link.provider === "gemini" && !authKey && attempt < 2) {
           const had = resolveThinkingConfig(mode, override, link.model);
-          if (had) {
-            /* v2.0.1: любой HTTP 400 с thinkingConfig (в т.ч. общий INVALID_ARGUMENT) → повтор без поля и запоминание модели. */
-            override = "none";
-            this.noThinkingModels.add(link.model);
-            this.thinkingOverride.set(link.model, "none");
-            continue;
-          }
+          if (had) { override = "none"; probing = true; continue; }
         }
         /* v1.9: статус не маскируется — 400/403/404 остаются собой, сырая причина уходит в диагностику. */
-        throw Object.assign(new AiError("HTTP " + response.status, response.status, link.id), { detail: String(detail).slice(0, 300), raw, retryAfter: response.headers?.get?.("Retry-After") || null });
+        throw Object.assign(new AiError("HTTP " + response.status, response.status, link.id), { detail: String(detail).slice(0, 300), raw, authKey, retryAfter: response.headers?.get?.("Retry-After") || null });
       }
     } catch (error) {
       if (signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -609,8 +646,8 @@ export class ProviderChain {
           this.current = null;
           if (error?.name === "AbortError") throw error;
           this.lastError = { provider: link.provider, model: link.model, link: link.id, status: error?.status || 0, message: String(error?.message || error).slice(0, 160), raw: error?.raw || "", timeoutMs: error?.timeoutMs || 0, at: this.now() };
-          if (error?.status === 429) { const c = classify429(error.detail || error.raw, error.retryAfter, this.now()); this.setCooldown(link.cooldownKey, this.now() + c.ms, c.kind); }
-          else if (error?.status === 401 || error?.status === 403) this.setCooldown(link.cooldownKey, this.now() + this.authCooldownMs, "auth");
+          if (error?.status === 429) { const c = classify429(error.detail || error.raw, error.retryAfter, this.now(), link.provider); this.setCooldown(link.cooldownKey, this.now() + c.ms, c.kind); }
+          else if (error?.status === 401 || error?.status === 403 || error?.authKey === true) this.setCooldown(link.cooldownKey, this.now() + this.authCooldownMs, "auth");
           last = error;
         }
       }
@@ -645,7 +682,7 @@ export async function fetchProviderModels(provider, key, fetchImpl) {
   const f = fetchImpl || ((...a) => globalThis.fetch(...a));
   if (!key) return [];
   if (provider === "gemini") {
-    const r = await f(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+    const r = await f("https://generativelanguage.googleapis.com/v1beta/models", { headers: { "x-goog-api-key": key } });
     if (!r.ok) throw new AiError("HTTP " + r.status, r.status, "gemini");
     const data = await r.json();
     return mergeModelOptions((data.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
@@ -731,7 +768,7 @@ export async function checkLink(link, chain, fetchImpl, now = () => Date.now()) 
     if (s === 400 && /API_KEY_INVALID|API key not valid/i.test(raw)) out.hint = "Ключ Gemini отклонён API: проверьте, что он скопирован целиком и проект Google AI Studio активен.";
     if (s === 404 && link.provider === "gemini") {
       try {
-        const r = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(link.key)}`);
+        const r = await fetchImpl("https://generativelanguage.googleapis.com/v1beta/models", { headers: { "x-goog-api-key": link.key } });
         if (r.ok) {
           const data = await r.json();
           out.suggestions = (data.models || []).filter(m => /flash/i.test(m.name) && (m.supportedGenerationMethods || []).includes("generateContent"))
@@ -816,6 +853,31 @@ export function sanitizePhraseRecord(r) {
   return { key: r.key, book_id: m[1], chapter_id: m[2], chunk_id: m[3], level: m[4], note, created_at: Number.isFinite(r.created_at) ? r.created_at : Date.now() };
 }
 
+
+/* ---------------- v2.2: пример для тренажёра переноса и ключ кэша разбора фразы ---------------- */
+export function sentenceHasTarget(sentence, word) {
+  const w = String(word || "").trim();
+  if (!w) return false;
+  const esc = w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp("(^|[^\\p{L}\\p{N}])" + esc + "(?=$|[^\\p{L}\\p{N}])", "iu").test(sentence)) return true;
+  if (/\s/.test(w) || w.length < 5) return false;
+  const stem = w.slice(0, Math.max(4, w.length - 2)).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp("(^|[^\\p{L}\\p{N}])" + stem + "[\\p{L}']*", "iu").test(sentence);
+}
+export function parseTransferJson(text, word) {
+  const data = JSON.parse(extractJsonText(text));
+  const s = isObj(data) && typeof data.sentence === "string" ? data.sentence.replace(/\s+/g, " ").trim() : "";
+  const words = (s.match(/\S+/g) || []).length;
+  if (s.length < 12 || s.length > 240) throw new AiParseError("Длина примера вне 12–240 символов.");
+  if (words < 6 || words > 26) throw new AiParseError("Пример должен содержать 6–26 слов.");
+  if (!sentenceHasTarget(s, word)) throw new AiParseError("Пример не содержит слово в нужной форме");
+  return s;
+}
+export function phraseWordSlug(word) {
+  const slug = String(word || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}']+/gu, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+  return slug || "_full";
+}
+export const phraseCacheChunkId = (chunkId, word) => `${chunkId}~${phraseWordSlug(word)}`;
 
 /* ---------------- Connected Speech ---------------- */
 export function sanitizeConnected(raw) {
@@ -1232,7 +1294,9 @@ export class AiStore {
     this.queue = this.queue.catch(() => {}).then(async () => {
       await this.ready;
       const current = normalizeAiSettings((await this.storage.get("settings", "ai"))?.value || this.options);
-      const next = normalizeAiSettings({ ...current, ...(typeof patch === "function" ? patch(current) : patch) });
+      let p = typeof patch === "function" ? patch(current) : patch;
+      if (isObj(p) && "consentAccepted" in p && !("consentState" in p)) p = { ...p, consentState: p.consentAccepted === true ? "accepted" : "unset" };
+      const next = normalizeAiSettings({ ...current, ...p });
       await this.storage.put("settings", { key: "ai", value: next });
       this.options = next;
       for (const l of this.listeners) l(next);
@@ -1281,25 +1345,116 @@ export function parsePracticeReview(text) {
   return { verdict, good: str(v.good, 240), fix: str(v.fix, 300) };
 }
 export const DICTATION_FALLBACK = "Используйте микрофон на клавиатуре Android для диктовки на английском";
-export function attachDictation({ win = globalThis.window, textarea, button, status }) {
+export const DICTATION_MESSAGES = Object.freeze({
+  denied: "Нет доступа к микрофону: разрешите его для сайта в настройках Chrome или диктуйте микрофоном клавиатуры Android.",
+  "no-speech": "Речь не услышана. Попробуйте ещё раз ближе к микрофону.",
+  network: "Нет сети для распознавания речи. " + DICTATION_FALLBACK,
+  unsupported: DICTATION_FALLBACK,
+  error: DICTATION_FALLBACK
+});
+export function dictationErrorKind(code) {
+  if (code === "not-allowed" || code === "service-not-allowed") return "denied";
+  if (code === "no-speech") return "no-speech";
+  if (code === "network") return "network";
+  return "error";
+}
+/* v2.2: единый адаптер диктовки. attachDictation(btn, input, { lang, continuous, onState, onText, dialogEl, status, win, maxMs }).
+   Старая форма attachDictation({ textarea, button, status }) тоже поддерживается. Экспортируется как earApp.aiTutor.attachDictation. */
+export function attachDictation(arg1, arg2, arg3 = {}) {
+  let btn = arg1, input = arg2, opts = arg3 || {};
+  if (arg1 && typeof arg1.addEventListener !== "function" && (arg1.button || arg1.textarea)) { opts = arg1; btn = arg1.button; input = arg1.textarea; }
+  const win = opts.win || globalThis.window;
+  const doc = win?.document || globalThis.document;
   const Ctor = win?.SpeechRecognition || win?.webkitSpeechRecognition;
-  let rec = null, base = "", on = false;
-  const label = button.textContent;
-  const stop = () => { on = false; try { rec?.abort?.(); } catch {} rec = null; button.textContent = label; button.setAttribute("aria-pressed", "false"); };
-  button.addEventListener("click", () => {
-    if (on) { try { rec?.stop(); } catch { stop(); } return; }
+  const lang = opts.lang || "en-US", continuous = opts.continuous === true, maxMs = Number.isFinite(opts.maxMs) ? opts.maxMs : 120000;
+  const label = btn.textContent;
+  let rec = null, base = "", on = false, userStop = false, fatal = false, noSpeech = 0, restartTimer = 0, limitTimer = 0, session = 0;
+  const bound = new Set();
+  const cap = text => text.slice(0, input.maxLength > 0 ? input.maxLength : 1200);
+  const emit = (state, info = {}) => { try { opts.onState?.(state, info); } catch { /* UI не ломает диктовку */ } };
+  const say = (kind) => {
+    const text = DICTATION_MESSAGES[kind] || DICTATION_FALLBACK;
+    if (opts.status) opts.status.textContent = text;
+    emit("error", { kind, message: text });
+  };
+  const paint = active => { btn.textContent = active ? "⏹ Остановить" : label; btn.setAttribute("aria-pressed", String(active)); };
+  const release = () => {
+    on = false; userStop = false; session++;
+    clearTimeout(restartTimer); restartTimer = 0; clearTimeout(limitTimer); limitTimer = 0;
+    const r = rec; rec = null;
+    if (r) { r.onresult = r.onerror = r.onend = null; try { r.abort?.(); } catch { /* уже остановлено */ } }
+    paint(false);
+  };
+  const finish = () => { const was = on; release(); if (was) emit("idle"); };
+  const abort = () => { if (rec || on) finish(); };
+  const bindDialog = () => {
+    const dlg = opts.dialogEl || btn.closest?.("dialog");
+    if (!dlg || bound.has(dlg)) return;
+    bound.add(dlg); dlg.addEventListener("close", abort);
+  };
+  const begin = () => {
+    const mySession = session;
+    const r = new Ctor(); rec = r;
+    r.lang = lang; r.interimResults = true; r.continuous = continuous;
+    r.onresult = e => {
+      if (mySession !== session) return;
+      let t = "";
+      for (let i = 0; i < e.results.length; i++) t += e.results[i][0]?.transcript || "";
+      if (t.trim()) noSpeech = 0;
+      input.value = cap(base + t.replace(/^\s+/, ""));
+      input.dispatchEvent(new Event("input"));
+      try { opts.onText?.(input.value, { final: Boolean(e.results[e.results.length - 1]?.isFinal) }); } catch { /* ok */ }
+    };
+    r.onerror = e => {
+      if (mySession !== session) return;
+      const kind = dictationErrorKind(e?.error);
+      if (e?.error === "aborted") return;
+      if (kind === "no-speech" && continuous && !userStop && ++noSpeech < 3) return;
+      fatal = true; finish(); say(kind);
+      try { input.focus(); } catch { /* ok */ }
+    };
+    r.onend = () => {
+      if (mySession !== session) return;
+      if (continuous && on && !userStop && !fatal) {
+        /* Android Chrome обрывает continuous после коротких пауз: берём накопленный текст как новую основу и перезапускаем. */
+        base = input.value ? input.value.replace(/\s+$/, "") + " " : "";
+        rec = null; clearTimeout(restartTimer);
+        restartTimer = setTimeout(() => {
+          restartTimer = 0;
+          if (!on || userStop || mySession !== session) return;
+          try { begin(); } catch { finish(); say("error"); }
+        }, 200);
+        return;
+      }
+      finish();
+    };
+    r.start();
+  };
+  btn.addEventListener("click", () => {
+    bindDialog();
+    if (on) { userStop = true; clearTimeout(restartTimer); try { rec ? rec.stop() : finish(); } catch { finish(); } return; }
     const offline = win?.navigator && win.navigator.onLine === false;
-    if (!Ctor || offline) { if (status) status.textContent = DICTATION_FALLBACK; try { textarea.focus(); } catch {} return; }
+    if (!Ctor) { say("unsupported"); try { input.focus(); } catch { /* ok */ } return; }
+    if (offline) { say("network"); try { input.focus(); } catch { /* ok */ } return; }
     try {
-      rec = new Ctor(); rec.lang = "en-US"; rec.interimResults = true; rec.continuous = false;
-      base = textarea.value ? textarea.value.replace(/\s+$/, "") + " " : "";
-      rec.onresult = e => { let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0]?.transcript || ""; textarea.value = (base + t).slice(0, textarea.maxLength > 0 ? textarea.maxLength : 1200); textarea.dispatchEvent(new Event("input")); };
-      rec.onerror = () => { stop(); if (status) status.textContent = DICTATION_FALLBACK; try { textarea.focus(); } catch {} };
-      rec.onend = () => stop();
-      rec.start(); on = true; button.textContent = "⏹ Остановить"; button.setAttribute("aria-pressed", "true");
-    } catch { stop(); if (status) status.textContent = DICTATION_FALLBACK; try { textarea.focus(); } catch {} }
+      fatal = false; userStop = false; noSpeech = 0;
+      base = input.value ? input.value.replace(/\s+$/, "") + " " : "";
+      if (opts.status) opts.status.textContent = "";
+      on = true; paint(true); emit("listening");
+      begin();
+      if (continuous && maxMs > 0) limitTimer = setTimeout(() => { limitTimer = 0; if (on) { userStop = true; try { rec ? rec.stop() : finish(); } catch { finish(); } } }, maxMs);
+    } catch { finish(); say("error"); try { input.focus(); } catch { /* ok */ } }
   });
-  return { stop };
+  bindDialog();
+  const onHide = () => abort();
+  win?.addEventListener?.("pagehide", onHide);
+  const onVis = () => { if (doc?.hidden) abort(); };
+  doc?.addEventListener?.("visibilitychange", onVis);
+  return {
+    stop: abort, abort,
+    get active() { return on; },
+    dispose() { abort(); win?.removeEventListener?.("pagehide", onHide); doc?.removeEventListener?.("visibilitychange", onVis); for (const d of bound) d.removeEventListener("close", abort); bound.clear(); }
+  };
 }
 
 function renderNote(app, note, ctx, { onIgnore, onPractice, onDispose } = {}) {
@@ -1373,7 +1528,7 @@ function renderNote(app, note, ctx, { onIgnore, onPractice, onDispose } = {}) {
       const mic = $el("button", "ai-mic", "🎤 Надиктовать (EN)"); mic.type = "button";
       const go = $el("button", "ai-practice-check", "Проверить"); go.type = "button";
       const st = $el("p", "ai-recap-status muted small"), out = $el("div", "ai-practice-result");
-      const dict = attachDictation({ textarea: ta, button: mic, status: st });
+      const dict = attachDictation(mic, ta, { status: st, lang: "en-US" });
       onDispose?.(dict.stop);
       go.addEventListener("click", async () => {
         const sentence = ta.value.trim();
@@ -1438,21 +1593,43 @@ export function installAiTutor(app) {
     finally { waits.ctls.delete(ctl); if (!waits.ctls.size) { clearInterval(waits.timer); waits.timer = 0; } paintUsage(); paintWait(); }
   };
   const paintUsage = () => { if (ui.panel?.usage) ui.panel.usage.textContent = `Сегодня запросов ИИ: ${readUsage().requests}`; };
-  let consentPromise = null;
+  /* v2.2: согласие — нативный <dialog> в top-layer (поверх любой открытой шторки); закрытие/Android Back = отказ. */
+  const consentDialog = $el("dialog", "bottom-sheet ai-consent-dialog");
+  consentDialog.id = "dialog-ai-consent"; consentDialog.setAttribute("aria-labelledby", "ai-consent-title");
+  const consentTitle = $el("h2", undefined, "Отправка текста в ИИ"); consentTitle.id = "ai-consent-title";
+  const consentOk = $el("button", "ai-consent-ok", "Понятно, включить"); consentOk.type = "button";
+  const consentNo = $el("button", "ai-consent-no", "Отмена"); consentNo.type = "button";
+  const consentRow = $el("div", "ai-consent-actions"); consentRow.append(consentOk, consentNo);
+  consentDialog.append(consentTitle, $el("p", undefined, CONSENT_TEXT), $el("p", "ai-consent-dictation", CONSENT_DICTATION_TEXT), consentRow);
+  document.body.append(consentDialog);
+  let consentPromise = null, consentResolve = null, consentChoice = "declined";
+  consentOk.addEventListener("click", () => { consentChoice = "accepted"; consentDialog.close(); });
+  consentNo.addEventListener("click", () => { consentChoice = "declined"; consentDialog.close(); });
+  consentDialog.addEventListener("close", async () => {
+    const accepted = consentChoice === "accepted", resolve = consentResolve;
+    consentResolve = null; consentPromise = null; consentChoice = "declined";
+    try { await store.update({ consentState: accepted ? "accepted" : "declined" }); }
+    catch { resolve?.(false); return; }
+    if (accepted) schedule(200); else queue.abort();
+    resolve?.(accepted);
+  });
   const ensureConsent = () => {
-    if (store.options.consentAccepted) return Promise.resolve(true);
+    if (store.options.consentState === "accepted") return Promise.resolve(true);
     if (consentPromise) return consentPromise;
-    consentPromise = new Promise(resolve => {
-      const bar = $el("div", "ai-consent"); bar.setAttribute("role", "dialog");
-      const ok = $el("button", "ai-consent-ok", "Понятно, включить"); ok.type = "button";
-      const no = $el("button", "ai-consent-no", "Отмена"); no.type = "button";
-      const done = v => { bar.remove(); consentPromise = null; resolve(v); };
-      ok.addEventListener("click", () => { store.update({ consentAccepted: true }).then(() => { done(true); schedule(200); }, () => done(false)); });
-      no.addEventListener("click", () => done(false));
-      bar.append($el("p", undefined, CONSENT_TEXT), ok, no); document.body.append(bar);
-    });
+    consentChoice = "declined";
+    consentPromise = new Promise(resolve => { consentResolve = resolve; });
+    try { if (!consentDialog.open) consentDialog.showModal(); }
+    catch { const r = consentResolve; consentResolve = null; consentPromise = null; r?.(false); return Promise.resolve(false); }
     return consentPromise;
   };
+  /* v2.2: у каждой шторки/ручного запроса свой AbortController + requestId: закрытие шторки или «Отменить» прерывает именно его. */
+  const scopes = new Map(); let requestSeq = 0;
+  const beginScope = owner => {
+    scopes.get(owner)?.ctl.abort();
+    const ctl = new AbortController(), scope = { id: ++requestSeq, owner, ctl, signal: ctl.signal, alive: () => scopes.get(owner) === scope && !ctl.signal.aborted };
+    scopes.set(owner, scope); return scope;
+  };
+  const endScope = owner => { const s = scopes.get(owner); if (s) { s.ctl.abort(); scopes.delete(owner); } };
   const manualRun = async options => {
     if (!await ensureConsent()) throw new AiError("Для отправки текста нужно согласие.", 0);
     const release = queue.hold(); try { return await countedRun(options); } finally { release(); }
@@ -1527,8 +1704,12 @@ export function installAiTutor(app) {
     if (!hasAnyKey(keys)) throw new AiError("Добавьте API-ключ в настройках ИИ.", 0);
     if (!online()) throw new AiError("Нет сети.", 0);
     const p = buildPracticePrompts({ level: store.options.level, explainLang: store.options.explainLang, template: note.pattern?.template, quote: note.quote, sentence });
-    const res = await manualRun({ system: p.system, user: p.user, validate: parsePracticeReview });
-    return res.result;
+    const scope = beginScope("practice");
+    try {
+      const res = await manualRun({ system: p.system, user: p.user, validate: parsePracticeReview, signal: scope.signal });
+      if (!scope.alive()) throw Object.assign(new Error("Проверка отменена."), { name: "AbortError" });
+      return res.result;
+    } finally { if (scopes.get("practice") === scope) scopes.delete("practice"); }
   }
   const practiceOpts = { onPractice: runPractice, onDispose: fn => practiceStops.push(fn) };
   function ignorePattern(note) {
@@ -1557,7 +1738,7 @@ export function installAiTutor(app) {
     body.scrollTop = 0;
   }
   dialog.addEventListener("close", () => {
-    stopPractice();
+    stopPractice(); endScope("note"); endScope("practice");
     const s = { ...session };
     session.allowResume = false;
     if (!s.wasPlaying || !s.pausedByMe || !s.allowResume) return;
@@ -1640,7 +1821,12 @@ export function installAiTutor(app) {
   let timer = 0;
   function schedule(ms = SCROLL_DEBOUNCE_MS) { clearTimeout(timer); timer = setTimeout(() => { pump().catch(() => {}); }, ms); }
   scroll.addEventListener("scroll", () => schedule(), { passive: true });
-  setInterval(() => { if (!isAsleep() && mode() === "sync" && app.audio?.playing) schedule(300); }, 5000);
+  let pollTimer = 0;
+  const poll = () => { if (!document.hidden && !isAsleep() && mode() === "sync" && app.audio?.playing) schedule(300); };
+  const startPoll = () => { if (!pollTimer && !document.hidden) pollTimer = setInterval(poll, 5000); };
+  const stopPoll = () => { clearInterval(pollTimer); pollTimer = 0; };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopPoll(); else { startPoll(); poll(); } });
+  startPoll();
   const resetQueue = () => { queue.abort(); state.generation++; state.revision = ""; };
   document.addEventListener("ear:chapterchange", () => { resetQueue(); loadChapterCache(); });
   document.addEventListener("ear:bookchange", () => { resetQueue(); state.chapter = null; state.notes = new Map(); state.cachedIdx = new Set(); state.blocks = []; clearDots(); paintStatus(); });
@@ -1719,9 +1905,13 @@ export function installAiTutor(app) {
   function openPanel() {
     if (!ui.panel) return;
     ui.panel.hidden = false; ui.btn?.setAttribute("aria-expanded", "true");
-    clearInterval(paintTimer); paintTimer = setInterval(paintStatus, 1000);
+    clearInterval(paintTimer); paintTimer = document.hidden ? 0 : setInterval(paintStatus, 1000);
     paintStatus(); pump().catch(() => {});
   }
+  document.addEventListener("visibilitychange", () => {
+    clearInterval(paintTimer); paintTimer = 0;
+    if (!document.hidden && ui.panel && !ui.panel.hidden) { paintTimer = setInterval(paintStatus, 1000); paintStatus(); }
+  });
   function closePanel() {
     if (!ui.panel || ui.panel.hidden) return;
     ui.panel.hidden = true; ui.btn?.setAttribute("aria-expanded", "false"); clearInterval(paintTimer);
@@ -1828,11 +2018,22 @@ export function installAiTutor(app) {
       const count = $el("p", "muted small ai-key-count"), hint = $el("p", "muted small", "Можно несколько: по одному на строку или через запятую");
       const updateCount = () => { count.textContent = "Ключей: " + parseKeyList(input.value).length; };
       input.addEventListener("input", updateCount);
-      input.addEventListener("change", () => { keys = saveKeys({ ...keys, [prop]: input.value }); applyAll(); updateCount(); if (hasAnyKey(keys) && !store.options.consentAccepted) ensureConsent(); });
+      input.addEventListener("change", () => { keys = saveKeys({ ...keys, [prop]: input.value }); applyAll(); updateCount(); if (hasAnyKey(keys) && store.options.consentState === "unset") ensureConsent(); });
       keyFields[prop] = input; refreshers.push(() => { input.value = keys[prop] || ""; updateCount(); });
       const l = $el("label"); l.append(document.createTextNode(label), input); wrap.append(l, eye); body.append(wrap, count, hint);
     }
     body.append($el("p", "muted small", "Ключи хранятся только на этом устройстве и не входят в бэкап."));
+    const consentLine = $el("p", "muted small ai-consent-status"), consentBtn = $el("button", "ai-consent-toggle"); consentBtn.type = "button";
+    refreshers.push(() => {
+      const st = o().consentState;
+      consentLine.textContent = "Согласие на отправку текста в ИИ: " + ({ accepted: "дано", declined: "отклонено", unset: "не задано" })[st];
+      consentBtn.textContent = st === "accepted" ? "Отозвать согласие" : "Включить согласие…";
+    });
+    consentBtn.addEventListener("click", () => {
+      if (o().consentState === "accepted") { queue.abort(); store.update({ consentState: "declined" }).catch(e => app.notify(e.message)); }
+      else ensureConsent();
+    });
+    body.append(consentLine, consentBtn);
     const models = $el("details", "ai-models"); models.append($el("summary", undefined, "Модели и порядок резерва"));
     const mInputs = {}, mSelects = {}, accountModels = { gemini: [], groq: [] };
     const SLOT_PROVIDER = { geminiMain: "gemini", geminiLite: "gemini", groqMain: "groq", openrouterMain: "openrouter" };
@@ -2108,7 +2309,7 @@ export function installAiTutor(app) {
       const check = $el("button", "ai-recap-check", "Проверить ответ"); check.type = "button";
       const retry = $el("button", "ai-recap-retry", "Повторить"); retry.type = "button"; retry.hidden = true;
       const mic = $el("button", "ai-mic", "🎤 Надиктовать (EN)"); mic.type = "button";
-      const dict = attachDictation({ textarea: ta, button: mic, status });
+      const dict = attachDictation(mic, ta, { status, lang: "en-US", continuous: true });
       box._stopDictation?.(); box._stopDictation = dict.stop;
       const row = $el("div", "button-row"); row.append(mic, check, retry, counter);
       status.textContent = ""; 
@@ -2166,28 +2367,42 @@ export function installAiTutor(app) {
 
   /* ---- запасной разбор в карточке слова ---- */
   const wordSheet = document.getElementById("bottom-sheet-word");
-  async function analysePhrase(box, payload) {
+  async function analysePhrase(box, payload, owner = "word") {
     const out = $el("div", "ai-phrase-out"); box.replaceChildren(out);
+    const scope = beginScope(owner), live = () => scope.alive() && out.isConnected;
     const chapter = payload.chapter || reader.chapter, book = reader.book;
     const ci = chapter?.chunks.findIndex(c => c.id === payload.chunk.id) ?? -1;
     if (ci < 0) { out.textContent = "Фраза не найдена в текущей главе."; return; }
     const o = store.options, bookId = book.book_id, chunk = chapter.chunks[ci];
-    const key = phraseKey(bookId, chapter.chapter_id, chunk.id, o.level, o.explainLang);
+    const wordText = String(payload.wordText || "").trim();
+    const cacheChunkId = phraseCacheChunkId(chunk.id, wordText);
+    const key = phraseKey(bookId, chapter.chapter_id, cacheChunkId, o.level, o.explainLang);
     out.textContent = "Разбираю…";
     try {
       let rec = await cache.getPhrase(key), note = rec?.note;
+      if (!live()) return;
       if (!note) {
         if (!online()) throw new Error("Нет сети, а в кэше разбора ещё нет.");
         const res = await manualRun({
           system: buildSystemPrompt({ level: o.level, explainLang: o.explainLang, ignored: [], mode: "phrase" }),
-          user: buildPhraseUserPrompt(chapter.chunks, ci, payload.wordText || ""),
-          validate: text => { const n = parseAiJson(text, { allowedIds: new Set([chunk.id]), max: 1 }); if (!n.length) throw new AiParseError("Пустой разбор"); const note0 = n[0]; if (note0.quote && !quoteInChunk(note0.quote, chunk.text)) note0.quote = String(payload.wordText || "").trim() && quoteInChunk(payload.wordText, chunk.text) ? String(payload.wordText).trim().slice(0, 240) : String(chunk.text || "").slice(0, 240); return note0; }
+          user: buildPhraseUserPrompt(chapter.chunks, ci, wordText), signal: scope.signal,
+          validate: text => {
+            const n = parseAiJson(text, { allowedIds: new Set([chunk.id]), max: 1 });
+            if (!n.length) throw new AiParseError("Пустой разбор");
+            const note0 = n[0];
+            /* Цитата, которой нет в тексте фрагмента, — возможная галлюцинация: отбрасываем её, а не подменяем. */
+            if (note0.quote && !quoteInChunk(note0.quote, chunk.text)) note0.quote = "";
+            return note0;
+          }
         });
+        if (!live()) return;
         note = res.result;
-        await cache.putPhrase({ bookId, chapterId: chapter.chapter_id, chunkId: chunk.id, level: o.level, explainLang: o.explainLang, note });
+        await cache.putPhrase({ bookId, chapterId: chapter.chapter_id, chunkId: cacheChunkId, level: o.level, explainLang: o.explainLang, note });
       }
+      if (!live()) return;
       out.replaceChildren(renderNote(app, note, { bookId, chapterId: chapter.chapter_id, chunk }, practiceOpts));
-    } catch (e) { out.textContent = "Не удалось разобрать: " + e.message; }
+    } catch (e) { if (live()) out.textContent = e?.name === "AbortError" ? "Запрос отменён." : "Не удалось разобрать: " + e.message; }
+    finally { if (scopes.get(owner) === scope && !scope.alive()) scopes.delete(owner); }
   }
   /* ---- Connected Speech + 0.80× ---- */
   const slow = createSlowPlayback({
@@ -2223,6 +2438,7 @@ export function installAiTutor(app) {
   }
   async function analyseConnected(holder, payload) {
     const out = $el("div", "ai-phrase-out"); holder.replaceChildren(out);
+    const scope = beginScope("word"), live = () => scope.alive() && out.isConnected;
     const chapter = reader.chapter, book = reader.book;
     const chunk = chapter?.chunks.find(c => c.id === payload.chunk.id);
     if (!chunk) { out.textContent = "Фраза не найдена в текущей главе."; return; }
@@ -2231,14 +2447,16 @@ export function installAiTutor(app) {
     try {
       const rec = await cache.getCs(csKey(bookId, chapter.chapter_id, chunk.id, lang));
       let cs = rec?.cs;
+      if (!live()) return;
       if (!cs) {
         if (!online()) throw new Error("Нет сети, а в кэше разбора ещё нет.");
-        const res = await manualRun({ system: buildConnectedSystemPrompt({ explainLang: lang }), user: buildConnectedUserPrompt(chunk), validate: parseConnectedJson });
+        const res = await manualRun({ system: buildConnectedSystemPrompt({ explainLang: lang }), user: buildConnectedUserPrompt(chunk), validate: parseConnectedJson, signal: scope.signal });
+        if (!live()) return;
         cs = res.result;
         await cache.putCs({ bookId, chapterId: chapter.chapter_id, chunkId: chunk.id, explainLang: lang, cs });
       }
-      renderConnected(out, cs, chunk);
-    } catch (e) { out.textContent = "Не удалось разобрать: " + e.message; }
+      if (live()) renderConnected(out, cs, chunk);
+    } catch (e) { if (live()) out.textContent = e?.name === "AbortError" ? "Запрос отменён." : "Не удалось разобрать: " + e.message; }
   }
   function decorateWordSheet() {
     if (!wordSheet?.open || wordSheet.querySelector(".ai-phrase-box")) return;
@@ -2261,7 +2479,7 @@ export function installAiTutor(app) {
   }
   if (wordSheet) {
     new MutationObserver(decorateWordSheet).observe(wordSheet, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
-    wordSheet.addEventListener("close", () => { state.lastWord = null; slow.stop(); });
+    wordSheet.addEventListener("close", () => { state.lastWord = null; slow.stop(); endScope("word"); });
   }
 
   document.addEventListener("ear:srschange", e => { if (e.detail?.action === "import") store.reload().then(() => { loadChapterCache(); }); });
@@ -2272,7 +2490,7 @@ export function installAiTutor(app) {
     setKeys: next => { keys = saveKeys({ ...keys, ...next }); applyAll(); return keysView(keys); },
     isAsleep, refresh: () => { renderDots(); ensureRecap(); schedule(300); },
     importNotes: (obj, opts = {}) => cache.importNotes(obj, { resolveChunks, defaultLevel: store.options.level, ...opts }), slowPlayback: slow,
-    hasKeys: () => hasAnyKey(keys),
+    hasKeys: () => hasAnyKey(keys), attachDictation,
     /* v2.1: один короткий новый пример для тренажёра переноса (кэшируется в карточке вызывающим кодом). */
     async generateTransferExample({ lemma, meaning = "", pos = "" } = {}) {
       const word = String(lemma || "").trim().slice(0, 80);
@@ -2280,17 +2498,12 @@ export function installAiTutor(app) {
       if (!store.options.enabled) throw new AiError("ИИ-репетитор выключен.", 0);
       if (!hasAnyKey(keys)) throw new AiError("Добавьте API-ключ в настройках ИИ.", 0);
       if (!online()) throw new AiError("Нет сети.", 0);
-      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const re = new RegExp("(^|[^\\p{L}\\p{N}])" + escaped + "(?=$|[^\\p{L}\\p{N}])", "iu");
       const res = await manualRun({
         system: ["You write one short natural English example sentence for a language learner (level B2–C1).",
-          "Use the target word EXACTLY in the given base form, in the given meaning. 8–22 words. Return ONLY the sentence, no quotes, no translation, no explanations."].join("\n"),
-        user: `Target word: ${word}\nMeaning (Russian): ${String(meaning).slice(0, 120)}\nPart of speech: ${String(pos).slice(0, 20) || "any"}`,
-        validate: text => {
-          const s = String(text || "").trim().split("\n")[0].trim().replace(/^["'`“”]+|["'`“”]+$/g, "").trim();
-          if (s.length < 12 || s.length > 240 || !re.test(s)) throw new AiParseError("Пример не содержит слово в нужной форме");
-          return s;
-        }
+          "Use the target word EXACTLY in the given base form (or its regular inflection), in the given meaning. 8–22 words, no translation, no explanations.",
+          'Return ONLY a JSON object of the form {"sentence": "..."} — valid JSON, nothing else.'].join("\n"),
+        user: `Target word: ${word}\nMeaning (Russian): ${String(meaning).slice(0, 120)}\nPart of speech: ${String(pos).slice(0, 20) || "any"}\n\nReturn JSON: {"sentence": "..."}`,
+        validate: text => parseTransferJson(text, word)
       });
       return res.result;
     },
@@ -2308,7 +2521,7 @@ export function installAiTutor(app) {
       dialog.replaceChildren(head, body);
       session.wasPlaying = false; session.pausedByMe = false; session.allowResume = false;
       if (!dialog.open) dialog.showModal();
-      await analysePhrase(box, { chunk, wordText: "", chapter });
+      await analysePhrase(box, { chunk, wordText: "", chapter }, "note");
     },
     /* v1.4Б: короткое напоминание сцены перед текущей точкой (кэш phrases → каскад провайдеров). */
     async recapScene({ bookId, chapter, chunkIndex } = {}) {
@@ -2327,7 +2540,7 @@ export function installAiTutor(app) {
   };
   app.aiTutor = api;
   store.ready.then(() => {
-    if (!store.options.consentAccepted && hasAnyKey(keys)) { store.update({ consentAccepted: true }).catch(() => {}); app.notify("ИИ отправляет читаемые фрагменты в ваш API (Gemini / Groq / OpenRouter) по вашим ключам; книга целиком не загружается."); }
+    if (resolveStartupConsent(store.options, hasAnyKey(keys)) === "accepted" && store.options.consentState !== "accepted") { store.update({ consentState: "accepted" }).catch(() => {}); app.notify("ИИ отправляет читаемые фрагменты в ваш API (Gemini / Groq / OpenRouter) по вашим ключам; книга целиком не загружается."); }
     buildSettings(); buildQuick(); buildPanel(); applyAll();
     if (reader.chapter) loadChapterCache();
     document.dispatchEvent(new CustomEvent("ear:aitutorready", { detail: api }));
@@ -2338,6 +2551,7 @@ export function installAiTutor(app) {
 function boot(app) { try { installAiTutor(app); } catch (error) { app?.notify?.("ИИ-репетитор: " + error.message); } }
 if (globalThis.window?.earApp) boot(window.earApp);
 else if (globalThis.document) document.addEventListener("ear:ready", e => boot(e.detail || window.earApp), { once: true });
+
 
 
 

@@ -346,7 +346,7 @@ html:has(#app.has-mini-player) #toast { bottom: calc(var(--nav-h, 84px) + var(--
 .night-lock-btn{min-height:44px;padding:0 14px;border-radius:12px}
 #night-peek .night-lock{position:absolute;inset:0;z-index:5;display:flex;align-items:flex-end;justify-content:center;padding:0 16px calc(32px + env(safe-area-inset-bottom));background:rgba(0,0,0,.35);touch-action:none}
 #night-peek .night-lock[hidden]{display:none}
-.night-lock-hold{position:relative;overflow:hidden;min-height:56px;width:min(100%,360px);padding:0 18px;border-radius:16px;opacity:.75;touch-action:none}
+.night-lock-hold{position:relative;overflow:hidden;min-height:56px;width:min(100%,360px);padding:0 18px;border-radius:16px;touch-action:none}
 .night-lock-hold span{position:relative;z-index:1}
 .night-lock-fill{position:absolute;inset:0 auto 0 0;width:0;background:currentColor;opacity:.25}
 .night-lock-fill.filling{width:100%;transition:width 1s linear}
@@ -401,3 +401,21 @@ html:has(#app.has-mini-player) #toast { bottom: calc(var(--nav-h, 84px) + var(--
 :root[data-paragraph="indent"] .font-live-body p { text-indent: 1.6em; }
 :root[data-paragraph="indent"] .font-live-body p:first-child { text-indent: 0; }
 :root:not([data-paragraph="indent"]) .font-live-body p + p { margin-top: .6em; }
+
+
+/* ===== Release v2.2: контраст «Ночного чтения», нажатые состояния, шапка Чтения ===== */
+#night-peek { color: #8f7d62; }
+.night-top, #night-chapter { color: #8f7d62; }
+#night-peek button, #night-peek .night-lock-hold { color: #9b896d; background: #050504; border-color: #3a3226; }
+.phrase-training-btn[aria-pressed="true"], .phrase-chip[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-raised));
+  border: 1px solid var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+#app[data-screen="reader"] .topbar { overflow: visible; }
+#app[data-screen="reader"] .topbar .tb-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+#app[data-screen="reader"] #chapter-title.topbar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 380px) {
+  #app[data-screen="reader"] #chapter-title.topbar-title { flex: 1 1 0; max-width: none; }
+}

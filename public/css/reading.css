@@ -32,7 +32,7 @@
 #app.immersive-hidden[data-reading-mode="read"][data-screen="reader"] .return-current { bottom: calc(var(--player-h) + 8px); }
 
 /* listen view */
-.listen-view { position: absolute; inset: 0; z-index: 20; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: calc(var(--topbar-h) + var(--modes-h) + 10px) max(20px, env(safe-area-inset-right, 0px)) 12px max(20px, env(safe-area-inset-left, 0px)); background: var(--bg); isolation: isolate; text-align: center; }
+.listen-view { position: absolute; inset: 0; z-index: 20; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: calc(var(--topbar-h) + var(--modes-h) + 10px) max(20px, env(safe-area-inset-right, 0px)) calc(var(--nav-h, 82px) + env(safe-area-inset-bottom, 0px) + 18px) max(20px, env(safe-area-inset-left, 0px)); background: var(--bg); isolation: isolate; text-align: center; }
 .listen-view[hidden] { display: none; }
 .listen-glow { position: absolute; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(ellipse at 50% 26%, color-mix(in srgb, var(--ambient-1) 55%, transparent), transparent 58%), radial-gradient(ellipse at 50% 70%, color-mix(in srgb, var(--ambient-2) 30%, transparent), transparent 62%); opacity: .75; }
 :root[data-theme="rammstein"] .listen-glow { background: radial-gradient(ellipse at 50% 22%, rgb(255 90 31 / 40%), transparent 55%), radial-gradient(ellipse at 50% 75%, rgb(217 43 43 / 24%), transparent 60%); }
@@ -158,3 +158,4 @@
 
 /* ===== Release v2.0: «Отложить фразу» ===== */
 .listen-defer{display:flex;align-items:center;justify-content:center;gap:8px;width:min(100%,360px);min-height:48px;margin:10px auto 0;padding:0 18px;border-radius:14px;font-weight:600}
+

@@ -1,6 +1,6 @@
 "use strict";
 
-const SHELL_CACHE = "ear-shell-v21-1";
+const SHELL_CACHE = "ear-shell-v22-1";
 const DATA_CACHE = "ear-data-v7b-1";
 const EXT_CACHE = "ear-dict-ext-v7b-1";
 const SHELL_PATHS = [
@@ -84,11 +84,12 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
-    /* v1.9: удаляем любые кэши приложения прошлых версий; текущие SHELL/DATA/EXT остаются. */
-    const keep = new Set([SHELL_CACHE, DATA_CACHE, EXT_CACHE]);
-    const owned = ["ear-shell-", "ear-data-", "ear-dict-ext-"];
+    /* v2.2: чистим только старые оболочки ear-shell-* (и legacy ear-data-v5-1).
+       ear-data-* и ear-dict-ext-* НЕ удаляются автоматически: скачанные словари переживают смену имени кэша. */
     const names = await caches.keys();
-    await Promise.all(names.filter(name => owned.some(prefix => name.startsWith(prefix)) && !keep.has(name)).map(name => caches.delete(name)));
+    await Promise.all(names
+      .filter(name => (name.startsWith("ear-shell-") && name !== SHELL_CACHE) || name === "ear-data-v5-1")
+      .map(name => caches.delete(name)));
     await self.clients.claim();
   })());
 });
@@ -104,7 +105,7 @@ async function navigation(request) {
   const cached = await shell.match(scoped("./index.html")) || await shell.match(scoped("./"));
   if (cached) return cached;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 900);
+  const timeout = setTimeout(() => controller.abort(), 3500);
   try {
     return await fetch(request, { signal: controller.signal });
   } catch {
@@ -149,3 +150,4 @@ self.addEventListener("fetch", event => {
   }
   if (shellURLs.has(url.href)) event.respondWith(cacheFirst(request, SHELL_CACHE));
 });
+

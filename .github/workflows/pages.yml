@@ -86,6 +86,64 @@ jobs:
               if "./" + rel not in shell_set:
                   errors.append(f"fonts.css: ./{rel} отсутствует в SHELL_PATHS")
 
+          # 5) Zero-XSS guard: никакого innerHTML/outerHTML/insertAdjacentHTML вне комментариев
+          def strip_js_comments(src):
+              out, i, n, mode = [], 0, len(src), None
+              while i < n:
+                  ch, nxt = src[i], src[i + 1] if i + 1 < n else ""
+                  if mode is None:
+                      if ch == "/" and nxt == "/": mode = "line"; i += 2; continue
+                      if ch == "/" and nxt == "*": mode = "block"; i += 2; continue
+                      if ch in "\"'`": mode = ch; out.append(ch); i += 1; continue
+                      out.append(ch); i += 1
+                  elif mode == "line":
+                      if ch == "\n": mode = None; out.append(ch)
+                      i += 1
+                  elif mode == "block":
+                      if ch == "*" and nxt == "/": mode = None; i += 2; continue
+                      i += 1
+                  else:
+                      out.append(ch)
+                      if ch == "\\": out.append(nxt); i += 2; continue
+                      if ch == mode: mode = None
+                      i += 1
+              return "".join(out)
+          xss = re.compile(r"\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b")
+          for f in sorted(list(pub.glob("js/*.js")) + [pub / "sw.js"]):
+              if xss.search(strip_js_comments(f.read_text(encoding="utf-8"))):
+                  errors.append(f"Zero-XSS: {f.relative_to(pub)} содержит innerHTML/outerHTML/insertAdjacentHTML")
+
+          # 6) CSS semantic guard
+          def strip_css_comments(src):
+              return re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+          ai_css = strip_css_comments((pub / "css/ai_tutor.css").read_text(encoding="utf-8"))
+          ok_sel = (".ai-fix-new", ".ai-check-list li.ok", ".ai-live-result .ok", '.ai-live-status[data-state="active"]')
+          for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", ai_css):
+              if any(s in sel for s in ok_sel) and "var(--accent-2)" in body:
+                  errors.append(f"ai_tutor.css: --accent-2 в правиле успеха: {sel.strip()[:60]}")
+          for f in sorted((pub / "css").glob("*.css")):
+              if f.name in ("themes.css", "fonts.css"):
+                  continue
+              text = strip_css_comments(f.read_text(encoding="utf-8"))
+              if "accent-contrast" in text:
+                  errors.append(f"{f.name}: найден accent-contrast")
+              for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", text):
+                  if re.search(r"button|btn|tab\b|-tab|chip|pill", sel, re.I) and re.search(r"background(?:-color)?\s*:\s*var\(--accent\)\s*(?:;|$)", body.strip()):
+                      errors.append(f"{f.name}: голый background: var(--accent) у {sel.strip()[:60]}")
+
+          # 7) Spec & Version sync
+          spec = pathlib.Path("CURRENT_SPEC.md").read_text(encoding="utf-8")
+          if sw_cache and f"SHELL_CACHE={sw_cache}" not in spec.replace(" ", ""):
+              errors.append(f"CURRENT_SPEC.md: нет SHELL_CACHE={sw_cache}")
+          m_paths = re.search(r"\((\d+)\s+путей", spec)
+          if not m_paths or int(m_paths.group(1)) != len(sw_paths):
+              errors.append(f"CURRENT_SPEC.md: число путей не совпадает с SHELL_PATHS ({len(sw_paths)})")
+          prof = (pub / "js/profile.js").read_text(encoding="utf-8")
+          m_ver = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', prof)
+          m_head = re.match(r"#\s*CURRENT_SPEC\s*—\s*earApp\s*v([\d.]+)", spec)
+          if not m_ver or not m_head or m_ver.group(1) != m_head.group(1):
+              errors.append("APP_VERSION в profile.js не совпадает с версией в заголовке CURRENT_SPEC.md")
+
           if errors:
               print("Sanity Check FAILED:")
               for e in errors:
@@ -108,3 +166,4 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+
