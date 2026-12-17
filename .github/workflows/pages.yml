@@ -288,7 +288,7 @@ jobs:
                   errors.append(f"reader: основной текст {surface} < 12:1")
               if ratio(secondary, bg) < 5:
                   errors.append(f"reader: вторичный текст {surface} < 5:1")
-          if re.search(r'data-reading-surface="(?:paper|night)"[^{}]*\{[^{}]*text-shadow:\s*(?!none)', reader_css):
+          if re.search(r'data-reading-surface="(?:paper|night)"[^{}]*\{[^{}]*text-shadow:(?!\s*none\b)', reader_css):
               errors.append("reader: тень текста в Paper/Night")
           if errors:
               print("Contrast check FAILED:")
