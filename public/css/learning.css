@@ -6,14 +6,14 @@
 #reader-content .word-srs-active {
   text-decoration-line: underline;
   text-decoration-style: solid;
-  text-decoration-thickness: 1px;
+  text-decoration-thickness: 2.5px;
   text-decoration-color: var(--speaker-ibrahim);
   text-underline-offset: 0.32em;
 }
 #reader-content .word-srs-active.word-simplified {
   text-decoration-style: dotted;
   text-decoration-color: var(--accent);
-  box-shadow: inset 0 -1px 0 var(--speaker-ibrahim);
+  box-shadow: inset 0 -2.5px 0 var(--speaker-ibrahim);
 }
 #reader-content .learning-injected {
   font: 14px / 1.65 var(--font-ui);

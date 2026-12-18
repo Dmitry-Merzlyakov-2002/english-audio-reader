@@ -168,8 +168,8 @@ jobs:
           for new_path in ("./icons/icon-zone.svg", "./manifest-zone.webmanifest"):
               if sw_paths.count(new_path) != 1:
                   errors.append(f"v3.1: {new_path} должен встречаться в SHELL_PATHS ровно один раз")
-          if not sw_cache or not sw_cache.startswith("ear-shell-v32"):
-              errors.append(f"v3.2: SHELL_CACHE должен начинаться с ear-shell-v32 (сейчас ear-shell-v323-1), найден {sw_cache}")
+          if not sw_cache or not re.match(r"^ear-shell-v3\d+-\d+$", sw_cache):
+              errors.append(f"v3.3: SHELL_CACHE должен соответствовать ^ear-shell-v3\\d+-\\d+$, найден {sw_cache}")
           manifests = sorted(pub.glob("manifest*.webmanifest"))
           if len(manifests) != 7:
               errors.append(f"v3.1: ожидалось 7 манифестов, найдено {len(manifests)}")

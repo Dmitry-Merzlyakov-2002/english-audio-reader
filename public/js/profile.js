@@ -4,7 +4,7 @@ import { relicSvg, iceCubeSvg, tvSvg, setTvText, RELIC_IDS, ARTIFACT_IDS } from 
 import { SoundEngine, normalizeSound, DEFAULT_SOUND, WEATHERS } from "./sound.js";
 import { icon } from "./icons.js";
 
-export const APP_VERSION = "3.2.3";
+export const APP_VERSION = "3.3";
 export const APP_AUTHOR = "Дмитрий Мерзляков";
 export const APP_AUTHOR_CREDIT = "Дмитрием Мерзляковым";
 export const APP_COPYRIGHT = "© 2026 Дмитрий Мерзляков. Все права защищены.";

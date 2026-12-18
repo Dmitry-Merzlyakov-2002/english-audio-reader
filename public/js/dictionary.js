@@ -622,6 +622,101 @@ export function createDictionary(app, { loadJSON = fetchJSON } = {}) {
     preloadBookContext, preloadGeneralForms, loadRussian, loadExtended };
 }
 
+const COLOR_DATA = `
+red:e53935 green:2e7d32 blue:1e63d6 yellow:f9d71c orange:fb8c00 purple:7b1fa2 pink:ff8fb1 brown:6d4c41
+black:111111 white:ffffff gray:808080 grey:808080 silver:c0c0c0 gold:d4af37 mauve:e0b0ff lavender:b497d6
+ochre:cc7722 ocher:cc7722 crimson:dc143c teal:008080 turquoise:30d5c8 burgundy:800020 chartreuse:7fff00
+vermilion:e34234 taupe:8b7d6b cerulean:2a52be amber:ffbf00 ivory:fffff0 indigo:4b0082 maroon:800000
+khaki:c3b091 beige:f5f5dc coral:ff7f50 salmon:fa8072 magenta:ff00ff cyan:00ffff plum:8e4585 olive:808000
+lilac:c8a2c8 periwinkle:ccccff sage:9caf88 slate:708090 cobalt:0047ab scarlet:ff2400 emerald:50c878
+jade:00a86b ruby:e0115f sapphire:0f52ba topaz:ffc87c garnet:733635 copper:b87333 bronze:cd7f32 pewter:8e9294
+mahogany:c04000 chestnut:954535 auburn:a52a2a hazel:8e7618 sienna:a0522d umber:635147 sepia:704214
+alabaster:edeae0 ebony:555d50 charcoal:36454f ash:b2beb5 ecru:c2b280 cream:fffdd0 buff:f0dc82 fawn:e5aa70
+russet:80461b puce:cc8899 claret:7f1734 bordeaux:5c0120 fuchsia:ff00ff fuschia:ff00ff heliotrope:df73ff
+amethyst:9966cc violet:8f00ff ultramarine:3f00ff azure:007fff navy:000080 prussian:003153 aquamarine:7fffd4
+mint:98ff98 celadon:ace1af viridian:40826d moss:8a9a5b forest:228b22 lime:32cd32 citron:9fa91f mustard:e1ad01
+saffron:f4c430 apricot:fbceb1 peach:ffcba4 terracotta:e2725b rust:b7410e cinnabar:e44d2e carmine:960018
+rose:ff007f blush:de5d83 cerise:de3163 aqua:00ffff tan:d2b48c canary:ffef00 tangerine:f28500 rosewood:65000b
+rouge:a94064 byzantium:702963 tyrian:66023c cardinal:c41e3a oxblood:4a0000 sangria:92000a cornflower:6495ed
+midnight:191970 powder:b0e0e6 peacock:005f6a lagoon:017987 cadet:5f9ea0 seafoam:93e9be pistachio:93c572
+shamrock:009e60 lichen:85a389 asparagus:87a96b camel:c19a6b espresso:4e3629 butterscotch:e3a857
+goldenrod:daa520 marigold:eaa221 gamboge:e49b0f vermillion:e34234 bisque:ffe4c4 bistre:3d2b1f carnelian:b31b1b
+citrine:e4d00a cordovan:893f45 falu:801818 fulvous:e48400 glaucous:6082b6 harlequin:3fff00 jonquil:f4ca16
+lapis:26619c liver:674c47 malachite:0bda51 maize:fbec5d mantis:74c365 olivine:9ab973 opal:a8c3bc
+persimmon:ec5800 razzmatazz:e3256b redwood:a45a52 rufous:a81c07 sable:3c2f2f sinopia:cb410b tawny:cd5700
+verdigris:43b3ae xanadu:738678 zaffre:0014a8 ruddy:ff0028 amaranth:e52b50 bittersweet:fe6f5e aureolin:f0ea00
+bole:79443b celeste:b2ffff eburnean:fffff0 isabelline:f4f0ec jasmine:f8de7e lemonade:fff7a1 mikado:ffc40c
+sunglow:ffcc33 sunray:e3ab57 navyblue:000080
+`;
+export const COLOR_SWATCHES = Object.freeze(Object.fromEntries(COLOR_DATA.trim().split(/\s+/).map(p => { const i = p.indexOf(":"); return [p.slice(0, i), "#" + p.slice(i + 1)]; })));
+export function lookupColorHex(word) {
+  const k = String(word ?? "").toLowerCase().trim().replace(/^(?:a|an|the)\s+/, "").replace(/[^a-z]/g, "");
+  return Object.prototype.hasOwnProperty.call(COLOR_SWATCHES, k) ? COLOR_SWATCHES[k] : null;
+}
+
+/* ===== v3.3: ценность слова, усечение определений, фото существительных ===== */
+export function classifyWordValue({ zipf, awl = false, threshold = 2.5 } = {}) {
+  const z = Number(zipf);
+  if (threshold > 0 && z > 0 && z < threshold) return { kind: "rare", label: "Редкое (Zipf " + z.toFixed(1) + ") · для сюжета, учить не обязательно", autoRu: true };
+  if (awl) return { kind: "important", label: "Важное · AWL", autoRu: false };
+  if (z >= 3.3) return { kind: "frequent", label: "Частое B2–C1", autoRu: false };
+  if (z > 0) return { kind: "selective", label: "Выборочно", autoRu: false };
+  return { kind: "none", label: "", autoRu: false };
+}
+export function limitDefinitions(list, max = 3) {
+  const items = Array.isArray(list) ? list : [];
+  const n = Math.max(0, Math.floor(max));
+  return { shown: items.slice(0, n), hidden: items.slice(n), hiddenCount: Math.max(0, items.length - n) };
+}
+export function countAddedToday(cards, now = Date.now()) {
+  const day = d => { const x = new Date(d); return x.getFullYear() * 400 + x.getMonth() * 32 + x.getDate(); }, today = day(now);
+  return (Array.isArray(cards) ? cards : []).filter(c => Number.isFinite(c?.created_at) && c.created_at > 0 && day(c.created_at) === today).length;
+}
+const PHOTO_STOP = new Set("a an the of to in on at by for with from and or but is are was were be been it its this that these those he she they we you i his her their our my your not no as if so than then there here very just into out up down over under again more most some any all one two".split(" "));
+export function isNounSense(pos) { return /^(?:n|noun)\b/i.test(String(pos || "").trim()); }
+export function photoCandidates(words, wordIndex, lemma) {
+  const tok = (Array.isArray(words) ? words : []).map(w => String(Array.isArray(w) ? w[0] : w || "").toLowerCase().replace(/^[^\p{L}]+|[^\p{L}]+$/gu, ""));
+  const base = String(lemma || tok[wordIndex] || "").toLowerCase().trim(), out = [];
+  const ok = w => w && w.length >= 3 && !PHOTO_STOP.has(w) && /^[\p{L}'’-]+$/u.test(w);
+  const surface = tok[wordIndex] || base;
+  if (ok(tok[wordIndex - 1]) && ok(surface)) out.push(tok[wordIndex - 1] + " " + surface);
+  if (ok(surface) && ok(tok[wordIndex + 1])) out.push(surface + " " + tok[wordIndex + 1]);
+  if (base) out.push(base);
+  return [...new Set(out)];
+}
+const WIKI_SUMMARY = "https://en.wikipedia.org/api/rest_v1/page/summary/";
+export async function fetchWikiThumbnail(title, { fetchFn = globalThis.fetch?.bind(globalThis), cache = null, needle = "" } = {}) {
+  const t = String(title || "").trim(); if (!t) return null;
+  const url = WIKI_SUMMARY + encodeURIComponent(t.replace(/\s+/g, "_"));
+  let data = null;
+  try { const hit = cache ? await cache.match(url) : null; if (hit) data = await hit.json(); } catch { data = null; }
+  if (!data) {
+    if (typeof fetchFn !== "function" || globalThis.navigator?.onLine === false) return null;
+    let r; try { r = await fetchFn(url, { headers: { Accept: "application/json" } }); } catch { return null; }
+    if (r.status === 404) { try { await cache?.put(url, new Response('{"type":"missing"}', { headers: { "Content-Type": "application/json" } })); } catch { /* кэш недоступен */ } return null; }
+    if (!r.ok) return null;
+    try { await cache?.put(url, r.clone()); } catch { /* кэш недоступен */ }
+    try { data = await r.json(); } catch { return null; }
+  }
+  if (!data || data.type === "disambiguation" || data.type === "missing") return null;
+  const src = data.thumbnail?.source; if (typeof src !== "string" || !/^https:\/\//.test(src) || src.length > 500) return null;
+  if (needle && !String(data.title || "").toLowerCase().includes(String(needle).toLowerCase())) return null;
+  return { title: String(data.title || t), url: src };
+}
+const HIDDEN_PHOTO_KEY = "ear_photo_hidden_v1";
+function hiddenPhotos() { try { const v = JSON.parse(globalThis.localStorage?.getItem(HIDDEN_PHOTO_KEY) || "[]"); return Array.isArray(v) ? v.filter(x => typeof x === "string") : []; } catch { return []; } }
+function hidePhotoFor(lemma) { try { const list = [...new Set([...hiddenPhotos(), String(lemma).toLowerCase()])].slice(-500); globalThis.localStorage?.setItem(HIDDEN_PHOTO_KEY, JSON.stringify(list)); } catch { /* localStorage недоступен */ } }
+async function thumbBlobSrc(url, cache) {
+  try {
+    let r = cache ? await cache.match(url) : null;
+    if (!r && globalThis.navigator?.onLine !== false) { r = await fetch(url, { mode: "cors" }); if (!r.ok) throw new Error("img"); try { await cache?.put(url, r.clone()); } catch { /* ok */ } }
+    if (r) return URL.createObjectURL(await r.blob());
+  } catch { /* прямая ссылка */ }
+  return url;
+}
+const EXT_CACHE_NAME = "ear-dict-ext-v7b-1";
+const openExtCache = async () => { try { return globalThis.caches ? await globalThis.caches.open(EXT_CACHE_NAME) : null; } catch { return null; } };
+
 const element = (tag, text, className) => {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -979,6 +1074,7 @@ export function installDictionary(app) {
     }
     return frag;
   }
+  function isAwlEntry(e) { return e.awl === true || e.awl === 1 || ["sm","wn","wk"].some(f => rows(e,f).some(r => Array.isArray(r[3]) && r[3].some(t => /^awl$/i.test(String(t))))); }
   function metaBadges(result) {
     const e = mergeEN(result.enCore, result.enExt), out = [];
     if (e.i) out.push(element("span", e.i, "dict-ipa"));
@@ -988,8 +1084,7 @@ export function installDictionary(app) {
       // Russian text here is an interface label, never a translation.
       out.push(element("span", tiers[0] + " · " + e.z.toFixed(1), "dict-zipf dict-zipf-" + tiers[1]));
     }
-    const isAwl = e.awl === true || e.awl === 1 || ["sm","wn","wk"].some(f => rows(e,f).some(r => Array.isArray(r[3]) && r[3].some(t => /^awl$/i.test(String(t)))));
-    if (isAwl) out.push(element("span", "AWL", "dict-badge dict-awl"));
+    if (isAwlEntry(e)) out.push(element("span", "AWL", "dict-badge dict-awl"));
     return out;
   }
   function englishDOM(result, {base = false, main = false} = {}) {
@@ -1020,12 +1115,13 @@ export function installDictionary(app) {
       return li;
     };
     const list = element("ol", undefined, "dict-senses");
-    modern.slice(0,6).forEach(x => list.append(sense(x))); box.append(list);
-    if (modern.length > 6) {
+    const lim = limitDefinitions(modern, 3);
+    lim.shown.forEach(x => list.append(sense(x))); box.append(list);
+    if (lim.hiddenCount > 0) {
       const details = element("details", undefined, "dict-more");
-      details.append(element("summary", "Показать ещё " + (modern.length - 6) + " значений"));
-      const rest = element("ol", undefined,"dict-senses"); rest.start = 7;
-      modern.slice(6).forEach(x => rest.append(sense(x))); details.append(rest); box.append(details);
+      details.append(element("summary", "Показать ещё " + lim.hiddenCount, "dict-more-btn"));
+      const rest = element("ol", undefined,"dict-senses"); rest.start = 4;
+      lim.hidden.forEach(x => rest.append(sense(x))); details.append(rest); box.append(details);
     }
     if (rows(e,"wb").length) {
       const details = element("details", undefined, "dict-classic"); details.open = !modern.length;
@@ -1071,12 +1167,18 @@ export function installDictionary(app) {
         content.append(p);
       }
       if (!count) continue;
-      if (f === "ml" && content.textContent.length > 380) {
-        const preview = element("p",content.textContent.slice(0,377) + "…");
-        const details = element("details"); details.append(element("summary","Развернуть полную статью Мюллера"), content);
-        details.addEventListener("toggle", () => { preview.hidden = details.open; }); sec.append(preview,details);
-      } else sec.append(content);
+      sec.append(content);
       box.append(sec);
+    }
+    {
+      const all = [...box.querySelectorAll(".dict-layer p")], lim = limitDefinitions(all, 3);
+      if (lim.hiddenCount > 0) {
+        const details = element("details", undefined, "dict-more"), rest = element("div", undefined, "dict-ru-rest");
+        details.append(element("summary", "Показать ещё " + lim.hiddenCount, "dict-more-btn"), rest);
+        for (const p of lim.hidden) rest.append(p);
+        for (const sec of [...box.querySelectorAll(".dict-layer")]) if (!sec.querySelector("p")) sec.remove();
+        box.append(details);
+      }
     }
     if (!box.textContent) box.append(element("p","Перевод в доступных словарях не найден.","dict-empty"));
     return box;
@@ -1112,12 +1214,15 @@ export function installDictionary(app) {
     button.disabled = true;
     const data = cardData(s, result, c2);
     const key = api.getCardKey(data.lemma);
+    const rare = !c2 && classifyWordValue({ zipf: data.zipf, awl: false, threshold: rareThreshold() }).kind === "rare";
     let exists = false;
     let busy = false;
     let moreEl = null;
     const render = () => {
       if (moreEl) moreEl.hidden = !exists;
-      button.textContent = exists ? "★ В словаре (убрать)" : c2 ? "★ В словарь (C2)" : "★ В словарь (SRS)";
+      const target = Number(app.srs?.options?.dailyNewWordTarget) || 10, n = countAddedToday(app.srs?.cards);
+      button.textContent = exists ? "★ В словаре (убрать)" : (c2 ? "★ В словарь (C2)" : "★ В словарь (SRS)") + " · " + n + "/" + target;
+      button.classList.toggle("dict-save-secondary", rare && !exists);
       button.setAttribute("aria-pressed", String(exists));
     };
     const refresh = async () => {
@@ -1158,6 +1263,7 @@ export function installDictionary(app) {
           exists = false;
           app.notify("Слово убрано из словаря.");
         } else {
+          if (!c2) { const v = s.visual || {}; if (v.colorHex) data.colorHex = v.colorHex; if (v.imageUrl && !v.hidden) data.imageUrl = v.imageUrl; }
           await api.saveCard(data);
           exists = true;
           app.notify("Добавлено в словарь (повтор через 1 ч)");
@@ -1169,6 +1275,57 @@ export function installDictionary(app) {
   }
 
 
+  function rareThreshold() { const v = Number(app.settings?.rareZipfThreshold); return [0, 2.5, 2.8, 3].includes(v) && app.settings?.rareZipfThreshold !== null ? v : 2.5; }
+  function renderValue(s, info) {
+    if (!s.valueSlot) return;
+    if (!info.label) { s.valueSlot.replaceChildren(); return; }
+    s.valueSlot.replaceChildren(element("span", info.label, "dict-value dict-value-" + info.kind));
+  }
+  const QUICK_RU_KEY = "ear_quick_ru_v1";
+  async function quickTranslate(word, context) {
+    const key = normalizeKey(word); if (!key) return "";
+    let store = {}; try { store = JSON.parse(localStorage.getItem(QUICK_RU_KEY) || "{}") || {}; } catch { store = {}; }
+    if (typeof store[key] === "string" && store[key]) return store[key];
+    const ai = app.aiTutor; if (!ai?.callJson || globalThis.navigator?.onLine === false) return "";
+    try {
+      const res = await ai.callJson({ system: 'Ты словарь. Верни только JSON {"translation":"1-3 коротких русских перевода через запятую"} для английского слова с учётом контекста.', user: JSON.stringify({ word, context: String(context || "").slice(0, 240) }), profile: "fast", maxTokens: 200, timeoutMs: 15000, temperature: 0 });
+      const tr = String(res?.data?.translation || "").trim().slice(0, 120); if (!tr) return "";
+      const keys = Object.keys(store); if (keys.length > 300) for (const k of keys.slice(0, keys.length - 250)) delete store[k];
+      store[key] = tr; try { localStorage.setItem(QUICK_RU_KEY, JSON.stringify(store)); } catch { /* квота */ }
+      return tr;
+    } catch { return ""; }
+  }
+  async function enhanceVisual(s, value, e, current) {
+    if (!s.visualSlot || s.visualFor === value.lemma) return;
+    s.visualFor = value.lemma; s.visual = { colorHex: "", imageUrl: "", hidden: false };
+    const word = value.cleanWord || value.lemma, hex = lookupColorHex(word) || lookupColorHex(value.lemma);
+    if (hex) {
+      s.visual.colorHex = hex;
+      const box = element("div", undefined, "dict-swatch-box"), sw = element("span", undefined, "dict-swatch"); sw.style.backgroundColor = hex; sw.setAttribute("role", "img"); sw.setAttribute("aria-label", "Цвет " + word + " " + hex);
+      box.append(sw, element("span", word + " · " + hex.toUpperCase(), "dict-swatch-hex")); s.visualSlot.replaceChildren(box); return;
+    }
+    if (s.payload.replacementMatch) return;
+    const nounRows = ["sm", "wn", "wk"].flatMap(f => rows(e, f)).slice(0, 2);
+    if (!nounRows.some(r => isNounSense(r[0])) || String(value.lemma).length < 3 || PHOTO_STOP.has(String(value.lemma).toLowerCase())) return;
+    const lemma = String(value.lemma).toLowerCase();
+    if (hiddenPhotos().includes(lemma)) return;
+    const cache = await openExtCache(); let hit = null;
+    for (const cand of photoCandidates(s.payload.chunk?.words, s.payload.wordIndex, value.lemma)) {
+      if (!current() && !isCurrent(s)) return;
+      hit = await fetchWikiThumbnail(cand, { cache, needle: lemma.slice(0, Math.max(3, lemma.length - 1)) });
+      if (hit) break;
+    }
+    if (!hit || !isCurrent(s) || !s.visualSlot.isConnected) return;
+    s.visual.imageUrl = hit.url;
+    const src = await thumbBlobSrc(hit.url, cache);
+    if (!isCurrent(s)) return;
+    const box = element("figure", undefined, "dict-photo"), img = element("img"), hide = element("button", "× Скрыть", "dict-photo-hide");
+    img.alt = hit.title; img.loading = "lazy"; img.decoding = "async"; img.referrerPolicy = "no-referrer"; hide.type = "button";
+    img.addEventListener("error", () => { s.visual.imageUrl = ""; box.remove(); }, { once: true });
+    hide.addEventListener("click", () => { hidePhotoFor(lemma); s.visual.hidden = true; s.visual.imageUrl = ""; box.remove(); });
+    box.append(img, hide, element("figcaption", hit.title + " · Wikipedia", "dict-photo-cap")); img.src = src;
+    s.visualSlot.replaceChildren(box);
+  }
   function closeMini(s) {
     if (!s.mini) return;
     s.mini.remove(); s.mini = null;
@@ -1245,6 +1402,19 @@ export function installDictionary(app) {
       }
       const toggle = element("button","Показать перевод на русский","dict-translate"); toggle.type="button";
       toggle.setAttribute("aria-expanded","false");
+      let autoRuDone = false;
+      const afterMain = value => {
+        try {
+          const e = mergeEN(value.enCore, value.enExt), z = Number.isFinite(value.zipf) && value.zipf > 0 ? value.zipf : e.z;
+          const info = classifyWordValue({ zipf: z, awl: isAwlEntry(e), threshold: rareThreshold() });
+          renderValue(s, info);
+          if (info.autoRu && !autoRuDone && !ruVisible) {
+            autoRuDone = true; ruVisible = true; ruBox.hidden = false;
+            toggle.textContent = "Скрыть перевод на русский"; toggle.setAttribute("aria-expanded", "true"); loadRU();
+          }
+          void enhanceVisual(s, value, e, current);
+        } catch { /* украшения карточки не должны ломать словарь */ }
+      };
       const drawEN = async (target, value, c2) => {
         const content = englishDOM(value, {main: !c2});
         if (!current()) return;
@@ -1259,6 +1429,7 @@ export function installDictionary(app) {
         if (!current()) return;
         if (!c2 && s.saveSlot) s.saveSlot.replaceChildren(save);
         else if (target.contains(content)) target.prepend(save);
+        if (!c2) afterMain(value);
       };
       const loadRU = async () => {
         const generation = ++ruGeneration;
@@ -1270,7 +1441,12 @@ export function installDictionary(app) {
           const box = element("section"); box.append(element("h3",title));
           try {
             const ru = await api.loadRussian(r.lemma);
-            box.append(russianDOM(r,ru));
+            const dom = russianDOM(r,ru); box.append(dom);
+            if (dom.querySelector(".dict-empty") && !r.v1) {
+              const tr = await quickTranslate(r.lemma, s.payload.chunk?.text || "");
+              if (tr) { dom.replaceChildren(element("p", tr, "dict-quick-ru"), element("p", "Быстрый ИИ-перевод (сохранён локально)", "dict-note")); }
+              else dom.querySelector(".dict-empty").textContent = "Офлайн-перевода нет. Подключитесь к сети или добавьте быстрый ИИ-ключ — перевод сохранится в кэш.";
+            }
             if (current() && generation === ruGeneration && globalThis.navigator?.onLine !== false && (!ru.ruCore || ru.ruCore.x===1)) {
               api.loadRussian(r.lemma,{includeExt:true}).then(full => {
                 if(current() && ruVisible && generation === ruGeneration) box.replaceChildren(element("h3",title),russianDOM(r,full));
@@ -1314,7 +1490,16 @@ export function installDictionary(app) {
         if(ruVisible) void loadRU();
       }
     } catch (error) {
-      if(current()) s.results.replaceChildren(element("p","Dictionary unavailable. Try again when online.","dict-warning"), ...(s.collocation ? [s.collocation] : []));
+      if(current()) {
+        const fb = element("button","Показать перевод на русский","dict-translate"), out = element("div", undefined, "dict-ru-fallback"), row = element("div", undefined, "dict-actions");
+        fb.type = "button"; out.hidden = true; out.setAttribute("aria-live", "polite");
+        fb.addEventListener("click", async () => {
+          out.hidden = !out.hidden; fb.textContent = out.hidden ? "Показать перевод на русский" : "Скрыть перевод на русский";
+          if (!out.hidden && !out.textContent) { out.textContent = "Переводим…"; const tr = await quickTranslate(word, s.payload.chunk?.text || ""); if (current()) out.textContent = tr || "Перевод недоступен: нет сети или ИИ-ключа."; }
+        });
+        row.append(fb, ...(s.collocation ? [s.collocation] : []));
+        s.results.replaceChildren(element("p","Dictionary unavailable. Try again when online.","dict-warning"), row, out);
+      }
     }
   }
 
@@ -1367,7 +1552,9 @@ export function installDictionary(app) {
     speak.setAttribute("aria-label", "Произнести слово британским голосом");
     speak.addEventListener("click", () => api.speak(payload.cleanWord || payload.wordText));
     title.append(word, s.meta, speak);
-    card.append(title, s.saveSlot);
+    s.valueSlot = element("div", undefined, "dict-value-row");
+    s.visualSlot = element("div", undefined, "dict-visual-slot");
+    card.append(title, s.saveSlot, s.valueSlot, s.visualSlot);
 
     const option = element("label", undefined, "dict-autopause");
     const checkbox = element("input");

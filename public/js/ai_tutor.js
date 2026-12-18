@@ -3,6 +3,8 @@
    Работает только через публичный window.earApp. Весь текст ИИ вставляется через createElement/textContent. */
 
 import { resolvePath, fetchJSON } from "./storage.js";
+import { findPhraseAudioSlice, pcm16ToWav } from "./audio.js";
+export { findPhraseAudioSlice };
 
 export const AI_KEYS_LS = "ear_ai_keys_v1";
 export const AI_DB_NAME = "ear_ai_cache_db";
@@ -518,6 +520,9 @@ export const LINK_ORDER_FAST = Object.freeze(["gemini", "groq", "openrouter", "g
 export const LINK_ORDER_DEEP = Object.freeze(["geminiDeep", "gemini", "groq", "openrouter", "geminiLite"]);
 export const LINK_ORDER = LINK_ORDER_FAST;
 export const linkOrderFor = profile => (profile === "deep" ? LINK_ORDER_DEEP : LINK_ORDER_FAST);
+/* v3.3: две явные скорости разбора. «Быстро» — Groq / Flash-Lite первыми; «Качественно» — Deep → Main. */
+export const LINK_ORDER_SPEED_FAST = Object.freeze(["groq", "geminiLite", "gemini", "openrouter"]);
+export const speedLinkOrder = speed => (speed === "fast" ? LINK_ORDER_SPEED_FAST : LINK_ORDER_DEEP);
 export function buildLinks(keys, models) {
   const e = expandKeys(keys), links = [];
   const add = (id, provider, model, list) => list.forEach((key, index) => {
@@ -679,11 +684,11 @@ export class ProviderChain {
   }
 
   /* Каскад: все ключи Gemini Main → Groq → OpenRouter → Gemini Lite. Cooldown привязан к конкретному ключу. */
-  async run({ system, user, validate, signal, timeoutMs, thinking, maxOutputTokens, temperature, profile = "fast" }) {
+  async run({ system, user, validate, signal, timeoutMs, thinking, maxOutputTokens, temperature, profile = "fast", order = null }) {
     const links = this.links();
     if (!links.length) throw new AiError("Нет API-ключей", 0);
     let last = null;
-    for (const group of linkOrderFor(profile)) {
+    for (const group of (Array.isArray(order) && order.length ? order : linkOrderFor(profile))) {
       const list = links.filter(l => l.id === group);
       if (!list.length) continue;
       const start = (this.rr.get(group) || 0) % list.length;
@@ -1005,19 +1010,20 @@ export function createSlowPlayback({ audio, dictionary, hasAudio, rate = SLOW_RA
       if (r.el && r.el.playbackRate !== r.prevRate) r.el.playbackRate = r.prevRate;
       return true;
     },
-    async start(chunk) {
+    async start(chunk, opts = {}) {
+      const useRate = Number.isFinite(opts.rate) ? opts.rate : rate, useTail = Number.isFinite(opts.tailMs) ? opts.tailMs : tailMs;
       api.stop(); dictionary?.cancelSpeech?.();
       const ok = typeof hasAudio === "function" ? await hasAudio() : true;
       if (!ok || !Number.isFinite(chunk?.start_ms) || !Number.isFinite(chunk?.end_ms)) {
-        await dictionary?.speak?.(chunk.text, { rate }); return "tts";
+        await dictionary?.speak?.(opts.ttsText || chunk.text, { rate: useRate }); return "tts";
       }
       const el = audio.el, prevRate = el.playbackRate;
       const r = { el, prevRate, timer: 0, guards: [], tick: null };
       run = r;
-      const end = chunk.end_ms + tailMs;
+      const end = chunk.end_ms + useTail;
       r.tick = () => { if (run === r && audio.timeMs >= end) api.stop(); };
       try {
-        audio.setRate(rate);
+        audio.setRate(useRate);
         audio.seekMs(chunk.start_ms, { manual: false });
         r.timer = setIntervalFn(r.tick, 25);
         el.addEventListener?.("timeupdate", r.tick);
@@ -1673,7 +1679,7 @@ function renderNote(app, note, ctx, { onIgnore, onPractice, onDispose } = {}) {
       catch (error) { app.notify("Не удалось сохранить фразу: " + error.message); }
       finally { archive.disabled = false; }
     });
-    b.append(add, archive);
+    const acts = $el("div", "ai-pattern-actions"); acts.append(add, archive); b.append(acts);
     card.append(b);
     if (onPractice) {
       const det = $el("details", "ai-practice");
@@ -1858,7 +1864,6 @@ export function installAiTutor(app) {
             const mark = $el("button", "ai-mark"); mark.type = "button"; mark.tabIndex = -1; mark.dataset.ci = String(ci); mark.dataset.type = note.type;
             mark.setAttribute("aria-label", "ИИ-заметка: " + note.hook);
             mark.style.left = (r.left - pRect.left) + "px"; mark.style.top = (r.bottom - pRect.top - 3) + "px"; mark.style.width = r.width + "px";
-            mark.addEventListener("click", event => { event.stopPropagation(); event.preventDefault(); openNotes(ci, list); });
             p.append(mark);
           }
           group.items.push({ ci, list, note, center });
@@ -2713,7 +2718,9 @@ export function installAiTutor(app) {
 
   /* ---- запасной разбор в карточке слова ---- */
   const wordSheet = document.getElementById("bottom-sheet-word");
-  async function analysePhrase(box, payload, owner = "word") {
+  const PROVIDER_LABEL = { gemini: "Gemini", groq: "Groq", openrouter: "OpenRouter" };
+  async function analysePhrase(box, payload, owner = "word", opts = {}) {
+    const speed = opts.speed === "fast" ? "fast" : "quality";
     const out = $el("div", "ai-phrase-out"); box.replaceChildren(out);
     const scope = beginScope(owner), live = () => scope.alive() && out.isConnected;
     const chapter = payload.chapter || reader.chapter, book = reader.book;
@@ -2724,7 +2731,16 @@ export function installAiTutor(app) {
     const wordText = String(payload.wordText || "").trim();
     const cacheChunkId = phraseCacheChunkId(chunk.id, wordText);
     const key = phraseKey(bookId, chapter.chapter_id, cacheChunkId, o.level, o.explainLang);
-    out.textContent = "Разбираю…";
+    const t0 = Date.now(), statusEl = $el("p", "ai-phrase-status muted small"), liveBox = $el("div", "ai-phrase-live");
+    const statusText = () => { const c = chain.current, name = PROVIDER_LABEL[c?.provider] || (speed === "fast" ? "Быстрый слот" : "ИИ"); return `${name} · ${Math.floor((Date.now() - t0) / 1000)} с…`; };
+    statusEl.textContent = statusText(); statusEl.setAttribute("role", "status"); liveBox.append(statusEl);
+    if (speed !== "fast" && hasAnyKey(keys)) {
+      const faster = $el("button", "ai-phrase-faster", "⚡ Быстрее"); faster.type = "button";
+      faster.addEventListener("click", () => { if (live()) analysePhrase(box, payload, owner, { speed: "fast" }); });
+      liveBox.append(faster);
+    }
+    out.replaceChildren(liveBox);
+    const tick = setInterval(() => { if (!live() || !statusEl.isConnected) { clearInterval(tick); return; } statusEl.textContent = statusText(); }, 1000);
     try {
       let rec = await cache.getPhrase(key), note = rec?.note;
       if (!live()) return;
@@ -2732,7 +2748,7 @@ export function installAiTutor(app) {
         if (!online()) throw new Error("Нет сети, а в кэше разбора ещё нет.");
         const res = await manualRun({
           system: buildSystemPrompt({ level: o.level, explainLang: o.explainLang, ignored: [], mode: "phrase" }),
-          user: buildPhraseUserPrompt(chapter.chunks, ci, wordText), signal: scope.signal, profile: "deep", maxOutputTokens: 6144,
+          user: buildPhraseUserPrompt(chapter.chunks, ci, wordText), signal: scope.signal, profile: speed === "fast" ? "fast" : "deep", order: speedLinkOrder(speed), maxOutputTokens: 6144,
           validate: text => {
             const n = parseAiJson(text, { allowedIds: new Set([chunk.id]), max: 1 });
             if (!n.length) throw new AiParseError("Пустой разбор");
@@ -2749,7 +2765,7 @@ export function installAiTutor(app) {
       if (!live()) return;
       out.replaceChildren(renderNote(app, note, { bookId, chapterId: chapter.chapter_id, chunk }, practiceOpts));
     } catch (e) { if (live()) out.textContent = e?.name === "AbortError" ? "Запрос отменён." : "Не удалось разобрать: " + e.message; }
-    finally { if (scopes.get(owner) === scope && !scope.alive()) scopes.delete(owner); }
+    finally { clearInterval(tick); if (scopes.get(owner) === scope && !scope.alive()) scopes.delete(owner); }
   }
   /* ---- Connected Speech + 0.80× ---- */
   const slow = createSlowPlayback({
@@ -2762,6 +2778,68 @@ export function installAiTutor(app) {
   });
   window.addEventListener("pagehide", () => slow.stop());
   const CS_LABELS = { linking: "Слияние", elision: "Выпадение звука", assimilation: "Ассимиляция", weak_form: "Редукция слабой формы" };
+  /* v3.3: «🎧 Из книги» (отрезок голосом диктора, офлайн) и «🎙 Вариант ИИ» (BYOK TTS, кэш). */
+  const AI_VOICES = ["Kore", "Puck", "Charon", "Aoede", "Fenrir", "Zephyr"], ttsMem = new Map(); let ttsVoiceIdx = 0, ttsAudio = null;
+  const ttsCacheReq = (voice, text) => "https://ear.local/tts/" + voice + "/" + encodeURIComponent(text.slice(0, 200));
+  async function ttsCache() { try { return globalThis.caches ? await caches.open("ear-dict-ext-v7b-1") : null; } catch { return null; } }
+  async function fetchAiVoice(text, voice, signal) {
+    const e = expandKeys(keys), gem = e.gemini[0], groq = e.groq[0];
+    if (!gem && !groq) throw new Error("Добавьте ключ Gemini или Groq в настройках ИИ.");
+    if (!online()) throw new Error("Нет сети: вариант ИИ можно получить только онлайн.");
+    if (gem) {
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent", { method: "POST", signal,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": gem },
+        body: JSON.stringify({ contents: [{ parts: [{ text: "Say naturally, like a native British speaker, at a natural pace: " + text }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } } } }) });
+      if (!r.ok) throw new Error("Gemini TTS: HTTP " + r.status);
+      const j = await r.json(), part = j?.candidates?.[0]?.content?.parts?.find(p => p.inlineData?.data), b64 = part?.inlineData?.data;
+      if (!b64) throw new Error("Gemini TTS не вернул аудио.");
+      const bin = atob(b64), pcm = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) pcm[i] = bin.charCodeAt(i);
+      const rate = Number(/rate=(\d+)/.exec(part.inlineData.mimeType || "")?.[1]) || 24000;
+      return new Blob([pcm16ToWav(pcm, rate)], { type: "audio/wav" });
+    }
+    const r = await fetch("https://api.groq.com/openai/v1/audio/speech", { method: "POST", signal, headers: { "Content-Type": "application/json", Authorization: "Bearer " + groq },
+      body: JSON.stringify({ model: "playai-tts", input: text, voice: "Arista-PlayAI", response_format: "wav" }) });
+    if (!r.ok) throw new Error("Groq TTS: HTTP " + r.status);
+    return await r.blob();
+  }
+  async function playAiVoice(text, btn, again) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim().slice(0, 200); if (!clean) return;
+    if (ttsAudio) { try { ttsAudio.pause(); } catch {} ttsAudio = null; }
+    slow.stop(); try { app.audio?.pause?.(); } catch {}
+    const voice = AI_VOICES[(again ? ++ttsVoiceIdx : ttsVoiceIdx) % AI_VOICES.length], key = voice + "|" + clean, label = btn.textContent;
+    btn.disabled = true; btn.textContent = "🎙 Генерирую…";
+    try {
+      let blob = ttsMem.get(key);
+      if (!blob) {
+        const c = await ttsCache(), req = ttsCacheReq(voice, clean), hit = c ? await c.match(req) : null;
+        if (hit) blob = await hit.blob();
+        else { blob = await fetchAiVoice(clean, voice, undefined); try { await c?.put(req, new Response(blob, { headers: { "Content-Type": blob.type || "audio/wav" } })); } catch {} }
+        ttsMem.set(key, blob); if (ttsMem.size > 20) ttsMem.delete(ttsMem.keys().next().value);
+      }
+      const url = URL.createObjectURL(blob), a = new Audio(url); ttsAudio = a;
+      a.addEventListener("ended", () => { URL.revokeObjectURL(url); if (ttsAudio === a) ttsAudio = null; }, { once: true });
+      await a.play();
+    } catch (e) { app.notify("Вариант ИИ недоступен: " + String(e?.message || e).slice(0, 90)); }
+    finally { btn.disabled = false; btn.textContent = label; }
+  }
+  function csAudioRow(phrase, slice, chunk) {
+    const row = $el("div", "ai-cs-audio"), book = $el("button", "ai-cs-sub ai-cs-book", "🎧 Из книги"), slowBtn = $el("button", "ai-cs-sub ai-cs-slow", "0.80×"), ai = $el("button", "ai-cs-sub ai-cs-ai", "🎙 Вариант ИИ");
+    for (const b of [book, slowBtn, ai]) b.type = "button";
+    slowBtn.setAttribute("aria-pressed", "false"); slowBtn.title = "Медленнее: 0.80×";
+    slowBtn.addEventListener("click", () => { const on = slowBtn.getAttribute("aria-pressed") !== "true"; slowBtn.setAttribute("aria-pressed", String(on)); });
+    book.addEventListener("click", async () => {
+      if (slow.active) { slow.stop(); book.textContent = "🎧 Из книги"; return; }
+      if (ttsAudio) { try { ttsAudio.pause(); } catch {} ttsAudio = null; }
+      const rate = slowBtn.getAttribute("aria-pressed") === "true" ? SLOW_RATE : 1;
+      const src = slice ? { start_ms: slice.startMs, end_ms: slice.endMs, text: phrase } : chunk;
+      book.textContent = "⏹ Стоп";
+      try { await slow.start(src, { rate, tailMs: 0, ttsText: phrase }); }
+      catch (e) { app.notify("Не удалось воспроизвести: " + e.message); }
+      const poll = setInterval(() => { if (!slow.active || !book.isConnected) { clearInterval(poll); book.textContent = "🎧 Из книги"; } }, 200);
+    });
+    let n = 0; ai.addEventListener("click", () => playAiVoice(phrase, ai, n++ > 0));
+    row.append(book, slowBtn, ai); return row;
+  }
   function renderConnected(holder, cs, chunk) {
     const text = $el("p", "ai-cs-text", cs.connected_text); text.lang = "en";
     const ul = $el("ul", "ai-cs-items");
@@ -2774,16 +2852,13 @@ export function installAiTutor(app) {
       if (it.ipa) { li.append(document.createTextNode(" ")); const ipa = $el("span", "ai-cs-ipa", it.ipa); ipa.lang = "en"; li.append(ipa); }
       li.append($el("div", "ai-cs-note", it.note)); ul.append(li);
     }
-    const play = $el("button", "ai-cs-play", "🔊 Послушать фразу на 0.80×"); play.type = "button";
-    const reset = () => { play.textContent = "🔊 Послушать фразу на 0.80×"; };
-    play.addEventListener("click", async () => {
-      if (slow.active) { slow.stop(); reset(); return; }
-      play.textContent = "⏹ Стоп";
-      try { await slow.start(chunk); }
-      catch (e) { app.notify("Не удалось воспроизвести: " + e.message); }
-      const poll = setInterval(() => { if (!slow.active || !play.isConnected) { clearInterval(poll); reset(); } }, 200);
+    const mkAudio = (phrase, slice) => csAudioRow(phrase, slice, chunk);
+    ul.querySelectorAll(".ai-cs-item").forEach((li, n) => {
+      const fragText = String(cs.items[n]?.fragment || "").replace(/[…/|]+/g, " ");
+      li.append(mkAudio(fragText, findPhraseAudioSlice(fragText, chunk.words, chunk)));
     });
-    holder.replaceChildren(...[text, stress, ul, play].filter(Boolean));
+    const whole = csAudioRow(chunk.text, { startMs: chunk.start_ms, endMs: chunk.end_ms }, chunk);
+    holder.replaceChildren(...[text, stress, ul, whole].filter(Boolean));
   }
   async function analyseConnected(holder, payload) {
     const out = $el("div", "ai-phrase-out"); holder.replaceChildren(out);
@@ -2807,20 +2882,39 @@ export function installAiTutor(app) {
       if (live()) renderConnected(out, cs, chunk);
     } catch (e) { if (live()) out.textContent = e?.name === "AbortError" ? "Запрос отменён." : "Не удалось разобрать: " + e.message; }
   }
+  function wordInsideMark(el) {
+    try {
+      const p = el?.closest?.("p"); if (!p) return false; const w = el.getBoundingClientRect(), cx = (w.left + w.right) / 2;
+      for (const m of p.querySelectorAll(".ai-mark")) { const r = m.getBoundingClientRect(); if (cx >= r.left - 1 && cx <= r.right + 1 && Math.abs(r.top - w.bottom) <= Math.max(10, w.height * 0.6)) return true; }
+    } catch { /* геометрия недоступна */ }
+    return false;
+  }
   function decorateWordSheet() {
     if (!wordSheet?.open || wordSheet.querySelector(".ai-phrase-box")) return;
     const payload = state.lastWord;
     if (!payload?.chunk || !store.options.enabled || !wordSheet.querySelector(".dictionary-card")) return;
     const box = $el("div", "ai-phrase-box"), actions = $el("div", "ai-phrase-actions"), result = $el("div", "ai-phrase-result");
     box.append(actions, result); wordSheet.append(box);
+    try {
+      const ci = state.chapter?.chunks?.findIndex(c => c.id === payload.chunk.id) ?? -1, list = visibleByChunk().get(payload.chunk.id);
+      if (ci >= 0 && list?.length && wordInsideMark(payload.targetEl)) {
+        const link = $el("button", "ai-note-link", "✦ Заметка ИИ по этой фразе →"); link.type = "button";
+        link.addEventListener("click", () => { wordSheet.close(); openNotes(ci, list); });
+        box.prepend(link);
+      }
+    } catch { /* ссылка необязательна */ }
     const addCs = () => {
       if (actions.querySelector(".ai-cs-btn")) return;
       const b = $el("button", "ai-phrase-btn ai-cs-btn", "🎧 Беглая речь (Connected Speech)"); b.type = "button";
       b.addEventListener("click", () => analyseConnected(result, payload)); actions.append(b);
     };
     if (hasAnyKey(keys)) {
-      const btn = $el("button", "ai-phrase-btn", "✦ Разобрать эту фразу (ИИ)"); btn.type = "button";
-      btn.addEventListener("click", () => analysePhrase(result, payload)); actions.append(btn); addCs();
+      const row = $el("div", "ai-speed-row");
+      const fast = $el("button", "ai-phrase-btn ai-speed-btn", "⚡ Быстро"), deep = $el("button", "ai-phrase-btn ai-speed-btn", "✦ Качественно");
+      fast.type = deep.type = "button"; fast.title = "Groq / Flash-Lite — самый быстрый слот"; deep.title = "Основной / глубокий слот (Gemini)";
+      fast.addEventListener("click", () => analysePhrase(result, payload, "word", { speed: "fast" }));
+      deep.addEventListener("click", () => analysePhrase(result, payload, "word", { speed: "quality" }));
+      row.append(fast, deep); actions.append(row); addCs();
     } else if (reader.book && reader.chapter) {
       cache.getCs(csKey(reader.book.book_id, reader.chapter.chapter_id, payload.chunk.id, store.options.explainLang))
         .then(r => { if (r?.cs) addCs(); }).catch(() => {});

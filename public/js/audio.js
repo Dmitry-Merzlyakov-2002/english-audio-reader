@@ -582,3 +582,30 @@ export class AudioEngine extends EventTarget {
     }
   }
 }
+
+/* ===== v3.3: точный отрезок аудио для связки из Connected Speech ===== */
+const sliceNorm = t => String(t ?? "").toLowerCase().normalize("NFKC").replace(/[’‘`]/g, "'").replace(/[^\p{L}\p{N}']+/gu, "");
+export function findPhraseAudioSlice(phraseText, words, chunk, padMs = 80) {
+  const target = String(phraseText ?? "").split(/\s+/).map(sliceNorm).filter(Boolean);
+  const list = (Array.isArray(words) && words.length ? words : chunk?.words || []).map(w => Array.isArray(w)
+    ? { text: w[0], start: Number(w[1]), end: Number(w[2]) } : { text: w?.text, start: Number(w?.start), end: Number(w?.end) });
+  if (!target.length || !list.length) return null;
+  const toks = list.map(w => sliceNorm(w.text)), strip = s => s.replace(/'/g, "");
+  for (const same of [(a, b) => a === b, (a, b) => strip(a) === strip(b)]) {
+    for (let i = 0; i + target.length <= toks.length; i++) {
+      if (!target.every((t, j) => toks[i + j] && same(toks[i + j], t))) continue;
+      const first = list[i], last = list[i + target.length - 1];
+      if (![first.start, last.end].every(Number.isFinite) || last.end < first.start) continue;
+      const lo = Number.isFinite(chunk?.start_ms) ? chunk.start_ms : 0, hi = Number.isFinite(chunk?.end_ms) ? chunk.end_ms : Infinity;
+      return { startMs: Math.max(lo, Math.round(first.start - padMs)), endMs: Math.min(hi, Math.round(last.end + padMs)), wordStart: i, wordEnd: i + target.length - 1 };
+    }
+  }
+  return null;
+}
+export function pcm16ToWav(pcm, sampleRate = 24000) {
+  const data = pcm instanceof Uint8Array ? pcm : new Uint8Array(pcm), out = new Uint8Array(44 + data.length), v = new DataView(out.buffer);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) out[o + i] = s.charCodeAt(i); };
+  str(0, "RIFF"); v.setUint32(4, 36 + data.length, true); str(8, "WAVE"); str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, data.length, true); out.set(data, 44);
+  return out;
+}

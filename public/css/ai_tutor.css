@@ -269,8 +269,8 @@
 /* ===== v3.2.3: ИИ-точки напротив фразы ===== */
 #reader-content.ai-gutter-on p { position: relative; }
 .ai-mark {
-  position: absolute; z-index: 1; height: 3px; min-width: 0; min-height: 0; padding: 0; margin: 0; border: 0; border-radius: 2px;
-  background: color-mix(in srgb, var(--dot, var(--accent)) 70%, transparent); cursor: pointer; pointer-events: auto;
+  position: absolute; z-index: 1; height: 1px; min-width: 0; min-height: 0; padding: 0; margin: 0; border: 0; border-radius: 1px; opacity: .65;
+  background: var(--dot, var(--accent)); cursor: default; pointer-events: none;
   -webkit-tap-highlight-color: transparent; font-size: 0;
 }
 .ai-mark[data-type="grammar"] { --dot: var(--ai-grammar); }
@@ -280,7 +280,29 @@
 .ai-mark[data-type="tone"] { --dot: var(--ai-tone); }
 .ai-mark[data-type="culture"] { --dot: var(--ai-culture); }
 .ai-mark[data-type="false_friend"] { --dot: var(--ai-false_friend); }
-.ai-mark::after { content: ""; position: absolute; inset: -3px 0; }
 #reader-content.learning-blur p:not(.learning-revealed) .ai-mark { opacity: 0; pointer-events: none; }
 .ai-margin-dot { top: 0; }
 .ai-recap-box .ai-recap-start, .ai-recap-box .ai-recap-check, .ai-recap-box .ai-recap-retry { min-height: 46px; border-radius: 12px; }
+
+/* ===== v3.3: выравнивание карточки ИИ, непрозрачная шапка ===== */
+.ai-pattern-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; margin-top: 10px; }
+.ai-pattern-actions .ai-add-ielts, .ai-pattern-actions .ai-archive-phrase { margin: 0; min-height: 46px; height: auto; padding: 8px 10px; display: inline-flex; align-items: center; justify-content: center; text-align: center; box-sizing: border-box; font: 600 13.5px/1.2 var(--font-ui); }
+.ai-note-dialog .sheet-heading { position: sticky; top: -12px; z-index: 6; margin: -12px -18px 12px; padding: 12px 18px 10px; background: var(--surface-raised, var(--surface)); background-color: var(--surface-raised, var(--surface)); border-bottom: 1px solid var(--border); isolation: isolate; }
+.ai-note-dialog .sheet-heading::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--surface-raised, var(--surface)); }
+.ai-note-dialog .ai-note-body { max-height: none; overflow: visible; }
+.ai-note-link { display: block; width: 100%; min-height: 44px; margin: 8px 0 0; padding: 8px 12px; border: 0; background: transparent; color: var(--muted); font: 500 13px/1.3 var(--font-ui); text-align: left; cursor: pointer; }
+.ai-note-link:hover, .ai-note-link:focus-visible { color: var(--text); text-decoration: underline; }
+
+/* ===== v3.3: две скорости разбора ===== */
+.ai-speed-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ai-speed-row .ai-speed-btn { min-height: 44px; width: 100%; box-sizing: border-box; }
+.ai-phrase-live { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ai-phrase-status { margin: 0; font-variant-numeric: tabular-nums; }
+.ai-phrase-faster { min-height: 44px; padding: 8px 14px; border: 1px solid var(--accent); border-radius: var(--radius-box); background: transparent; color: var(--accent); font: 600 14px/1.2 var(--font-ui); cursor: pointer; }
+
+/* ===== v3.3: Connected Speech — озвучка из книги + ИИ ===== */
+.ai-cs-audio { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
+.ai-cs-sub { flex: 1 1 auto; min-height: 40px; padding: 6px 12px; border: 1px solid var(--accent); border-radius: var(--radius-box); background: transparent; color: var(--accent); font: 600 13.5px/1.2 var(--font-ui); cursor: pointer; }
+.ai-cs-sub[aria-pressed="true"] { background: var(--accent-fill, var(--accent)); color: var(--on-accent, #111); }
+.ai-cs-sub:disabled { opacity: .6; cursor: wait; }
+.ai-cs-slow { flex: 0 0 auto; min-width: 64px; }

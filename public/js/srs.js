@@ -41,7 +41,7 @@ export function normalizeSRSSettings(v={}){
   const checkpoint=v.handsFreeCheckpoint??0;if(![0,5,7].includes(checkpoint))throw Error("Проверка памяти: 0, 5 или 7 карточек.");
   const gradeMode=v.gradeMode??"swipe";if(!["swipe","classic"].includes(gradeMode))throw Error("Режим оценки: swipe или classic.");
   return {intervalsHours:validateIntervals(v.intervalsHours??[...DEFAULT_INTERVALS]),dailyLimit:bounded("dailyLimit",20,0,10000,true),
-    history:datedMap(v.history),newHistory:datedMap(v.newHistory,true),newCardsPerDay:bounded("newCardsPerDay",10,5,30,true),
+    history:datedMap(v.history),newHistory:datedMap(v.newHistory,true),newCardsPerDay:bounded("newCardsPerDay",10,5,30,true),dailyNewWordTarget:bounded("dailyNewWordTarget",10,1,50,true),
     desiredRetention:bounded("desiredRetention",.9,.8,.95),learningStepsMinutes:[...steps],autoDifficulty:v.autoDifficulty!==false,
     showTabBadge:v.showTabBadge===true,leechThreshold:bounded("leechThreshold",4,2,20,true),handsFreePauseSeconds:pause,gradeMode,
     handsFreeExample:v.handsFreeExample===true,handsFreeCheckpoint:checkpoint,handsFreeNightReviewOnly:v.handsFreeNightReviewOnly!==false,responseTimes:(Array.isArray(v.responseTimes)?v.responseTimes:[]).filter(x=>Number.isFinite(x)&&x>=300&&x<=120000).slice(-31),
@@ -374,6 +374,8 @@ export function validateBackup(input){
         for(const f of ["interval_days","ease","audio_start_ms","audio_end_ms","created_at","last_review_at"])if(r[f]!==undefined&&!finiteNonnegative(r[f]))throw Error("Неверное время/число: "+f);
         if(r.stability!==undefined&&(!Number.isFinite(r.stability)||r.stability<=0))throw Error("Неверная стабильность");
         if(r.difficulty!==undefined&&(!Number.isFinite(r.difficulty)||r.difficulty<1||r.difficulty>10))throw Error("Неверная сложность");
+        if(r.colorHex!==undefined&&(typeof r.colorHex!=="string"||!/^#[0-9a-fA-F]{6}$/.test(r.colorHex)))throw Error("Неверный colorHex");
+        if(r.imageUrl!==undefined&&(typeof r.imageUrl!=="string"||r.imageUrl.length>500||!/^https:\/\//.test(r.imageUrl)))throw Error("Неверный imageUrl");
         if(r.zipf!==undefined&&r.zipf!==null&&(!Number.isFinite(r.zipf)||r.zipf<0||r.zipf>10))throw Error("Неверная частотность");
         if(r.tags!==undefined&&(!Array.isArray(r.tags)||r.tags.some(t=>typeof t!=="string")))throw Error("Неверные теги");
         for(const f of ["translation","surface","ipa","ipa_us","pos","context","context_ru","note","book_id","chapter_id","chunk_id","en_def","en_example","confusable_with","transfer_example"])if(r[f]!==undefined&&typeof r[f]!=="string")throw Error("Неверный текст: "+f);
@@ -698,6 +700,45 @@ export function meaningIn(card,lang){
 }
 const otherLang = l => l==="ru"?"en":"ru";
 const fallbackPool = (pos,lang) => {const src=lang==="ru"?FALLBACK_RU:FALLBACK_EN;return pos&&src[pos]?src[pos]:Object.values(src).flat();};
+
+/* ===== v3.3: Визуальный квиз (Dual Coding) ===== */
+const HEX_RE=/^#[0-9a-fA-F]{6}$/;
+export function cardVisual(c){
+  if(!c||c.imageHidden===true)return null;
+  const hex=typeof c.colorHex==="string"&&HEX_RE.test(c.colorHex)?c.colorHex.toLowerCase():"";
+  const url=typeof c.imageUrl==="string"&&/^https:\/\//.test(c.imageUrl)&&c.imageUrl.length<=500?c.imageUrl:"";
+  if(hex)return {kind:"color",hex,url:""};
+  if(url)return {kind:"image",hex:"",url};
+  return null;
+}
+export const visualCards=cards=>(Array.isArray(cards)?cards:[]).filter(c=>c&&c.status!=="known"&&cardVisual(c));
+export function buildVisualQuizQuestions(cards,limit=8,rng=Math.random){
+  const pool=visualCards(cards);if(pool.length<4)return [];
+  const lemmaKey=c=>keyText(c.lemma),syn=c=>new Set((c.synonyms_en||[]).map(keyText));
+  const info=c=>({key:c.key,lemma:c.lemma,...cardVisual(c)});
+  const targets=shuffle(pool,rng).slice(0,Math.max(0,Math.min(Math.floor(limit)||0,pool.length)));const out=[];
+  for(const t of targets){
+    const type=out.length%2===0?"img_to_word":"word_to_img";
+    const v=cardVisual(t),tl=lemmaKey(t),ts=syn(t),tr=keyText(t.translation||"");
+    const sameKind=pool.filter(c=>cardVisual(c).kind===v.kind);
+    const order=[...(sameKind.length>=4?shuffle(sameKind,rng):[]),...shuffle(pool,rng)];
+    const used=new Set([tl]),usedVis=new Set([v.hex||v.url]),picked=[];
+    for(const c of order){
+      if(picked.length>=3)break;if(c.key===t.key)continue;
+      const l=lemmaKey(c),cv=cardVisual(c);
+      if(used.has(l)||ts.has(l)||syn(c).has(tl)||(tr&&keyText(c.translation||"")===tr)||usedVis.has(cv.hex||cv.url))continue;
+      used.add(l);usedVis.add(cv.hex||cv.url);picked.push(c);
+    }
+    if(picked.length<3)continue;
+    const options=shuffle([t,...picked],rng).map(info);
+    out.push({type,cardKey:t.key,prompt:info(t),options,correctIndex:options.findIndex(o=>o.key===t.key)});
+  }
+  return out;
+}
+export async function resolveImageSrc(url){
+  try{const c=globalThis.caches?await globalThis.caches.open("ear-dict-ext-v7b-1"):null,hit=c?await c.match(url):null;if(hit)return URL.createObjectURL(await hit.blob());}catch{/* прямая ссылка */}
+  return url;
+}
 export function buildQuizOptions(card,cards,lang="en",rng=Math.random){
   const eff=meaningIn(card,lang)?lang:meaningIn(card,otherLang(lang))?otherLang(lang):lang;
   const correct=meaningIn(card,eff)||shortText(card?.context,110)||String(card?.lemma||"—");
@@ -936,7 +977,7 @@ export function mountSRS(container,app,service){
     const modes=node("section",undefined,"srs-modes"),carousel=node("div",undefined,"srs-carousel");carousel.setAttribute("aria-label","Режимы тренировки");
     const swipeSub=o.gradeMode==="classic"?"Классика":"Тиндер";
     const MODES=[["👆","Свайпы",swipeSub,()=>startStudy(selectedDeck,sess)],["🎯","1 из 4","Quiz EWA",()=>startEwa("quiz")],["🧩","Пары","Memento EWA",()=>startEwa("pairs")],
-      ["🔤","Собери слово","Wordcraft EWA",()=>startEwa("word")],["👂","На слух","Audio-First",()=>startAudioFirst()],["🔁","L1 → L2","Вспомни слово",()=>startL1L2()],["🎧","Hands-free","Аудиоповтор",()=>startHF({deck:selectedDeck})]];
+      ["🔤","Собери слово","Wordcraft EWA",()=>startEwa("word")],["👂","На слух","Audio-First",()=>startAudioFirst()],["🖼","Визуальный квиз",visualCount()>=4?"Картинка ↔ Слово · Dual Coding":`Нужно ≥ 4 слов с фото или цветом (сейчас ${visualCount()}/4)`,()=>startVisualQuiz()],["🔁","L1 → L2","Вспомни слово",()=>startL1L2()],["🎧","Hands-free","Аудиоповтор",()=>startHF({deck:selectedDeck})]];
     for(const [icon,name,sub,fn]of MODES){const b=button("",fn,"srs-mode-tile");b.append(node("span",icon,"srs-mode-icon"),node("strong",name),node("small",sub));carousel.append(b);}
     modes.append(carousel);
     const bar=node("div",undefined,"srs-hub-actions");
@@ -1202,10 +1243,43 @@ export function mountSRS(container,app,service){
     clearEwa();ewa={kind,deck:selectedDeck,lang:"en",gen:++ewaGen,onLang:null,langBtn:null,round:0};
     app.audio.cancelShadowing?.("srs-ewa");app.audio.pause();
     openDialog(ewaDialog);
-    if(kind==="quiz")runQuiz();else if(kind==="pairs")runPairs();else runWord();
+    if(kind==="quiz")runQuiz();else if(kind==="pairs")runPairs();else if(kind==="visual")runVisual();else runWord();
   }
   const ewaAlive=gen=>alive&&ewa&&ewa.gen===gen&&ewaDialog.open;
   function speakWord(card){app.audio.pause();return app.dictionary.speak(card.lemma);}
+
+  function visualCount(){return visualCards(service.cards).length;}
+  function startVisualQuiz(){const n=visualCount();if(n<4){app.notify(`Нужно ≥ 4 слов с фото или цветом (сейчас ${n}/4)`);return;}return startEwa("visual");}
+  function runVisual(){
+    const gen=ewa.gen,qs=buildVisualQuizQuestions(service.cards,8);
+    if(!qs.length)return ewaMessage("🖼 Визуальный квиз",`Нужно ≥ 4 слов с фото или цветом (сейчас ${visualCount()}/4)`);
+    const st={i:0,right:0,answered:false},srcOf=async(v,el)=>{if(v.kind==="color"){el.style.backgroundColor=v.hex;return;}const img=node("img");img.alt="";img.decoding="async";img.referrerPolicy="no-referrer";el.append(img);img.src=await resolveImageSrc(v.url);};
+    const draw=()=>{
+      if(!ewaAlive(gen))return;st.answered=false;
+      if(st.i>=qs.length)return ewaDone("🖼 Визуальный квиз",`С первой попытки: ${st.right} из ${qs.length}`,"Ещё раунд",()=>startEwa("visual"));
+      const q=qs[st.i],body=ewaFrame("🖼 Визуальный квиз",{progress:`${st.i+1}/${qs.length}`}),card=service.cards.find(c=>c.key===q.cardKey);
+      if(!card){st.i++;return draw();}
+      const head=node("div",undefined,"srs-vq-head"),opts=node("div",undefined,q.type==="img_to_word"?"srs-options srs-vq-words":"srs-vq-grid"),next=button("Дальше",()=>{st.i++;draw();},"srs-primary"),sound=button("🔊 Озвучить",()=>speakWord(card),"srs-secondary srs-vq-sound");next.hidden=true;sound.hidden=true;
+      const btns=[];
+      if(q.type==="img_to_word"){const pv=node("div",undefined,"srs-vq-visual");pv.setAttribute("role","img");pv.setAttribute("aria-label","Картинка или цвет: какое это слово?");void srcOf(q.prompt,pv);head.append(pv,node("p","Какое это слово?","srs-muted"));}
+      else head.append(node("h2",card.lemma,"srs-word"),node("p","Выберите подходящую картинку или цвет","srs-muted"));
+      q.options.forEach((o,idx)=>{
+        const b=button("",()=>choose(idx),q.type==="img_to_word"?"srs-option srs-vq-word":"srs-vq-cell");
+        if(q.type==="img_to_word")b.textContent=o.lemma;else{b.setAttribute("aria-label","Вариант "+(idx+1));const v=node("span",undefined,"srs-vq-visual srs-vq-small");void srcOf(o,v);b.append(v);}
+        btns.push(b);opts.append(b);
+      });
+      body.append(head,opts,sound,next);
+      async function choose(idx){
+        if(st.answered||!ewaAlive(gen))return;st.answered=true;const ok=idx===q.correctIndex;
+        btns.forEach((b,i)=>{b.disabled=true;if(i===q.correctIndex)b.classList.add("srs-vq-ok");else if(i===idx)b.classList.add("srs-opt-bad");});
+        if(q.type==="word_to_img"){const cap=node("p",card.lemma+(card.translation?" — "+card.translation:""),"srs-muted");head.append(cap);}
+        fxSound(ok?"good":"again");if(ok){fxVibe("pocket");st.right++;}
+        try{await service.rate(q.cardKey,ok?"good":"again",{mode:"l1_to_l2"});}catch(e){report(e);}
+        if(!ewaAlive(gen))return;sound.hidden=false;
+        if(ok)ewaLater(()=>{st.i++;draw();},1100);else next.hidden=false;
+      }
+    };draw();
+  }
   function runQuiz(){
     const gen=ewa.gen,list=ewaCards(15);if(!list.length)return ewaMessage("🎯 Выбор","В этой колоде пока нет слов");
     const st={keys:list.map(c=>c.key),i:0,right:0,answered:false};

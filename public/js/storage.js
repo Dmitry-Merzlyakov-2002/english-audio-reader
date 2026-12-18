@@ -43,7 +43,10 @@ const DEFAULTS = Object.freeze({
   smartResumeDepth: "scene",
   oledDimmer: 100,
   lastBookId: null,
-  seekStepSec: 10
+  seekStepSec: 10,
+  ambientGlowIntensity: 85,
+  ambientGlowSize: 115,
+  rareZipfThreshold: 2.5
 });
 
 export function migrateTheme(value) {
@@ -93,7 +96,10 @@ export function normalizeSettings(value = {}) {
     smartResumeDepth: ["short","scene"].includes(value.smartResumeDepth) ? value.smartResumeDepth : "scene",
     oledDimmer: Math.round(number(value.oledDimmer, 100, 40, 100) / 5) * 5,
     lastBookId: typeof value.lastBookId === "string" ? value.lastBookId : null,
-    seekStepSec: [5, 10, 15].includes(Number(value.seekStepSec)) ? Number(value.seekStepSec) : 10
+    seekStepSec: [5, 10, 15].includes(Number(value.seekStepSec)) ? Number(value.seekStepSec) : 10,
+    ambientGlowIntensity: Math.round(number(value.ambientGlowIntensity, 85, 0, 100) / 5) * 5,
+    ambientGlowSize: Math.round(number(value.ambientGlowSize, 115, 50, 150) / 5) * 5,
+    rareZipfThreshold: [0, 2.5, 2.8, 3].includes(Number(value.rareZipfThreshold)) && value.rareZipfThreshold !== null && value.rareZipfThreshold !== "" ? Number(value.rareZipfThreshold) : 2.5
   };
 }
 

@@ -196,14 +196,25 @@
 :root[data-theme="rammstein"] #toast { filter: brightness(var(--oled-brightness)); }
 :root[data-theme="rusty-parchment"] body { background-image: radial-gradient(circle at 20% 0%, rgb(255 255 255 / 35%), transparent 45%); }
 :root[data-theme="editorial-light"] :is(h1, h2) { letter-spacing: -0.02em; }
-:root[data-theme="midnight-glow"] #app::before {
+/* v3.3: атмосферная подсветка для всех 6 тем (--glow-intensity 0..100, --glow-size 50..150; по умолчанию 85/115 = на 15% мягче и шире прежнего midnight-glow) */
+:root { --glow-intensity: 85; --glow-size: 115; --glow-a1: 38; --glow-a2: 34; }
+:root[data-theme="rammstein"] { --glow-a1: 26; --glow-a2: 22; }
+:root[data-theme="rusty-parchment"] { --glow-a1: 22; --glow-a2: 16; }
+:root[data-theme="rusty-lake"] { --glow-a1: 32; --glow-a2: 28; }
+:root[data-theme="midnight-glow"] { --glow-a1: 38; --glow-a2: 34; }
+:root[data-theme="editorial-light"] { --glow-a1: 18; --glow-a2: 14; }
+:root[data-theme="stalker-pda"] { --glow-a1: 28; --glow-a2: 22; }
+#app::before {
   content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
   background:
-    radial-gradient(70% 38% at 18% 0%, color-mix(in srgb, var(--ambient-1) 38%, transparent), transparent 70%),
-    radial-gradient(65% 36% at 92% 8%, color-mix(in srgb, var(--ambient-2) 34%, transparent), transparent 72%);
+    radial-gradient(calc(70% * var(--glow-size) / 100) calc(38% * var(--glow-size) / 100) at 18% 0%, color-mix(in srgb, var(--ambient-1) calc(var(--glow-a1) * var(--glow-intensity) / 100 * 1%), transparent), transparent 70%),
+    radial-gradient(calc(65% * var(--glow-size) / 100) calc(36% * var(--glow-size) / 100) at 92% 8%, color-mix(in srgb, var(--ambient-2) calc(var(--glow-a2) * var(--glow-intensity) / 100 * 1%), transparent), transparent 72%);
   transition: opacity 400ms ease;
 }
-@media (prefers-reduced-motion: reduce) { :root[data-theme="midnight-glow"] #app::before { transition: none; } }
+:root[data-glow="off"] #app::before, :root[data-reading-surface="paper"] #app[data-screen="reader"]::before { display: none; }
+.read-progress-track i { box-shadow: 0 0 calc(10px * var(--glow-size) / 100) color-mix(in srgb, var(--accent) calc(60% * var(--glow-intensity) / 100 * 1%), transparent); }
+:root[data-glow="off"] .read-progress-track i, :root[data-reading-surface="paper"] .read-progress-track i { box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { #app::before { transition: none; } }
 
 
 /* ===== Release v1.4А: unified design tokens + individual character of each theme ===== */

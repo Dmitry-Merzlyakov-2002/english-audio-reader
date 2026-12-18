@@ -277,22 +277,29 @@ async function start() {
     ["smartResume", "checkbox", "Умное продолжение после долгой паузы", "audio"],
     ["bluetoothOffsetMs", "range", "Сдвиг подсветки (Bluetooth)", "audio"],
     ["oledDimmer", "range", "Ночной диммер OLED (тема Rammstein)", "appearance"],
-    ["seekStepSec", "range", "Шаг перемотки", "audio"]
+    ["seekStepSec", "range", "Шаг перемотки", "audio"],
+    ["ambientGlowIntensity", "range", "Яркость подсветки темы", "appearance"],
+    ["ambientGlowSize", "range", "Площадь подсветки темы", "appearance"]
   ];
+  const RANGE_SPEC = { oledDimmer: [40, 100, 5], seekStepSec: [5, 15, 5], ambientGlowIntensity: [0, 100, 5], ambientGlowSize: [50, 150, 5], bluetoothOffsetMs: [-600, 600, 25] };
   for (const [key, type, text, group] of comfortControls) {
     const label = make("label", undefined, type === "checkbox" ? "check" : "comfort-range");
     const input = make("input"); input.id = "setting-" + key; input.type = type;
     const caption = make("span", text); caption.id = "caption-" + key;
     if (type === "range") {
-      input.min = key === "oledDimmer" ? "40" : key === "seekStepSec" ? "5" : "-600";
-      input.max = key === "oledDimmer" ? "100" : key === "seekStepSec" ? "15" : "600";
-      input.step = key === "oledDimmer" ? "5" : key === "seekStepSec" ? "5" : "25";
+      const [lo, hi, st] = RANGE_SPEC[key]; input.min = String(lo); input.max = String(hi); input.step = String(st);
     }
     label.append(caption, input); settingsBody(group).append(label);
     input.addEventListener(type === "range" ? "input" : "change", () => {
       settings[key] = type === "checkbox" ? input.checked : Number(input.value);
       applySettings(); persistSettings();
     });
+  }
+  {
+    const label = make("label", undefined, "comfort-range"), cap = make("span", "Редкие слова: порог Zipf (русский перевод открывается сразу)"), sel = make("select"); sel.id = "setting-rareZipfThreshold";
+    for (const [v, t] of [["2.5", "Zipf < 2.5 (по умолчанию)"], ["2.8", "Zipf < 2.8"], ["3", "Zipf < 3.0"], ["0", "Выключено"]]) { const o = make("option", t); o.value = v; sel.append(o); }
+    label.append(cap, sel); settingsBody("study").append(label);
+    sel.addEventListener("change", () => { settings.rareZipfThreshold = Number(sel.value); applySettings(); persistSettings(); });
   }
   settingsBody("audio").append(make("p", "Если текст бежит чуть раньше звука в наушниках — сдвиньте в минус (−150…−200 мс). Ночное подглядывание всегда отпускает экран, независимо от Wake Lock.", "muted small"));
 
@@ -681,6 +688,14 @@ async function start() {
       const n = settings.seekStepSec;
       document.querySelectorAll('[data-action="back"]').forEach(b => { b.setAttribute("aria-label", "Назад " + n + " секунд"); if (b.closest("#night-peek")) b.textContent = "−" + n + "с"; });
       document.querySelectorAll('[data-action="forward"]').forEach(b => { b.setAttribute("aria-label", "Вперёд " + n + " секунд"); if (!b.dataset.icon) b.textContent = "Вперёд " + n + " секунд"; });
+    }
+    document.documentElement.style.setProperty("--glow-intensity", String(settings.ambientGlowIntensity));
+    document.documentElement.style.setProperty("--glow-size", String(settings.ambientGlowSize));
+    document.documentElement.dataset.glow = settings.ambientGlowIntensity > 0 ? "on" : "off";
+    $("caption-ambientGlowIntensity").textContent = "Яркость подсветки темы: " + settings.ambientGlowIntensity + "%" + (settings.readingSurface === "paper" ? " (на «Бумаге» скрыта)" : "");
+    $("caption-ambientGlowSize").textContent = "Площадь подсветки темы: " + settings.ambientGlowSize + "%";
+    {
+      const rz = $("setting-rareZipfThreshold"); if (rz) rz.value = String(settings.rareZipfThreshold);
     }
     $("caption-oledDimmer").textContent = "Ночной диммер OLED (тема Rammstein): " + settings.oledDimmer + "%";
     if (!settings.immersiveScroll) $("app").classList.remove("immersive-hidden");
@@ -1583,7 +1598,7 @@ async function start() {
   const SCREEN_TITLES = { library: "Полка", srs: "Слова", profile: "Профиль" };
   const TB_ALLOWED = {
     library: ["shelf", "add", "settings"],
-    reader: ["shelf", "title", "search", "ai", "settings"],
+    reader: ["shelf", "title", "mode", "search", "ai", "settings"],
     srs: ["shelf", "settings"],
     profile: ["shelf", "sound", "settings"]
   };

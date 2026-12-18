@@ -233,3 +233,23 @@
 .player-controls .player-skip .player-skip-label { white-space: nowrap; font-weight: 600; }
 @media (max-width: 380px) { .player-controls { gap: 8px; } .player-controls .player-skip { min-width: 76px; padding-inline: 4px; font-size: 11px; } }
 #return-current[hidden], .btn-jump-current[hidden] { display: none !important; }
+
+/* ===== v3.3: компактный переключатель режимов в шапке ===== */
+.mode-strip { display: none !important; }
+.mode-pill { display: none; align-items: center; justify-content: center; gap: 4px; flex: 0 0 auto; height: 44px; min-width: 44px; margin: 0 2px; padding: 0 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--surface) 88%, transparent); color: var(--text); font: 650 13px/1 var(--font-ui); white-space: nowrap; -webkit-tap-highlight-color: transparent; transition: transform 160ms ease, border-color 160ms ease; box-sizing: border-box; }
+.mode-pill-caret { color: var(--accent); font-size: 12px; }
+.mode-pill[aria-expanded="true"] .mode-pill-caret { transform: rotate(180deg); }
+.mode-pill.is-pulse { border-color: var(--accent); transform: scale(1.06); }
+.mode-pill:focus-visible, .mode-menu-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#app[data-screen="reader"] .mode-pill { display: inline-flex; }
+@media (max-width: 380px) { .mode-pill { padding: 0 9px; font-size: 12.5px; margin: 0; } }
+.mode-menu { position: fixed; z-index: 80; display: flex; flex-direction: column; gap: 2px; padding: 6px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface-raised); color: var(--text); box-shadow: 0 14px 34px rgb(0 0 0 / 45%); opacity: 0; transform: translateY(-6px) scale(.98); transform-origin: top left; transition: opacity 140ms ease, transform 160ms ease; box-sizing: border-box; }
+.mode-menu[hidden] { display: none; }
+.mode-menu.is-open { opacity: 1; transform: none; }
+.mode-menu-item { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 12px; border: 0; border-radius: 11px; background: transparent; color: var(--text); font: 600 15px/1 var(--font-ui); text-align: left; cursor: pointer; }
+.mode-menu-ico { width: 22px; text-align: center; }
+.mode-menu-text { flex: 1 1 auto; }
+.mode-menu-check { visibility: hidden; color: var(--ai-ok); font-weight: 800; }
+.mode-menu-item.is-active { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.mode-menu-item.is-active .mode-menu-check { visibility: visible; }
+@media (prefers-reduced-motion: reduce) { .mode-menu, .mode-pill { transition: none; } }

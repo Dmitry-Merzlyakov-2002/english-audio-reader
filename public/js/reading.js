@@ -511,7 +511,7 @@ export class ReadingController {
   }
   destroy() {
     this.fluencyStop?.(); this.fluencyStop = null; this.fluency = null; this.clearFluencyResults();
-    this.ac?.abort(); this.ro?.disconnect?.(); this.mo?.disconnect?.(); this.rmo?.disconnect?.(); this.navAc?.abort();
+    this.ac?.abort(); this.modeMenu?.remove?.(); this.ro?.disconnect?.(); this.mo?.disconnect?.(); this.rmo?.disconnect?.(); this.navAc?.abort();
     this.timers.clearInterval(this.refreshTimer); this.refreshTimer = 0; this.timers.clearTimeout(this.idleTimer); this.productivity?.catchup?.hide?.();
   }
   /* «Читать»: кнопка «К текущему месту» не появляется ни при каком скролле (JS-страж поверх CSS). */
@@ -533,6 +533,32 @@ export class ReadingController {
     }
     strip.append(capsule);
     this.view.prepend(strip); this.strip = strip;
+    this.buildModePill();
+  }
+  /* v3.3: компактный переключатель режимов в шапке (старая полоса скрыта CSS, но остаётся для a11y/совместимости). */
+  buildModePill() {
+    const pill = this.$("mode-pill"); if (!pill) return;
+    const sg = { signal: this.ac.signal }, menu = this.el("div", "mode-menu"); menu.id = "mode-menu"; menu.hidden = true; menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", "Режим чтения");
+    const icons = { listen: "🎧", sync: "📖", read: "👁" };
+    for (const [id, label] of READING_MODES) {
+      const item = this.el("button", "mode-menu-item"); item.type = "button"; item.dataset.mode = id; item.setAttribute("role", "menuitemradio");
+      item.append(this.el("span", "mode-menu-ico", icons[id] || ""), this.el("span", "mode-menu-text", label), this.el("span", "mode-menu-check", "✓"));
+      item.addEventListener("click", () => { this.closeModeMenu(); this.setMode(id); }, sg); menu.append(item);
+    }
+    (this.$("app") || this.doc.body).append(menu);
+    const place = () => { const r = pill.getBoundingClientRect(), w = Math.min(220, (this.win.innerWidth || 360) - 16); menu.style.minWidth = w + "px"; menu.style.top = Math.round(r.bottom + 6) + "px"; menu.style.left = Math.max(8, Math.min(Math.round(r.left), (this.win.innerWidth || 360) - w - 8)) + "px"; };
+    this.openModeMenu = () => { place(); menu.hidden = false; pill.setAttribute("aria-expanded", "true"); this.win.requestAnimationFrame?.(() => menu.classList.add("is-open")); if (!this.win.requestAnimationFrame) menu.classList.add("is-open"); };
+    this.closeModeMenu = () => { if (menu.hidden) return; menu.classList.remove("is-open"); menu.hidden = true; pill.setAttribute("aria-expanded", "false"); };
+    pill.addEventListener("click", event => { event.stopPropagation(); if (menu.hidden) this.openModeMenu(); else this.closeModeMenu(); }, sg);
+    this.doc.addEventListener("pointerdown", event => { if (!menu.hidden && !menu.contains(event.target) && !pill.contains(event.target)) this.closeModeMenu(); }, { capture: true, ...sg });
+    this.doc.addEventListener("keydown", event => { if (event.key === "Escape" && !menu.hidden) { this.closeModeMenu(); pill.focus?.(); } }, sg);
+    this.win.addEventListener("resize", () => this.closeModeMenu(), sg);
+    this.modeMenu = menu; this.modePill = pill;
+  }
+  syncModePill(mode) {
+    const pill = this.modePill; if (!pill) return; const label = (READING_MODES.find(m => m[0] === mode) || [])[1] || "";
+    const l = pill.querySelector(".mode-pill-label"); if (l) l.textContent = label; pill.setAttribute("aria-label", "Режим чтения: " + label + ". Изменить");
+    for (const b of this.modeMenu?.querySelectorAll?.(".mode-menu-item") || []) { const on = b.dataset.mode === mode; b.setAttribute("aria-checked", String(on)); b.classList.toggle("is-active", on); }
   }
   setMode(mode) { if (mode === this.mode) return; return this.app.updateSettings({ readingMode: mode }); }
   clearFluencyResults() { try { (this.view || this.$("view-reader"))?.querySelectorAll?.(".fluency-result").forEach(el => el.remove()); } catch { /* DOM недоступен */ } }
@@ -545,6 +571,7 @@ export class ReadingController {
     this.view?.classList?.toggle("is-clean-read", mode === "read");
     this.view?.querySelector?.("#reader-content")?.classList.toggle("is-clean-read", mode === "read");
     for (const b of this.strip.querySelectorAll(".mode-chip")) { const on = b.dataset.mode === mode; b.setAttribute("aria-checked", String(on)); b.classList.toggle("is-active", on); }
+    this.syncModePill(mode); this.closeModeMenu?.();
     this.listen.hidden = mode !== "listen"; this.readBar.hidden = mode !== "read";
     if (mode === "read" && this.app.audio.playing && !initial) { this.app.audio.pause(); this.app.notify("Аудио приостановлено: режим «Только читать»."); }
     if (mode === "read") { const rb = this.$("return-current"); if (rb) rb.hidden = true; }
@@ -665,6 +692,7 @@ export class ReadingController {
   }
   /* Повторный тап по «Книга»: по кругу подсвечиваем Слушать · Вместе · Читать. */
   pulseModes() {
+    if (this.modePill) { this.modePill.classList.add("is-pulse"); this.timers.setTimeout(() => this.modePill?.classList.remove("is-pulse"), 700); }
     const chips = [...(this.strip?.querySelectorAll?.(".mode-chip") || [])]; if (!chips.length) return;
     chips.forEach((chip, i) => {
       this.timers.setTimeout(() => chip.classList.add("is-pulse"), i * 260);

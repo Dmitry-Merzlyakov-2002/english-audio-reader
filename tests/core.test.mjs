@@ -360,7 +360,7 @@ test("v2.9: APP_RELEASE offline.js равен APP_VERSION profile.js", () => {
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
   const release = offline.match(/APP_RELEASE\s*=\s*"([^"]+)"/)?.[1];
   const version = profile.match(/APP_VERSION\s*=\s*"([^"]+)"/)?.[1];
-  assert.equal(release, version); assert.equal(release, "3.2.3");
+  assert.equal(release, version); assert.equal(release, "3.3");
 });
 
 
@@ -508,7 +508,7 @@ test("v3.0: sound.js знает пятую погоду zone и UI stash/expedit
 });
 
 test("v3.0: profile APP_VERSION и THEME_LIST синхронны релизу", () => {
-  assert.equal(profile30.APP_VERSION, "3.2.3"); assert.equal(profile30.PROFILE_META.version, "3.2.3");
+  assert.equal(profile30.APP_VERSION, "3.3"); assert.equal(profile30.PROFILE_META.version, "3.3");
   assert.deepEqual([...profile30.THEME_LIST], ["rammstein", "rusty-parchment", "rusty-lake", "midnight-glow", "editorial-light", "stalker-pda"]);
 });
 
@@ -675,10 +675,10 @@ test("v3.2.1: кэш оболочки и релиз синхронны", () => {
   const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
   const offline = readFileSync(new URL("../public/js/offline.js", import.meta.url), "utf8");
   const profile = readFileSync(new URL("../public/js/profile.js", import.meta.url), "utf8");
-  assert.match(sw, /SHELL_CACHE\s*=\s*"ear-shell-v323-1"/);
-  assert.match(offline, /SHELL_CACHE\s*=\s*"ear-shell-v323-1"/);
-  assert.match(offline, /APP_RELEASE\s*=\s*"3\.2\.3"/);
-  assert.match(profile, /APP_VERSION\s*=\s*"3\.2\.3"/);
+  assert.match(sw, /SHELL_CACHE\s*=\s*"ear-shell-v33-1"/);
+  assert.match(offline, /SHELL_CACHE\s*=\s*"ear-shell-v33-1"/);
+  assert.match(offline, /APP_RELEASE\s*=\s*"3\.3"/);
+  assert.match(profile, /APP_VERSION\s*=\s*"3\.3"/);
   assert.match(offline, /DATA_CACHE\s*=\s*"ear-data-v7b-1"/);
   assert.match(offline, /EXT_CACHE\s*=\s*"ear-dict-ext-v7b-1"/);
 });
@@ -756,4 +756,126 @@ test("v3.2.3: SRS и конец главы", () => {
   const rd = p => readFileSync(new URL("../public/" + p, import.meta.url), "utf8");
   assert.match(rd("js/srs.js"), /Свой перевод \(необязательно\)/); assert.match(rd("css/srs.css"), /font: 400 1\.05rem\/1\.5/);
   assert.match(rd("css/learning.css"), /min-height: 46px/);
+});
+
+
+// ===== v3.3 =====
+const dict33 = await import("../public/js/dictionary.js");
+const audio33 = await import("../public/js/audio.js");
+const storage33 = await import("../public/js/storage.js");
+const { buildVisualQuizQuestions } = srs;
+const seqRng = () => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; };
+
+test("v3.3: lookupColorHex — ≥150 цветов и точные значения", () => {
+  assert.ok(Object.keys(dict33.COLOR_SWATCHES).length >= 150);
+  for (const w of ["mauve", "lavender", "ochre", "teal"]) assert.match(dict33.lookupColorHex(w), /^#[0-9a-f]{6}$/i);
+  assert.equal(dict33.lookupColorHex("Mauve"), dict33.COLOR_SWATCHES.mauve);
+  assert.equal(dict33.lookupColorHex("a teal"), dict33.COLOR_SWATCHES.teal);
+});
+test("v3.3: lookupColorHex — не-цвет возвращает null", () => {
+  for (const w of ["table", "", null, undefined, "constructor", "__proto__"]) assert.equal(dict33.lookupColorHex(w), null);
+});
+test("v3.3: classifyWordValue — Zipf < 2.5 → редкое с авто-RU", () => {
+  const r = dict33.classifyWordValue({ zipf: 2.1, threshold: 2.5 });
+  assert.equal(r.kind, "rare"); assert.equal(r.autoRu, true); assert.equal(r.label, "Редкое (Zipf 2.1) · для сюжета, учить не обязательно");
+});
+test("v3.3: classifyWordValue — порог 0 выключает, 2.8 расширяет", () => {
+  assert.equal(dict33.classifyWordValue({ zipf: 2.1, threshold: 0 }).kind, "selective");
+  assert.equal(dict33.classifyWordValue({ zipf: 2.7, threshold: 2.5 }).kind, "selective");
+  assert.equal(dict33.classifyWordValue({ zipf: 2.7, threshold: 2.8 }).kind, "rare");
+  assert.equal(dict33.classifyWordValue({ zipf: 0, threshold: 2.5 }).kind, "none");
+});
+test("v3.3: classifyWordValue — AWL / Частое B2–C1 / Выборочно", () => {
+  assert.equal(dict33.classifyWordValue({ zipf: 3.0, awl: true }).label, "Важное · AWL");
+  assert.equal(dict33.classifyWordValue({ zipf: 3.4 }).label, "Частое B2–C1");
+  assert.equal(dict33.classifyWordValue({ zipf: 3.0 }).label, "Выборочно");
+});
+test("v3.3: limitDefinitions — до 3 и остаток (EN и RU)", () => {
+  const en = dict33.limitDefinitions(["a", "b", "c", "d", "e"], 3);
+  assert.deepEqual(en.shown, ["a", "b", "c"]); assert.equal(en.hiddenCount, 2); assert.deepEqual(en.hidden, ["d", "e"]);
+  const ru = dict33.limitDefinitions(["один", "два"], 3);
+  assert.equal(ru.shown.length, 2); assert.equal(ru.hiddenCount, 0);
+  assert.equal(dict33.limitDefinitions(null).hiddenCount, 0);
+});
+test("v3.3: countAddedToday считает только сегодняшние карточки", () => {
+  const now = new Date(2026, 11, 18, 12).getTime();
+  const cards = [{ created_at: now - 1000 }, { created_at: now - 2 * 86400000 }, { created_at: now - 3600000 }, {}];
+  assert.equal(dict33.countAddedToday(cards, now), 2);
+});
+test("v3.3: photoCandidates — связка раньше леммы", () => {
+  const words = [["The", 0, 1], ["manila", 1, 2], ["folder", 2, 3], ["was", 3, 4]];
+  assert.deepEqual(dict33.photoCandidates(words, 2, "folder"), ["manila folder", "folder"]);
+  assert.deepEqual(dict33.photoCandidates(words, 0, "the"), ["the"].filter(x => x));
+});
+test("v3.3: fetchWikiThumbnail игнорирует disambiguation и ответы без thumbnail", async () => {
+  const mk = body => async () => ({ ok: true, status: 200, clone() { return this; }, json: async () => body });
+  assert.equal(await dict33.fetchWikiThumbnail("Mercury", { fetchFn: mk({ type: "disambiguation", thumbnail: { source: "https://x/y.jpg" } }) }), null);
+  assert.equal(await dict33.fetchWikiThumbnail("Folder", { fetchFn: mk({ type: "standard", title: "Folder" }) }), null);
+  const ok = await dict33.fetchWikiThumbnail("Manila folder", { fetchFn: mk({ type: "standard", title: "Manila folder", thumbnail: { source: "https://upload.wikimedia.org/a.jpg" } }), needle: "folder" });
+  assert.equal(ok.url, "https://upload.wikimedia.org/a.jpg");
+});
+
+const W = [["There", 1000, 1200], ["had", 1200, 1400], ["been", 1400, 1600], ["a", 1600, 1700], ["front", 1700, 2000], ["row", 2000, 2300], ["and", 2300, 2400], ["she", 2400, 2600], ["turned", 2600, 2900], ["up", 2900, 3100]];
+test("v3.3: findPhraseAudioSlice — turned up и front row с запасом ±80 мс", () => {
+  const chunk = { start_ms: 900, end_ms: 3300, words: W };
+  assert.deepEqual(audio33.findPhraseAudioSlice("turned up", W, chunk), { startMs: 2520, endMs: 3180, wordStart: 8, wordEnd: 9 });
+  const fr = audio33.findPhraseAudioSlice("front row", W, chunk);
+  assert.equal(fr.startMs, 1620); assert.equal(fr.endMs, 2380);
+});
+test("v3.3: findPhraseAudioSlice — регистр, пунктуация, клампинг и отсутствие", () => {
+  const chunk = { start_ms: 1000, end_ms: 3100, words: W };
+  const t = audio33.findPhraseAudioSlice("There had,", W, chunk);
+  assert.equal(t.startMs, 1000); assert.equal(t.endMs, 1480);
+  assert.equal(audio33.findPhraseAudioSlice("charge again", W, chunk), null);
+  assert.equal(audio33.findPhraseAudioSlice("", W, chunk), null);
+});
+
+const vc = (key, lemma, extra) => ({ key: "card:" + key, lemma, status: "active", translation: "т-" + key, ...extra });
+const cards33 = [vc("mauve", "mauve", { colorHex: "#e0b0ff" }), vc("teal", "teal", { colorHex: "#008080" }), vc("ochre", "ochre", { colorHex: "#cc7722" }), vc("lavender", "lavender", { colorHex: "#b497d6" }),
+  vc("folder", "folder", { imageUrl: "https://upload.wikimedia.org/f.jpg" }), vc("pie", "pie", { imageUrl: "https://upload.wikimedia.org/p.jpg" }), vc("plain", "plain"), vc("hid", "hid", { imageUrl: "https://x/h.jpg", imageHidden: true })];
+test("v3.3: buildVisualQuizQuestions — < 4 карточек → []", () => {
+  assert.deepEqual(buildVisualQuizQuestions(cards33.slice(0, 3)), []);
+  assert.deepEqual(buildVisualQuizQuestions([cards33[0], cards33[1], cards33[2], cards33[6], cards33[7]]), []);
+  assert.deepEqual(buildVisualQuizQuestions(null), []);
+});
+test("v3.3: buildVisualQuizQuestions — оба формата, 4 уникальных варианта, правильный среди них", () => {
+  const qs = buildVisualQuizQuestions(cards33, 8, seqRng());
+  assert.ok(qs.length >= 4);
+  assert.deepEqual(new Set(qs.map(q => q.type)), new Set(["img_to_word", "word_to_img"]));
+  for (const q of qs) {
+    assert.equal(q.options.length, 4); assert.equal(new Set(q.options.map(o => o.key)).size, 4); assert.equal(new Set(q.options.map(o => o.lemma)).size, 4);
+    assert.equal(q.options[q.correctIndex].key, q.cardKey); assert.ok(!q.options.some(o => o.key === "card:plain" || o.key === "card:hid"));
+  }
+});
+test("v3.3: buildVisualQuizQuestions — не дублирует синонимы и цвета к цветам при ≥ 4", () => {
+  const set = [...cards33.slice(0, 4), vc("mauve2", "violet-ish", { colorHex: "#e0b0ff", synonyms_en: ["mauve"] }), cards33[4]];
+  const qs = buildVisualQuizQuestions(set, 8, seqRng());
+  for (const q of qs) assert.ok(!(q.options.some(o => o.key === "card:mauve") && q.options.some(o => o.key === "card:mauve2")));
+  const colorQ = buildVisualQuizQuestions(cards33, 8, seqRng()).find(q => q.prompt.kind === "color");
+  assert.ok(colorQ.options.every(o => o.kind === "color"));
+});
+test("v3.3: normalizeSettings — подсветка и порог Zipf", () => {
+  const d = storage33.normalizeSettings({});
+  assert.equal(d.ambientGlowIntensity, 85); assert.equal(d.ambientGlowSize, 115); assert.equal(d.rareZipfThreshold, 2.5);
+  const x = storage33.normalizeSettings({ ambientGlowIntensity: 999, ambientGlowSize: 3, rareZipfThreshold: 2.8 });
+  assert.equal(x.ambientGlowIntensity, 100); assert.equal(x.ambientGlowSize, 50); assert.equal(x.rareZipfThreshold, 2.8);
+  assert.equal(storage33.normalizeSettings({ ambientGlowIntensity: 0 }).ambientGlowIntensity, 0);
+  assert.equal(storage33.normalizeSettings({ ambientGlowIntensity: 47 }).ambientGlowIntensity, 45);
+  assert.equal(storage33.normalizeSettings({ rareZipfThreshold: 0 }).rareZipfThreshold, 0);
+  assert.equal(storage33.normalizeSettings({ rareZipfThreshold: 9 }).rareZipfThreshold, 2.5);
+});
+test("v3.3: validateBackup — настройки app и colorHex/imageUrl карточек", () => {
+  const base = { type: "ear_full_backup", schema_version: "1.0", exported_at: 1, progress: [], bookmarks: [] };
+  const ok = validateBackup({ ...base, settings: [{ key: "app", value: { ambientGlowIntensity: 120, rareZipfThreshold: 7 } }], srs_cards: [{ key: "card:mauve", lemma: "mauve", due_at: 0, updated_at: 1, colorHex: "#E0B0FF", imageUrl: "https://upload.wikimedia.org/x.jpg" }] });
+  assert.equal(ok.settings[0].value.ambientGlowIntensity, 100); assert.equal(ok.settings[0].value.rareZipfThreshold, 2.5);
+  assert.throws(() => validateBackup({ ...base, settings: [], srs_cards: [{ key: "card:a", lemma: "a", due_at: 0, updated_at: 1, colorHex: "red" }] }));
+  assert.throws(() => validateBackup({ ...base, settings: [], srs_cards: [{ key: "card:a", lemma: "a", due_at: 0, updated_at: 1, imageUrl: "javascript:alert(1)" }] }));
+});
+test("v3.3: SRS-настройки — dailyNewWordTarget по умолчанию 10", () => {
+  assert.equal(srs.normalizeSRSSettings({}).dailyNewWordTarget, 10);
+  assert.throws(() => srs.normalizeSRSSettings({ dailyNewWordTarget: 0 }));
+});
+test("v3.3: speedLinkOrder — быстро начинается с Groq/Lite, качественно с Deep", () => {
+  assert.deepEqual(aiTutor.speedLinkOrder("fast").slice(0, 2), ["groq", "geminiLite"]);
+  assert.equal(aiTutor.speedLinkOrder("quality")[0], "geminiDeep");
 });
